@@ -1,0 +1,15 @@
+[workspace]
+resolver = "3"
+members = ["mf6-core", "mf6-idm"]
+
+[workspace.package]
+version = "6.9.0-dev0"
+edition = "2024"
+license = "CC0-1.0"
+
+# panics must not unwind into Fortran
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"

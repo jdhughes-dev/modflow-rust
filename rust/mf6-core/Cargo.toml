@@ -1,0 +1,10 @@
+[package]
+name = "mf6-core"
+description = "MODFLOW 6 core in Rust"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+name = "mf6core_rs"
+crate-type = ["staticlib", "rlib"]

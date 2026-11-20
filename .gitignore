@@ -1,0 +1,11 @@
+# build and install output
+/bin/
+/builddir*/
+/_builddir*/
+/.failed/
+*.mod
+
+# environments and caches
+/.pixi/
+__pycache__/
+.ruff_cache/

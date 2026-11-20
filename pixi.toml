@@ -1,0 +1,178 @@
+[workspace]
+name = "modflow6"
+channels = ["conda-forge"]
+platforms = ["win-64", "linux-64", "linux-aarch64", "osx-arm64", "osx-64"]
+version = "6.9.0.dev0"
+
+[dependencies]
+appdirs = "*"
+cffconvert = "*"
+codespell = "*"
+filelock = "*"
+flaky = "*"
+fortran-language-server = "*"
+fprettify = "*"
+gfortran = "15.*"
+geopandas = "*"
+gitpython = "*"
+jinja2 = ">=3.1.5,<4"
+jupytext = "*"
+matplotlib = "*"
+meson = ">=1.7.0"
+netCDF4 = "*"
+networkx = "*"
+ninja = "*"
+numpy = ">=2.2.6,<3"  # pinned for random reasons
+pandas = "*"
+pip = "*"
+pooch = "*"
+pydotplus = "*"
+pyshp = "*"
+pytest = "!=8.1.0"
+pytest-benchmark = "*"
+pytest-dotenv = "*"
+pytest-order = "*"
+pytest-xdist = "*"
+python = "3.13.*"
+rasterio = "*"
+rasterstats = "*"
+requests = "*"
+ruff = "*"
+scipy = "*"
+shapely = "*"
+syrupy = "<5"
+xarray = "*"
+xugrid = ">=0.14"
+xmipy = ">=1.4.0"
+rust = ">=1.100.0,<1.101"
+
+[pypi-dependencies]
+modflow-devtools = { version = "==1.8.0", extras = ["test", "dfn", "models"] }
+
+# os-specific dependencies
+[target.win-64.dependencies]
+# meson >=1.11 skips mpiifort on windows and finds Intel MPI
+# via I_MPI_ROOT without the include path for the mpi module
+meson = ">=1.7.0,<1.11"
+
+[tasks]
+# install
+install-flopy = "pip install --disable-pip-version-check git+https://github.com/modflowpy/flopy.git"
+install-pymake = "pip install --disable-pip-version-check git+https://github.com/modflowpy/pymake.git"
+install-modflowapi = "pip install --disable-pip-version-check git+https://github.com/MODFLOW-ORG/modflowapi.git"
+install = { depends-on = [
+    "install-flopy",
+    "install-pymake",
+    "install-modflowapi",
+] }
+
+# style: Fortran replacements in src/, Rust, and tools/
+check-format = "python tools/check_format.py"
+fix-format = "python tools/check_format.py --write-changes"
+check-spelling = "codespell --ignore-words modflow6/.codespell.ignore README.md AGENTS.md src tools rust/mf6-core/src rust/mf6-idm/src/load.rs rust/mf6-idm/src/sim.rs rust/mf6-idm/src/lines.rs rust/mf6-idm/src/array.rs"
+
+# meson build/test for mf6 and zbud6
+builddir = "echo _builddir"
+setup = { cmd = "meson setup --prefix=$(pwd) --libdir=bin --bindir=bin", env = { PKG_CONFIG_PATH = "$CONDA_PREFIX/lib/pkgconfig" } }
+setup-extended = { cmd = "meson setup --prefix=$(pwd) --libdir=bin --bindir=bin -Dextended=true", env = { PKG_CONFIG_PATH = "$PETSC_DIR/$PETSC_ARCH/lib/pkgconfig:$CONDA_PREFIX/lib/pkgconfig" } }
+build = { cmd = "meson install -C", depends-on = ["check-build"] }
+test = "meson test --verbose --no-rebuild -C"
+
+# meson build mf5to6 from the submodule, installed to bin/
+setup-mf5to6 = { cmd = "meson setup --prefix=$PIXI_PROJECT_ROOT $PIXI_PROJECT_ROOT/builddir-mf5to6 modflow6/utils/mf5to6" }
+build-mf5to6 = { cmd = "meson install -C builddir-mf5to6" }
+
+# rust
+cargo-test = "cargo test --manifest-path rust/Cargo.toml"
+cargo-clippy = "cargo clippy --manifest-path rust/Cargo.toml --all-targets -- -D warnings"
+
+# pytest tasks run the upstream suite against bin/
+get-exes = { cmd = "pytest -v --durations 0 get_exes.py --bin-path=$PIXI_PROJECT_ROOT/bin", cwd = "modflow6/autotest" }
+autotest = { cmd = "pytest -v -n auto --durations 0 -p no:cacheprovider --bin-path=$PIXI_PROJECT_ROOT/bin --keep-failed=$PIXI_PROJECT_ROOT/.failed", cwd = "modflow6/autotest" }
+
+# generated files and the submodule
+sync-build = "python tools/sync_build.py"
+check-build = "python tools/sync_build.py --check"
+update-rust-definitions = "python tools/dfn2rs.py"
+update-flopy = "python -m flopy.mf6.utils.generate_classes --dfnpath modflow6/doc/mf6io/mf6ivar/dfn"
+check-upstream = "python tools/check_upstream.py"
+
+# reference: unmodified Fortran from the submodule, installed to bin/rebuilt
+setup-reference = { cmd = "meson setup --prefix=$PIXI_PROJECT_ROOT/bin --bindir=rebuilt --libdir=rebuilt -Dunit_tests=disabled $PIXI_PROJECT_ROOT/builddir-reference modflow6", env = { PKG_CONFIG_PATH = "$CONDA_PREFIX/lib/pkgconfig" } }
+build-reference = { cmd = "meson install -C builddir-reference" }
+check-parity = "python tools/check_parity.py"
+
+# os-specific default tasks
+[target.linux-64.tasks]
+builddir = "echo _builddir_linux-64"
+
+[target.linux-aarch64.tasks]
+builddir = "echo _builddir_linux-aarch64"
+
+[target.osx-64.tasks]
+builddir = "echo _builddir_osx-64"
+
+[target.osx-arm64.tasks]
+builddir = "echo _builddir_osx-arm64"
+
+[target.win-64.tasks]
+builddir = "echo _builddir_win-64"
+
+# environments for documentation and extended build testing
+[environments]
+rtd = { features = ["rtd"], solve-group = "default" }
+doxygen = { features = ["doxygen"], no-default-feature = true }
+gcc-extended-build = { features = ["gcc-extended-build"] }
+
+# Features
+[feature.rtd.dependencies]
+numpy = ">=2.2.6,<3"
+bmipy = "*"
+sphinx = ">=4"
+ipython = "*"
+ipykernel = "*"
+myst-parser = "*"
+sphinx_rtd_theme = ">=1"
+sphinxcontrib-mermaid = "*"
+pymetis = "*"
+pytest = "*"
+filelock = "*"
+
+[feature.rtd.pypi-dependencies]
+# These dependencies are added as pypi dependencies because an osx-arm64 version of them doesn't exist on conda
+sphinx_markdown_tables = "*"
+nbsphinx = "*"
+nbsphinx_link = "*"
+rtds_action = "*"
+
+[feature.rtd.tasks]
+sphinx = { cmd = "make html", cwd = "modflow6/.build_rtd_docs" }
+
+[feature.doxygen.dependencies]
+doxygen = "1.18.*"
+graphviz = "*"
+
+[feature.doxygen.tasks]
+# pixi skips graphviz's post-link script, which registers dot's plugins
+register-dot-plugins = "dot -c"
+doxygen = { cmd = "doxygen", cwd = "modflow6/.build_rtd_docs", depends-on = ["register-dot-plugins"] }
+
+[feature.gcc-extended-build]
+platforms = ["linux-64", "osx-arm64"]
+
+[feature.gcc-extended-build.dependencies]
+git = "*"
+meson = "*"
+ninja = "*"
+pkg-config = "*"
+libnetcdf = "*"
+netcdf-fortran = "*"
+openmpi = "*"
+petsc = "<3.23.0"
+
+[feature.gcc-extended-build.tasks]
+gcc-extended-build-update-pc-files = { cmd = "echo updating netcdf pc files && python gcc-extended-build-update-pc-files.py", cwd = "modflow6/distribution" }
+gcc-extended-build-update = { depends-on = [
+    "gcc-extended-build-update-pc-files",
+] }
+

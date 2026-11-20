@@ -1,0 +1,232 @@
+//! Loading small input files with the generated definitions.
+
+use std::fs;
+use std::path::PathBuf;
+
+use mf6_idm::definition;
+use mf6_idm::load::{DisKind, LoadContext, ModelGrid, load_file};
+use mf6_idm::value::*;
+
+fn write(name: &str, files: &[(&str, &str)]) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mf6-idm-{name}-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    for (f, text) in files {
+        fs::write(dir.join(f), text).unwrap();
+    }
+    dir
+}
+
+fn array(v: Option<&Value>) -> (Vec<usize>, Vec<f64>) {
+    match v {
+        Some(Value::DoubleArray(a)) => (a.shape.clone(), a.data.clone()),
+        other => panic!("not a double array: {other:?}"),
+    }
+}
+
+#[test]
+fn dis_arrays() {
+    let dis = "\
+# comment
+BEGIN options
+  LENGTH_UNITS meters
+END options
+BEGIN dimensions
+  NLAY 2
+  NROW 2
+  NCOL 3
+END dimensions
+BEGIN griddata
+  delr
+    CONSTANT 10.0
+  delc
+    INTERNAL FACTOR 2.0
+    1.0 1.5d0
+  top
+    INTERNAL
+    3*5.0 extra values are ignored
+    1 2 3
+  botm LAYERED
+    CONSTANT -1.0
+    OPEN/CLOSE botm2.txt FACTOR 0.5
+  idomain
+    INTERNAL
+    1 1 1 1 1 1
+    0 1 1 1 1 /
+END griddata
+";
+    let dir = write(
+        "dis",
+        &[("model.dis", dis), ("botm2.txt", "-4 -4 -4\n-6 -6 -6\n")],
+    );
+    let def = definition("GWF", "DIS").unwrap();
+    let c = load_file(
+        def,
+        &dir.join("model.dis"),
+        &dir,
+        "DIS",
+        LoadContext::default(),
+    )
+    .unwrap();
+    assert_eq!(
+        c.get("OPTIONS", "LENGTH_UNITS"),
+        Some(&Value::Str("METERS".into()))
+    );
+    assert_eq!(array(c.get("GRIDDATA", "DELR")), (vec![3], vec![10.0; 3]));
+    assert_eq!(array(c.get("GRIDDATA", "DELC")), (vec![2], vec![2.0, 3.0]));
+    // one row per line for a 2D array
+    assert_eq!(
+        array(c.get("GRIDDATA", "TOP")),
+        (vec![3, 2], vec![5.0, 5.0, 5.0, 1.0, 2.0, 3.0])
+    );
+    let (shape, botm) = array(c.get("GRIDDATA", "BOTM"));
+    assert_eq!(shape, vec![3, 2, 2]);
+    assert_eq!(
+        botm,
+        vec![
+            -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -2.0, -2.0, -2.0, -3.0, -3.0, -3.0
+        ]
+    );
+    // a slash ends the record and leaves the rest unchanged
+    match c.get("GRIDDATA", "IDOMAIN") {
+        Some(Value::IntArray(a)) => assert_eq!(a.data, vec![1, 1, 1, 1, 1, 1, 0, 1, 1, 1, 1, 0]),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn chd_list_is_zero_based() {
+    let chd = "\
+BEGIN options
+  AUXILIARY conc temp
+  BOUNDNAMES
+  TS6 FILEIN heads.ts
+END options
+BEGIN dimensions
+  MAXBOUND 2
+END dimensions
+BEGIN period 2
+  1 1 1  10.0  0.5 1.0  west
+  2 3 4  rising  0.0 2.0
+END period
+";
+    let dir = write("chd", &[("model.chd", chd)]);
+    let def = definition("GWF", "CHD").unwrap();
+    let grid = ModelGrid {
+        kind: DisKind::Dis,
+        shape: vec![2, 3, 4],
+    };
+    let ctx = LoadContext {
+        grid: Some(&grid),
+        grid_b: None,
+        nper: Some(3),
+    };
+    let c = load_file(def, &dir.join("model.chd"), &dir, "CHD-1", ctx).unwrap();
+    assert_eq!(
+        c.get("OPTIONS", "TS6_FILENAME"),
+        Some(&Value::Strings(vec!["heads.ts".into()]))
+    );
+    let p = c.periods().next().unwrap();
+    assert_eq!(p.index, Some(1));
+    let Some(Value::Table(t)) = p.get("STRESS_PERIOD_DATA") else {
+        panic!()
+    };
+    assert_eq!(t.nrow, 2);
+    assert_eq!(
+        t.column("CELLID"),
+        Some(&Column::CellId(vec![
+            Some(CellId::Dis {
+                layer: 0,
+                row: 0,
+                col: 0
+            }),
+            Some(CellId::Dis {
+                layer: 1,
+                row: 2,
+                col: 3
+            }),
+        ]))
+    );
+    assert_eq!(
+        t.column("HEAD"),
+        Some(&Column::TsDouble(vec![
+            TsDouble::Value(10.0),
+            TsDouble::Series("RISING".into())
+        ]))
+    );
+    assert_eq!(
+        t.column("BOUNDNAME"),
+        Some(&Column::Str(vec!["WEST".into(), String::new()]))
+    );
+}
+
+#[test]
+fn maw_settings_and_indices() {
+    let maw = "\
+BEGIN dimensions
+  NMAWWELLS 1
+END dimensions
+BEGIN packagedata
+  1 0.1 -10.0 5.0 THIEM 1
+END packagedata
+BEGIN connectiondata
+  1 1 1 1 1 0.0 -10.0 1.0 0.1
+END connectiondata
+BEGIN period 1
+  1 STATUS INACTIVE
+  1 RATE -1.5
+  1 FLOWING_WELL 1.0 2.0 0.1
+END period
+";
+    let dir = write("maw", &[("model.maw", maw)]);
+    let def = definition("GWF", "MAW").unwrap();
+    let grid = ModelGrid {
+        kind: DisKind::Dis,
+        shape: vec![1, 1, 1],
+    };
+    let ctx = LoadContext {
+        grid: Some(&grid),
+        grid_b: None,
+        nper: Some(1),
+    };
+    let c = load_file(def, &dir.join("model.maw"), &dir, "MAW-1", ctx).unwrap();
+    let Some(Value::Table(t)) = c.get("PACKAGEDATA", "PACKAGEDATA") else {
+        panic!()
+    };
+    assert_eq!(t.column("IFNO"), Some(&Column::Index(vec![Some(0)])));
+    let Some(Value::Table(t)) = c.get("CONNECTIONDATA", "CONNECTIONDATA") else {
+        panic!()
+    };
+    assert_eq!(t.column("ICON"), Some(&Column::Index(vec![Some(0)])));
+    let Some(Value::Table(t)) = c.periods().next().unwrap().get("PERIODDATA") else {
+        panic!()
+    };
+    let Some(Column::Setting(s)) = t.column("MAWSETTING") else {
+        panic!()
+    };
+    assert_eq!(s.len(), 3);
+    assert_eq!(s[0].tag, "STATUS");
+    assert_eq!(s[0].values, vec![Value::Str("INACTIVE".into())]);
+    assert_eq!(s[1].values, vec![Value::Double(-1.5)]);
+    assert_eq!(s[2].tag, "FLOWING_WELLRECORD");
+}
+
+#[test]
+fn errors_name_the_line() {
+    let dir = write(
+        "err",
+        &[(
+            "bad.chd",
+            "BEGIN dimensions\n  MAXBOUND x\nEND dimensions\n",
+        )],
+    );
+    let def = definition("GWF", "CHD").unwrap();
+    let e = load_file(
+        def,
+        &dir.join("bad.chd"),
+        &dir,
+        "CHD-1",
+        LoadContext::default(),
+    )
+    .unwrap_err();
+    assert!(e.to_string().contains("bad.chd:2"), "{e}");
+}

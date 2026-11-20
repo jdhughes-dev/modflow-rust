@@ -1,0 +1,177 @@
+# Modeled on modflow6/.github/workflows/ci.yml; jobs are added as the port grows.
+name: MODFLOW 6 Rust continuous integration
+on:
+  push:
+    paths-ignore:
+      - "**.md"
+  pull_request:
+    paths-ignore:
+      - "**.md"
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+env:
+  PIXI_BETA_WARNING_OFF: true
+jobs:
+  lint:
+    name: Check format and generated files
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.82.1
+
+      - name: Check format
+        run: pixi run check-format
+
+      - name: Check spelling
+        run: pixi run check-spelling
+
+      - name: Check src/meson.build is current
+        run: pixi run check-build
+
+      - name: Check Rust definitions are current
+        run: |
+          pixi run update-rust-definitions
+          git diff --exit-code -- rust/mf6-idm/src/dfn
+
+      - name: Check ported files against the pinned submodule
+        run: pixi run check-upstream
+
+  rust:
+    name: Rust tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.82.1
+
+      - name: Test
+        run: pixi run cargo-test
+
+      - name: Clippy
+        run: pixi run cargo-clippy
+
+  build:
+    name: Build, unit and smoke tests
+    needs: [lint, rust]
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+          - os: macos-15
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.82.1
+          environments: gcc-extended-build
+
+      - name: Custom pixi install
+        run: pixi run install
+
+      - name: Build
+        run: |
+          pixi run -e gcc-extended-build setup builddir -Dunit_tests=enabled
+          pixi run -e gcc-extended-build build builddir
+          pixi run -e gcc-extended-build setup-mf5to6
+          pixi run -e gcc-extended-build build-mf5to6
+
+      - name: Show build log
+        if: failure()
+        run: cat builddir/meson-logs/meson-log.txt
+
+      - name: Unit test
+        run: pixi run -e gcc-extended-build test builddir
+
+      - name: Update flopy
+        run: pixi run update-flopy
+
+      - name: Get executables
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: pixi run get-exes
+
+      - name: Smoke test
+        run: pixi run autotest -n logical --smoke
+
+      - name: Upload failed test output
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: failed-smoke-${{ matrix.os }}
+          path: .failed
+
+  parity:
+    name: Parity with the Fortran reference
+    needs: [lint, rust]
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.82.1
+          environments: gcc-extended-build
+
+      - name: Custom pixi install
+        run: pixi run install
+
+      - name: Build the port and the unmodified Fortran reference
+        run: |
+          pixi run -e gcc-extended-build setup builddir
+          pixi run -e gcc-extended-build build builddir
+          pixi run -e gcc-extended-build setup-mf5to6
+          pixi run -e gcc-extended-build build-mf5to6
+          pixi run -e gcc-extended-build setup-reference
+          pixi run -e gcc-extended-build build-reference
+
+      - name: Update flopy
+        run: pixi run update-flopy
+
+      # the autotests that exercise ported code; outputs must match bit for
+      # bit (macOS builds at -O1, see README.md)
+      - name: Run tests covering ported code
+        run: |
+          tests=$(cd modflow6/autotest && ls test_gwf_newton*.py test_gwf_npf*.py \
+            test_gwf_sto*.py test_gwf_lak*.py test_gwf_maw*.py test_gwf_csub*.py \
+            test_gwf_uzf*.py test_gwf_evt*.py test_gwf_ifmod*.py)
+          pixi run autotest $tests --keep ${{ runner.temp }}/keep
+
+      - name: Compare outputs with the reference
+        run: pixi run check-parity ${{ runner.temp }}/keep
+
+      - name: Load the same simulations with the Rust input reader
+        run: |
+          pixi run cargo build --release --manifest-path rust/Cargo.toml -p mf6-idm
+          find ${{ runner.temp }}/keep -name mfsim.nam -not -path "*mf6_regression*" -print0 \
+            | xargs -0 -n1 dirname | tr '\n' '\0' \
+            | xargs -0 rust/target/release/mf6-idm > ${{ runner.temp }}/idm.log
+          grep -c "^ok" ${{ runner.temp }}/idm.log

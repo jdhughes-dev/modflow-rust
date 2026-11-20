@@ -1,0 +1,4 @@
+[submodule "modflow6"]
+	url = https://github.com/MODFLOW-ORG/modflow6.git
+	branch = develop
+	path = modflow6

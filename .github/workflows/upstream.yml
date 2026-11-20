@@ -1,0 +1,40 @@
+# Weekly check that the port has carried over upstream changes (see AGENTS.md).
+# Fails when modflow6 develop has changed a file listed in tools/ported.txt.
+name: Upstream changes
+on:
+  schedule:
+    - cron: "0 12 * * 1"
+  workflow_dispatch:
+env:
+  PIXI_BETA_WARNING_OFF: true
+jobs:
+  check:
+    name: Check ported files against modflow6 develop
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+        with:
+          submodules: true
+
+      - name: Setup pixi
+        uses: prefix-dev/setup-pixi@v0.11.3
+        with:
+          pixi-version: v0.82.1
+
+      - name: Move the submodule to upstream develop
+        run: |
+          git -C modflow6 fetch origin develop
+          git -C modflow6 log --oneline HEAD..FETCH_HEAD | head -50
+          git -C modflow6 checkout FETCH_HEAD
+
+      - name: Report ported files changed upstream
+        run: pixi run check-upstream
+
+      - name: Report source list changes
+        run: pixi run check-build
+
+      - name: Report definition changes
+        run: |
+          pixi run update-rust-definitions
+          git diff --stat --exit-code -- rust/mf6-idm/src/dfn
