@@ -13,6 +13,8 @@ pub enum Error {
         location: String,
         msg: String,
     },
+    /// loaded values that do not fit the typed structs
+    Convert(String),
 }
 
 impl Error {
@@ -29,6 +31,7 @@ impl fmt::Display for Error {
         match self {
             Error::Io { path, source } => write!(f, "{path}: {source}"),
             Error::Input { location, msg } => write!(f, "{location}: {msg}"),
+            Error::Convert(msg) => write!(f, "{msg}"),
         }
     }
 }

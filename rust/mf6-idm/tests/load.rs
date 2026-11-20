@@ -109,7 +109,8 @@ BEGIN period 2
   2 3 4  rising  0.0 2.0
 END period
 ";
-    let dir = write("chd", &[("model.chd", chd)]);
+    let ts = "BEGIN attributes\n  NAMES rising\n  METHODS linear\nEND attributes\nBEGIN timeseries\n  0.0 1.0\nEND timeseries\n";
+    let dir = write("chd", &[("model.chd", chd), ("heads.ts", ts)]);
     let def = definition("GWF", "CHD").unwrap();
     let grid = ModelGrid {
         kind: DisKind::Dis,
@@ -205,8 +206,8 @@ END period
     };
     assert_eq!(s.len(), 3);
     assert_eq!(s[0].tag, "STATUS");
-    assert_eq!(s[0].values, vec![Value::Str("INACTIVE".into())]);
-    assert_eq!(s[1].values, vec![Value::Double(-1.5)]);
+    assert_eq!(s[0].values[0].1, Value::Str("INACTIVE".into()));
+    assert_eq!(s[1].values[0].1, Value::Double(-1.5));
     assert_eq!(s[2].tag, "FLOWING_WELLRECORD");
 }
 
@@ -229,4 +230,133 @@ fn errors_name_the_line() {
     )
     .unwrap_err();
     assert!(e.to_string().contains("bad.chd:2"), "{e}");
+}
+
+#[test]
+fn referenced_files_are_children() {
+    let wel = "\
+BEGIN options
+  TS6 FILEIN rates.ts
+  OBS6 FILEIN wel.obs
+END options
+BEGIN dimensions
+  MAXBOUND 1
+END dimensions
+BEGIN period 1
+  1 1 1 pumping
+END period
+";
+    // the time-series reader accepts NAME for NAMES
+    let ts = "\
+BEGIN attributes
+  NAME pumping
+  METHOD linear
+END attributes
+BEGIN timeseries
+  0.0 -1.0
+  10.0 -2.5
+END timeseries
+";
+    let obs = "\
+BEGIN continuous FILEOUT wel.csv
+  q1 wel 1
+END continuous
+";
+    let dir = write(
+        "children",
+        &[("m.wel", wel), ("rates.ts", ts), ("wel.obs", obs)],
+    );
+    let def = definition("GWF", "WEL").unwrap();
+    let grid = ModelGrid {
+        kind: DisKind::Dis,
+        shape: vec![1, 1, 1],
+    };
+    let ctx = LoadContext {
+        grid: Some(&grid),
+        grid_b: None,
+        nper: Some(1),
+    };
+    let c = load_file(def, &dir.join("m.wel"), &dir, "WEL-1", ctx).unwrap();
+    assert_eq!(c.children.len(), 2);
+    let ts = &c.children[0];
+    assert_eq!(ts.def.subcomponent, "TS");
+    let Some(Value::Table(t)) = ts.get("TIMESERIES", "TIMESERIES") else {
+        panic!()
+    };
+    assert_eq!(t.column("TS_TIME"), Some(&Column::Double(vec![0.0, 10.0])));
+    assert_eq!(
+        t.column("TS_ARRAY"),
+        Some(&Column::DoubleN {
+            width: 1,
+            data: vec![-1.0, -2.5]
+        })
+    );
+    let obs = &c.children[1];
+    assert_eq!(obs.def.subcomponent, "OBS");
+    assert_eq!(obs.blocks[0].header.as_deref(), Some("FILEOUT wel.csv"));
+}
+
+#[test]
+fn input_after_the_last_block_is_ignored() {
+    // the Fortran stops after the last block it defines
+    let tdis = "\
+BEGIN dimensions
+  NPER 1
+END dimensions
+BEGIN perioddata
+  1.0 1 1.0
+END perioddata
+  1.0 1 1.0 extra rows
+END perioddata
+";
+    let dir = write("trailing", &[("sim.tdis", tdis)]);
+    let def = definition("SIM", "TDIS").unwrap();
+    let c = load_file(
+        def,
+        &dir.join("sim.tdis"),
+        &dir,
+        "TDIS",
+        LoadContext::default(),
+    )
+    .unwrap();
+    let Some(Value::Table(t)) = c.get("PERIODDATA", "PERIODDATA") else {
+        panic!()
+    };
+    assert_eq!(t.nrow, 1);
+}
+
+#[test]
+fn tas_time_blocks_hold_one_array() {
+    let tas = "\
+BEGIN attributes
+  NAME rcharray
+  METHOD linear
+END attributes
+BEGIN time 0.0
+  CONSTANT 0.001
+END time
+BEGIN time 10.0
+  INTERNAL
+  1.0 2.0 3.0 4.0
+END time
+";
+    let dir = write("tas", &[("r.tas", tas)]);
+    let def = definition("UTL", "TAS").unwrap();
+    let grid = ModelGrid {
+        kind: DisKind::Dis,
+        shape: vec![3, 2, 2],
+    };
+    let ctx = LoadContext {
+        grid: Some(&grid),
+        grid_b: None,
+        nper: Some(1),
+    };
+    let c = load_file(def, &dir.join("r.tas"), &dir, "TAS", ctx).unwrap();
+    let times: Vec<&BlockData> = c.blocks.iter().filter(|b| b.name == "TIME").collect();
+    assert_eq!(times.len(), 2);
+    assert_eq!(times[1].header.as_deref(), Some("10.0"));
+    let Some(Value::DoubleArray(a)) = times[1].values.first().map(|(_, v)| v) else {
+        panic!()
+    };
+    assert_eq!(a.data, vec![1.0, 2.0, 3.0, 4.0]);
 }

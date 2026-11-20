@@ -9,7 +9,8 @@ Guidance for AI agents working in the MODFLOW 6 Rust port.
   live there; see `modflow6/AGENTS.md` and `modflow6/DEVELOPER.md`.
 - `src/` holds only Fortran files that replace upstream files of the same
   path under `modflow6/src/`, plus `src/meson.build`, which is generated.
-- `rust/` is the Cargo workspace. `rust/mf6-idm/src/dfn/` is generated.
+- `rust/` is the Cargo workspace. `rust/mf6-idm/src/dfn/` and
+  `rust/mf6-idm/src/typed/` are generated.
 - `tools/` holds the generators and checks. `tools/ported.txt` lists every
   upstream file this repository replaces or follows.
 
@@ -53,7 +54,8 @@ in the `check-upstream` report until it is.
 
 ## Rules
 
-- Do not hand-edit generated files: `src/meson.build`, `rust/mf6-idm/src/dfn/`.
+- Do not hand-edit generated files: `src/meson.build`, `rust/mf6-idm/src/dfn/`,
+  `rust/mf6-idm/src/typed/`.
 - When a Fortran file is replaced in `src/`, or Rust code follows the
   behavior of an upstream file, add the upstream path to `tools/ported.txt`
   with `pixi run check-upstream --record <path>`.
@@ -61,6 +63,9 @@ in the `check-upstream` report until it is.
   each reported upstream change before recording the new blob.
 - Ported numerical code must match the Fortran results; compare outputs
   against a build of the same upstream commit (see README.md).
+- Keep Rust state in structs passed explicitly, not in globals or static variables,
+  so each simulation instance can later own its memory (README step 9). The
+  only exception is the FFI wrapper that holds the hybrid's single instance.
 - Input is 1-based and becomes 0-based when read by `mf6-idm`; values passed
   back to Fortran, written to output files, or exposed through BMI stay
   1-based.

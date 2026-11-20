@@ -82,7 +82,7 @@ fn column(c: &Column) -> String {
             format!(
                 "{{\"tag\":{},\"values\":{}}}",
                 esc(s.tag),
-                list(&s.values, value)
+                list(&s.values, |(_, v)| value(v))
             )
         }),
     }
@@ -173,10 +173,11 @@ pub fn component(c: &ComponentInput) -> String {
         .collect::<Vec<_>>()
         .join(",");
     format!(
-        "{{\"component\":{},\"subcomponent\":{},\"name\":{},\"blocks\":[{blocks}]}}",
+        "{{\"component\":{},\"subcomponent\":{},\"name\":{},\"blocks\":[{blocks}],\"children\":{}}}",
         esc(c.def.component),
         esc(c.def.subcomponent),
-        esc(&c.name)
+        esc(&c.name),
+        list(&c.children, component)
     )
 }
 

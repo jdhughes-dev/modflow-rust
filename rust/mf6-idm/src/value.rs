@@ -31,6 +31,23 @@ pub struct Array<T> {
     pub data: Vec<T>,
 }
 
+/// Array that may instead name a time-array series (period blocks).
+#[derive(Debug, Clone, PartialEq)]
+pub enum ArrayInput<T> {
+    Values(Array<T>),
+    Series(String),
+}
+
+/// Block that repeats with a header value, e.g. PERIOD 3.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Numbered<T> {
+    /// header number, 0-based
+    pub index: Option<u32>,
+    /// header text when it is not a number
+    pub header: Option<String>,
+    pub data: T,
+}
+
 /// Column of a list (recarray).
 #[derive(Debug, Clone, PartialEq)]
 pub enum Column {
@@ -62,8 +79,10 @@ pub enum Column {
 /// One keystring entry, e.g. "STATUS ACTIVE" or "RATE 1.5".
 #[derive(Debug, Clone, PartialEq)]
 pub struct Setting {
+    /// keystring member, e.g. STATUS or FLOWING_WELLRECORD
     pub tag: &'static str,
-    pub values: Vec<Value>,
+    /// values given, with their definitions
+    pub values: Vec<(&'static ParamDef, Value)>,
 }
 
 /// List of rows.
@@ -131,6 +150,8 @@ pub struct ComponentInput {
     /// package name, e.g. CHD-1
     pub name: String,
     pub blocks: Vec<BlockData>,
+    /// files this one names with FILEIN, e.g. time series and observations
+    pub children: Vec<ComponentInput>,
 }
 
 impl ComponentInput {

@@ -58,7 +58,7 @@ fn ftype_name(ftype: &str) -> String {
 
 /// Definition suffix for array-based input: A for READASARRAYS, G for
 /// READARRAYGRID.
-fn array_variant(path: &Path) -> &'static str {
+pub(crate) fn array_variant(path: &Path) -> &'static str {
     let Ok(text) = std::fs::read_to_string(path) else {
         return "";
     };

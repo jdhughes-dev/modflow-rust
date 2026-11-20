@@ -37,4 +37,4 @@ jobs:
       - name: Report definition changes
         run: |
           pixi run update-rust-definitions
-          git diff --stat --exit-code -- rust/mf6-idm/src/dfn
+          git diff --stat --exit-code -- rust/mf6-idm/src/dfn rust/mf6-idm/src/typed

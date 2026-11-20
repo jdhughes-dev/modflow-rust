@@ -122,6 +122,8 @@ struct Loader<'a> {
     ctx: LoadContext<'a>,
     rd: LineReader,
     blocks: Vec<BlockData>,
+    /// files named by FILEIN, as (file type, file name), e.g. ("TS6", "a.ts")
+    refs: Vec<(String, String)>,
 }
 
 /// Load a file for the given component definition.
@@ -138,13 +140,44 @@ pub fn load_file(
         ctx,
         rd,
         blocks: Vec::new(),
+        refs: Vec::new(),
     };
     ld.load()?;
+    let mut children = Vec::new();
+    for (ftype, fname) in &ld.refs {
+        let Some(cdef) = child_definition(def, ftype, &ld.rd.resolve(fname)) else {
+            // not a block file, e.g. NETCDF
+            continue;
+        };
+        let path = ld.rd.resolve(fname);
+        let child = load_file(cdef, &path, base_dir, fname, ctx)
+            .map_err(|e| ld.rd.error(format!("{ftype} {fname}: {e}")))?;
+        children.push(child);
+    }
     Ok(ComponentInput {
         def,
         name: name.to_string(),
         blocks: ld.blocks,
+        children,
     })
+}
+
+/// Definition for a file named by FILEIN, e.g. TS6 -> UTL-TS.
+fn child_definition(
+    parent: &ComponentDef,
+    ftype: &str,
+    path: &Path,
+) -> Option<&'static ComponentDef> {
+    let sub = ftype.trim_end_matches('6').to_ascii_uppercase();
+    let sub = match (sub.as_str(), parent.subcomponent) {
+        ("TAB", "LAK") => "LAKTAB".to_string(),
+        ("TAB", "SFR") => "SFRTAB".to_string(),
+        ("SPC", _) => format!("SPC{}", crate::sim::array_variant(path)),
+        _ => sub,
+    };
+    [parent.component, "UTL", "GWF", "GWT", "GWE"]
+        .iter()
+        .find_map(|c| crate::definition(c, &sub))
 }
 
 impl<'a> Loader<'a> {
@@ -160,17 +193,39 @@ impl<'a> Loader<'a> {
                 _ => continue,
             }
             let bname = tok.next_upper();
-            let Some(bi) = self.def.blocks.iter().position(|b| b.name == bname) else {
-                return Err(self.rd.error(format!("unknown block '{bname}'")));
-            };
-            let bdef = &self.def.blocks[bi];
-            if let Some(l) = last
-                && (bi < l || (bi == l && !bdef.block_variable))
-            {
-                return Err(self
-                    .rd
-                    .error(format!("block {bname} out of order or repeated")));
+            let pos = self.def.blocks.iter().position(|b| b.name == bname);
+            // after the period blocks, any other block ends the input
+            if last_period.is_some() && bname != "PERIOD" {
+                break;
             }
+            let in_order = match (pos, last) {
+                (None, _) => false,
+                (Some(bi), Some(l)) => bi > l || (bi == l && self.def.blocks[bi].block_variable),
+                (Some(_), None) => true,
+            };
+            if !in_order {
+                // a block the Fortran does not search for: input readers that
+                // are not IDM skip it; IDM stops if nothing required remains
+                if !self.def.idm {
+                    self.skip_block(&bname)?;
+                    continue;
+                }
+                let from = last.map_or(0, |l| l + 1);
+                if self.def.blocks[from..]
+                    .iter()
+                    .any(|b| b.required && b.name != "PERIOD")
+                {
+                    return Err(match pos {
+                        None => self.rd.error(format!("unknown block '{bname}'")),
+                        Some(_) => self
+                            .rd
+                            .error(format!("block {bname} out of order or repeated")),
+                    });
+                }
+                break;
+            }
+            let bi = pos.expect("block is defined");
+            let bdef = &self.def.blocks[bi];
             self.check_required(last.map_or(0, |l| l + 1), bi)?;
             last = Some(bi);
             let header = tok.rest().to_string();
@@ -206,8 +261,41 @@ impl<'a> Loader<'a> {
                 header,
                 values,
             });
+            // the Fortran stops reading after the last block it defines
+            if bi + 1 == self.def.blocks.len() && !bdef.block_variable {
+                break;
+            }
         }
         self.check_required(last.map_or(0, |l| l + 1), self.def.blocks.len())
+    }
+
+    /// Files named in list rows, e.g. "1 TAB6 FILEIN lak1.tab".
+    fn table_refs(&mut self, table: &Table) {
+        let Some(i) = table.columns.iter().position(|(p, _)| p.tag == "FILEIN") else {
+            return;
+        };
+        let Some((head, Column::Int(present))) = i.checked_sub(1).map(|h| &table.columns[h]) else {
+            return;
+        };
+        let Some((_, Column::Str(names))) = table.columns.get(i + 1) else {
+            return;
+        };
+        for (p, f) in present.iter().zip(names) {
+            if *p == 1 {
+                self.refs.push((head.tag.to_string(), f.clone()));
+            }
+        }
+    }
+
+    /// Skip lines to the END of a block.
+    fn skip_block(&mut self, name: &str) -> Result<()> {
+        while let Some(line) = self.rd.next_line() {
+            let mut tok = Tokens::new(&line);
+            if tok.next_upper() == "END" && tok.next_upper() == name {
+                return Ok(());
+            }
+        }
+        Err(self.rd.error(format!("END {name} not found")))
     }
 
     /// Error if a required block in [from, to) was skipped.
@@ -256,8 +344,23 @@ impl<'a> Loader<'a> {
         if let Some(agg) = agg {
             let mut values = Vec::new();
             let table = self.read_table(bdef, agg, &mut values)?;
+            self.table_refs(&table);
             values.insert(0, (agg, Value::Table(table)));
             Ok(values)
+        } else if let [p] = self.def.block_params(bdef.name).collect::<Vec<_>>()[..]
+            && !p.tagged
+            && matches!(p.ptype, ParamType::DoubleArray(_))
+        {
+            let n = self.dim("NCPL")?;
+            let data = read_array::<f64>(&mut self.rd, n, None)?;
+            self.expect_end(bdef)?;
+            Ok(vec![(
+                p,
+                Value::DoubleArray(Array {
+                    shape: vec![n],
+                    data,
+                }),
+            )])
         } else {
             self.read_params(bdef)
         }
@@ -320,6 +423,18 @@ impl<'a> Loader<'a> {
             })
     }
 
+    /// Number of names in a string list read so far, including in records.
+    fn strings_len(&self, name: &str) -> Option<usize> {
+        fn find(values: &[(&'static ParamDef, Value)], name: &str) -> Option<usize> {
+            values.iter().find_map(|(p, v)| match v {
+                Value::Strings(s) if p.tag.eq_ignore_ascii_case(name) => Some(s.len()),
+                Value::Record(r) => find(r, name),
+                _ => None,
+            })
+        }
+        self.blocks.iter().find_map(|b| find(&b.values, name))
+    }
+
     fn aux_names(&self) -> Vec<String> {
         self.blocks
             .iter()
@@ -358,6 +473,9 @@ impl<'a> Loader<'a> {
         if let Some(v) = self.scalar(name) {
             return Ok(v.max(0) as usize);
         }
+        if let Some(n) = self.strings_len(name) {
+            return Ok(n);
+        }
         if let Some(v) = self.ctx.grid.and_then(|g| g.dim(name)) {
             return Ok(v);
         }
@@ -370,7 +488,11 @@ impl<'a> Loader<'a> {
         let mut values: Vec<(&'static ParamDef, Value)> = Vec::new();
         while let Some(line) = self.block_line(bdef)? {
             let mut tok = Tokens::new(&line);
-            let tag = tok.next_upper();
+            let mut tag = tok.next_upper();
+            // the time-series reader accepts NAME for NAMES
+            if self.def.subcomponent == "TS" && tag == "NAME" {
+                tag = "NAMES".to_string();
+            }
             let Some(p) = self.def.param(bdef.name, &tag) else {
                 // an aux variable name in an array-based period block
                 if let Some(aux) = self.aux_array(bdef, &tag, &mut tok)? {
@@ -464,7 +586,7 @@ impl<'a> Loader<'a> {
     }
 
     fn string_value(&self, p: &ParamDef, tok: &mut Tokens) -> Value {
-        if p.shape == ["NAUX"] {
+        if p.shape == ["NAUX"] || (p.in_record && !p.shape.is_empty()) {
             let mut names = Vec::new();
             for t in tok.by_ref() {
                 names.push(t.to_ascii_uppercase());
@@ -496,6 +618,7 @@ impl<'a> Loader<'a> {
             let fp = self.member(bdef.name, members[2])?;
             let fname = self.token(tok)?.to_string();
             if members[1] == "FILEIN" {
+                self.refs.push((members[0].to_string(), fname.clone()));
                 if let Some((_, Value::Strings(s))) =
                     values.iter_mut().find(|(p, _)| std::ptr::eq(*p, fp))
                 {
@@ -810,7 +933,9 @@ impl<'a> Loader<'a> {
     }
 
     fn grid_for(&self, p: &ParamDef) -> Result<&'a ModelGrid> {
-        let g = if p.tag == "CELLIDM2" {
+        // second model of an exchange: CELLIDM2, and CELLIDM of an exchange GNC
+        let second = p.tag == "CELLIDM2" || (p.tag == "CELLIDM" && self.ctx.grid_b.is_some());
+        let g = if second {
             self.ctx.grid_b
         } else {
             self.ctx.grid
@@ -922,6 +1047,11 @@ impl<'a> Loader<'a> {
                     let ids: Vec<i32> = (0..g.ncelldim())
                         .map(|_| self.int(tok))
                         .collect::<Result<_>>()?;
+                    // a zero cell id means none in readers that are not IDM, e.g. GNC
+                    if !self.def.idm && ids.iter().all(|&x| x == 0) {
+                        v.push(None);
+                        return Ok(());
+                    }
                     let id = g
                         .cellid(&ids)
                         .ok_or_else(|| self.rd.error(format!("invalid cell id {ids:?}")))?;
@@ -1021,7 +1151,7 @@ impl<'a> Loader<'a> {
                 };
                 v.push(Setting {
                     tag: sp.tag,
-                    values: values.into_iter().map(|(_, x)| x).collect(),
+                    values,
                 });
             }
         }
