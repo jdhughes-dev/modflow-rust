@@ -1,0 +1,7 @@
+//! Utilities (modflow6/src/Utilities).
+
+pub mod array_read;
+pub mod block_parser;
+pub mod constants;
+pub mod idm;
+pub mod smoothing_functions;

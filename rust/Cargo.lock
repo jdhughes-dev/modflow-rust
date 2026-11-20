@@ -5,7 +5,3 @@ version = 4
 [[package]]
 name = "mf6-core"
 version = "6.9.0-dev0"
-
-[[package]]
-name = "mf6-idm"
-version = "6.9.0-dev0"

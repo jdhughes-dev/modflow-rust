@@ -40,7 +40,7 @@ jobs:
       - name: Check Rust definitions are current
         run: |
           pixi run update-rust-definitions
-          git diff --exit-code -- rust/mf6-idm/src/dfn rust/mf6-idm/src/typed
+          git diff --exit-code -- rust/src/idm
 
       - name: Check ported files against the pinned submodule
         run: pixi run check-upstream
@@ -170,7 +170,7 @@ jobs:
 
       - name: Load and type the same simulations with the Rust input reader
         run: |
-          pixi run cargo build --release --manifest-path rust/Cargo.toml -p mf6-idm
+          pixi run cargo build --release --manifest-path rust/Cargo.toml --bin mf6-idm
           find ${{ runner.temp }}/keep -name mfsim.nam -not -path "*mf6_regression*" -print0 \
             | xargs -0 -n1 dirname | tr '\n' '\0' \
             | xargs -0 rust/target/release/mf6-idm --typed > ${{ runner.temp }}/idm.log

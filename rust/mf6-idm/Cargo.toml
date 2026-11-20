@@ -1,6 +1,0 @@
-[package]
-name = "mf6-idm"
-description = "MODFLOW 6 input data model"
-version.workspace = true
-edition.workspace = true
-license.workspace = true

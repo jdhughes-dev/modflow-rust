@@ -436,12 +436,12 @@ def make_typed(dfn, attrs, header: str) -> tuple[str, str]:
     src = (
         header
         + "\n#![allow(unused_mut, clippy::all)]\n\n"
-        + "use crate::convert;\n"
+        + "use crate::utilities::idm::typed_convert as convert;\n"
         + "#[allow(unused_imports)]\n"
-        + "use crate::defn::ParamDef;\n"
-        + "use crate::error::Result;\n"
+        + "use crate::utilities::idm::input_definition::ParamDef;\n"
+        + "use crate::utilities::idm::error::Result;\n"
         + "#[allow(unused_imports)]\n"
-        + "use crate::value::*;\n\n"
+        + "use crate::utilities::idm::input_value::*;\n\n"
         + "\n".join(g.items)
     )
     return tname, src
