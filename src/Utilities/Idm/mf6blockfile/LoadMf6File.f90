@@ -732,6 +732,7 @@ contains
     character(len=LINELENGTH) :: shape_name
     integer(I4B), pointer :: pkgdata_maxbound
     integer(I4B) :: irsblk, nitems
+    character(len=LINELENGTH) :: rsname
 
     nrows = -1
 
@@ -873,12 +874,16 @@ contains
       call this%parser%terminateblock()
       close (oc_inunit)
     else
-      ! read from the Rust loader if it read the block, otherwise from ascii
+      ! read from the Rust loader if it read the block, otherwise from ascii;
+      ! a repeating block is named with its number
       irsblk = 0
       if (this%rs_handle > 0) then
-        irsblk = idm_rs_block(this%rs_handle, &
-                              trim(this%mf6_input%block_dfns(iblk)%blockname) &
-                              //c_null_char, nitems)
+        rsname = this%mf6_input%block_dfns(iblk)%blockname
+        if (blocknum > 0) then
+          write (rsname, '(a,1x,i0)') trim(rsname), blocknum
+        end if
+        irsblk = idm_rs_block(this%rs_handle, trim(rsname)//c_null_char, &
+                              nitems)
       end if
       if (irsblk > 0) then
         nrowsread = this%load_rs_list(this%structarray, irsblk, nitems)
@@ -1803,9 +1808,14 @@ contains
       end if
     end do
 
-    ! store each column
+    ! store each column, after the block number of a repeating block
     jfirst = 1
-    if (sa%blocknum > 0) jfirst = 2
+    if (sa%blocknum > 0) then
+      jfirst = 2
+      do j = 1, irow
+        sa%struct_vectors(1)%int1d(j) = sa%blocknum
+      end do
+    end if
     do item = 1, nitems
       call idm_rs_item(this%rs_handle, irsblk, item, tag, len(tag), kind, nvals)
       call idm_rs_item_info(this%rs_handle, irsblk, item, nrow, nstrs)

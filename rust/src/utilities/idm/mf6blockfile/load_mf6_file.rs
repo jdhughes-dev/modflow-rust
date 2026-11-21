@@ -513,6 +513,7 @@ impl<'a> Loader<'a> {
             let table = self.read_table(bdef, agg, &mut values)?;
             self.table_refs(&table);
             values.insert(0, (agg, Value::Table(table)));
+            self.cur_marks.insert(0, Mark::default());
             Ok(values)
         } else if let [p] = self.def.block_params(bdef.name).collect::<Vec<_>>()[..]
             && !p.tagged
@@ -1156,7 +1157,11 @@ impl<'a> Loader<'a> {
             .map(|p| self.empty_column(p))
             .collect::<Result<_>>()?;
         let mut nrow = 0;
+        // a scalar is marked with its line in the block body
+        self.cur_marks.clear();
+        let mut iline = 0;
         while let Some(line) = self.block_line(bdef)? {
+            iline += 1;
             let mut tok = Tokens::new(&line);
             // scalar in a list block, e.g. MXITER in SOLUTIONGROUP
             let first = tok.clone().next_upper();
@@ -1171,6 +1176,10 @@ impl<'a> Loader<'a> {
                     Value::Double(self.double(&mut tok)?)
                 };
                 extra.push((p, v));
+                self.cur_marks.push(Mark {
+                    line: iline - 1,
+                    nopened: 0,
+                });
                 continue;
             }
             let ncols = cols.len();

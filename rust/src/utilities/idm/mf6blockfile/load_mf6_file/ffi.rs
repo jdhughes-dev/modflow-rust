@@ -74,6 +74,8 @@ struct StaticFile {
     period: Option<Periods>,
     /// keystring lists are given as a column per member, not as text
     keystring: bool,
+    /// position in `blocks` and 1-based number of each repeating block
+    numbers: Vec<(usize, i32)>,
 }
 
 /// Period blocks still to be read, and the grids to read them with.
@@ -510,8 +512,14 @@ fn static_blocks(
         let Some(bdef) = def.block(b.name) else {
             continue;
         };
-        // repeating blocks stay with the Fortran reader
+        // repeating lists, e.g. SOLUTIONGROUP, are found by number
         if bdef.block_variable {
+            if let (true, Some(n)) = (bdef.aggregate, b.index)
+                && let Ok(items) = group_items(b, marks.get(ib).map_or(&[], |m| m), ctx)
+            {
+                file.numbers.push((file.blocks.len(), n as i32 + 1));
+                file.blocks.push((b.name, items));
+            }
             continue;
         }
         if file.blocks.iter().any(|(n, _)| *n == b.name) {
@@ -535,6 +543,40 @@ fn static_blocks(
         file.blocks.push((b.name, items));
     }
     Ok(file)
+}
+
+/// Columns of a repeating list whose scalars, e.g. MXITER in SOLUTIONGROUP,
+/// are rows of tag and value, in file order, as the Fortran reads them.
+fn group_items(b: &BlockData, marks: &[Mark], ctx: &LoadContext) -> Result<Vec<Item>, String> {
+    let Some((_, Value::Table(t))) = b.values.first() else {
+        return Err(format!("{} is not a list", b.name));
+    };
+    let mut items = Vec::new();
+    table_items(t, ctx, false, &mut items)?;
+    let extras = &b.values[1..];
+    if extras.is_empty() {
+        return Ok(items);
+    }
+    if items.len() < 2 || items.iter().any(|it| it.kind != COL_STRING) {
+        return Err(format!("scalars in list {}", b.name));
+    }
+    for (iv, (p, v)) in extras.iter().enumerate() {
+        let Value::Int(n) = v else {
+            return Err(format!("{} in list {}", p.tag, b.name));
+        };
+        // line of the scalar in the block body
+        let row = marks.get(iv + 1).ok_or("scalar not marked")?.line;
+        for (ic, it) in items.iter_mut().enumerate() {
+            let text = match ic {
+                0 => p.tag.to_string(),
+                1 => n.to_string(),
+                _ => String::new(),
+            };
+            it.strs.insert(row.min(it.strs.len()), text);
+            it.nrow += 1;
+        }
+    }
+    Ok(items)
 }
 
 /// Items of a block read a tag at a time, each marked where its value was
@@ -803,11 +845,21 @@ pub unsafe extern "C" fn idm_rs_block(
         let Some(Some(file)) = files.get((*handle - 1).max(0) as usize) else {
             return 0;
         };
-        match file
-            .blocks
-            .iter()
-            .position(|(n, _)| n.eq_ignore_ascii_case(name))
-        {
+        // a repeating block is named with its number, e.g. "SOLUTIONGROUP 1"
+        let found = match name.split_once(' ') {
+            Some((name, num)) => file
+                .numbers
+                .iter()
+                .find(|(i, n)| {
+                    file.blocks[*i].0.eq_ignore_ascii_case(name) && num.trim().parse() == Ok(*n)
+                })
+                .map(|(i, _)| *i),
+            None => file
+                .blocks
+                .iter()
+                .position(|(n, _)| n.eq_ignore_ascii_case(name)),
+        };
+        match found {
             Some(i) => {
                 *nitems = file.blocks[i].1.len() as i32;
                 i as i32 + 1
@@ -1067,6 +1119,35 @@ mod tests {
         let file = open("EXG", "GWFGWF", &f, None, None).unwrap();
         let names: Vec<_> = file.blocks.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ["OPTIONS", "DIMENSIONS"]);
+    }
+
+    #[test]
+    fn solution_groups_are_found_by_number_with_scalars_as_rows() {
+        let dir = std::env::temp_dir().join("mf6_ffi_simnam");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = write(
+            &dir,
+            "mfsim.nam",
+            "BEGIN TIMING\n  TDIS6 a.tdis\nEND TIMING\n\
+             BEGIN MODELS\n  gwf6 a.nam a\n  gwf6 b.nam b\nEND MODELS\n\
+             BEGIN EXCHANGES\nEND EXCHANGES\n\
+             BEGIN SOLUTIONGROUP 1\n  ims6 a.ims a\n  mxiter 5\n  ims6 b.ims b\n\
+             END SOLUTIONGROUP\n\
+             BEGIN SOLUTIONGROUP 2\n  ims6 c.ims a b\nEND SOLUTIONGROUP\n",
+        );
+        let file = open("SIM", "NAM", &f, None, None).unwrap();
+        let strs = |ib: usize, tag: &str| -> Vec<String> {
+            let it = file.blocks[ib].1.iter().find(|it| it.tag == tag).unwrap();
+            assert_eq!(it.nrow, it.strs.len());
+            it.strs.clone()
+        };
+        let [(i1, 1), (i2, 2)] = file.numbers[..] else {
+            panic!("{:?}", file.numbers)
+        };
+        assert_eq!(strs(i1, "SLNTYPE"), ["IMS6", "MXITER", "IMS6"]);
+        assert_eq!(strs(i1, "SLNFNAME"), ["a.ims", "5", "b.ims"]);
+        assert_eq!(strs(i1, "SLNMNAMES"), ["a", "", "b"]);
+        assert_eq!(strs(i2, "SLNMNAMES"), ["a b"]);
     }
 
     #[test]
