@@ -78,6 +78,15 @@ module LoadMf6FileModule
       integer(c_int), intent(in) :: lenerr
       integer(c_int) :: status
     end function idm_rs_open
+    function idm_rs_period(handle, kper, iblock, nitems, errmsg, lenerr) &
+      result(status) bind(C, name='idm_rs_period')
+      import :: c_char, c_int
+      integer(c_int), intent(in) :: handle, kper
+      integer(c_int), intent(out) :: iblock, nitems
+      character(kind=c_char), dimension(*), intent(out) :: errmsg
+      integer(c_int), intent(in) :: lenerr
+      integer(c_int) :: status
+    end function idm_rs_period
     subroutine idm_rs_close(handle) bind(C, name='idm_rs_close')
       import :: c_int
       integer(c_int), intent(in) :: handle
@@ -163,6 +172,8 @@ module LoadMf6FileModule
     integer(I4B) :: iauxiliary
     integer(I4B) :: iout !< inunit for list log
     integer(I4B) :: rs_handle = 0 !< Rust loader handle, 0 when not in use
+    logical(LGP) :: rs_strict = .false. !< a file the Rust loader rejects is an error
+    logical(LGP) :: rs_keep = .false. !< keep the Rust loader for period blocks
   contains
     procedure :: load
     procedure :: init
@@ -187,6 +198,7 @@ module LoadMf6FileModule
     procedure :: load_rs_array
     procedure :: load_rs_list
     procedure :: load_rs_column
+    procedure :: rs_period
   end type LoadMf6FileType
 
 contains
@@ -305,8 +317,8 @@ contains
       ! destroy the structured array reader
       call destructStructArray(this%structarray)
     end if
-    ! release the Rust loader
-    if (this%rs_handle > 0) then
+    ! release the Rust loader unless period blocks are read from it
+    if (this%rs_handle > 0 .and. .not. this%rs_keep) then
       call idm_rs_close(this%rs_handle)
       this%rs_handle = 0
     end if
@@ -857,7 +869,7 @@ contains
                               //c_null_char, nitems)
       end if
       if (irsblk > 0) then
-        nrowsread = this%load_rs_list(irsblk, nitems)
+        nrowsread = this%load_rs_list(this%structarray, irsblk, nitems)
       else
         nrowsread = this%structarray%read_from_parser(this%parser, &
                                                       this%ts_active, &
@@ -1566,6 +1578,10 @@ contains
       end if
     end do
     deallocate (this%ts_sas)
+    if (this%rs_handle > 0) then
+      call idm_rs_close(this%rs_handle)
+      this%rs_handle = 0
+    end if
   end subroutine cleanup
 
   !> @brief Read the file with the Rust loader
@@ -1588,6 +1604,7 @@ contains
     call get_environment_variable('MF6_IDM_LOADER', mode)
     call upcase(mode)
     if (mode == 'FORTRAN') return
+    this%rs_strict = (mode == 'RUST')
 
     ! model grid, when the discretization has been read
     idis = 0
@@ -1745,17 +1762,16 @@ contains
   !! structarray is sized and checked the same way; the columns are then
   !! stored from the Rust values.
   !<
-  function load_rs_list(this, irsblk, nitems) result(irow)
+  function load_rs_list(this, sa, irsblk, nitems) result(irow)
     class(LoadMf6FileType) :: this
+    type(StructArrayType), pointer, intent(in) :: sa !< list to fill
     integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
     integer(I4B), intent(in) :: nitems !< number of columns read
     integer(I4B) :: irow
-    type(StructArrayType), pointer :: sa
     character(len=LINELENGTH) :: tag
     logical(LGP) :: endOfBlock
     integer(I4B) :: item, kind, nvals, nrow, nstrs, j, jfirst, icol
 
-    sa => this%structarray
     irow = 0
     if (sa%deferred_shape) sa%nrow = 0
     do
@@ -1794,7 +1810,8 @@ contains
         call store_error(errmsg)
         call store_error_filename(this%filename)
       end if
-      call this%load_rs_column(icol, irsblk, item, kind, nvals, nrow, nstrs)
+      call this%load_rs_column(sa, icol, irsblk, item, kind, nvals, nrow, &
+                               nstrs)
     end do
 
     ! as read_from_parser
@@ -1806,8 +1823,10 @@ contains
 
   !> @brief Store one list column from the Rust loader
   !<
-  subroutine load_rs_column(this, icol, irsblk, item, kind, nvals, nrow, nstrs)
+  subroutine load_rs_column(this, sa, icol, irsblk, item, kind, nvals, nrow, &
+                            nstrs)
     class(LoadMf6FileType) :: this
+    type(StructArrayType), pointer, intent(in) :: sa !< list to fill
     integer(I4B), intent(in) :: icol !< structarray column
     integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
     integer(I4B), intent(in) :: item !< column in the Rust block
@@ -1822,7 +1841,7 @@ contains
     integer(I4B) :: i, n, k, m, ncount, iv, irow, ia_last, expected
     logical(LGP) :: ok
 
-    sv => this%structarray%struct_vectors(icol)
+    sv => sa%struct_vectors(icol)
     allocate (ints(max(nvals, 1)))
     allocate (dbls(max(nvals, 1)))
 
@@ -1864,7 +1883,7 @@ contains
         if (nstrs > 0) then
           if (idm_rs_item_str(this%rs_handle, irsblk, item, i, str, &
                               len(str)) > 0) then
-            call sv%add_ts_strloc(str, this%structarray%startidx(icol), 1, i)
+            call sv%add_ts_strloc(str, sa%startidx(icol), 1, i)
           end if
         end if
       end do
@@ -1894,7 +1913,7 @@ contains
           if (nstrs > 0) then
             if (idm_rs_item_str(this%rs_handle, irsblk, item, k, str, &
                                 len(str)) > 0) then
-              m = this%structarray%startidx(icol) + n - 1
+              m = sa%startidx(icol) + n - 1
               call sv%add_ts_strloc(str, m, n, i)
             end if
           end if
@@ -1918,6 +1937,43 @@ contains
     deallocate (ints)
     deallocate (dbls)
   end subroutine load_rs_column
+
+  !> @brief Read period kper with the Rust loader
+  !!
+  !! Return whether its list columns were read; if not, the parser reads the
+  !! block, and later periods too.
+  !<
+  function rs_period(this, kper, irsblk, nitems) result(found)
+    class(LoadMf6FileType) :: this
+    integer(I4B), intent(in) :: kper !< period number
+    integer(I4B), intent(out) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(out) :: nitems !< number of columns read
+    logical(LGP) :: found
+    character(len=LINELENGTH) :: msg
+
+    found = .false.
+    irsblk = 0
+    nitems = 0
+    if (this%rs_handle <= 0) then
+      if (this%rs_strict) then
+        call store_error('Rust input loader: period blocks are not read.')
+        call store_error_filename(this%filename)
+      end if
+      return
+    end if
+    msg = ''
+    if (idm_rs_period(this%rs_handle, kper, irsblk, nitems, msg, &
+                      len(msg)) == 0) then
+      found = .true.
+    else
+      call idm_rs_close(this%rs_handle)
+      this%rs_handle = 0
+      if (this%rs_strict) then
+        call store_error('Rust input loader: '//trim(msg))
+        call store_error_filename(this%filename)
+      end if
+    end if
+  end function rs_period
 
   !> @brief Store one value read by the Rust loader, as load_tag does
   !<

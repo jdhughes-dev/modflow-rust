@@ -10,6 +10,7 @@ src/Utilities/Idm/ModelPackageInputs.f90         9e53a811ee9a70cd3c1e35d4421935d
 src/Utilities/Idm/ModflowInput.f90               fef3f5028b14c697789534695bc8df0897a93d9a  rust/src/utilities/idm/idm_load.rs
 src/Utilities/Idm/mf6blockfile/IdmMf6File.f90    c0de868432714d6ce2f334d19696332a5b84f18f  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/Idm/mf6blockfile/LoadMf6File.f90   b0703e8ebc21bcf091edeb65de8f0f6d92a1970d  src/Utilities/Idm/mf6blockfile/LoadMf6File.f90
+src/Utilities/Idm/mf6blockfile/Mf6FileList.f90   35b2ea51a0d7234d427a6ef4fcca300b5a84401e  src/Utilities/Idm/mf6blockfile/Mf6FileList.f90
 src/Utilities/Idm/mf6blockfile/StructArray.f90   b36b77080f54962306608d29e4b922a9442e80cd  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/Idm/mf6blockfile/StructVector.f90  e4f382c8cb5afb116d20d00c35afd84c304eec2b  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/SmoothingFunctions.f90             5f3b136dc1b141cffff987bb06fe42a30b69e006  src/Utilities/SmoothingFunctions.f90

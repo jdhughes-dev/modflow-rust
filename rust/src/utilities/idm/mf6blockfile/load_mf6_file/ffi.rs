@@ -15,7 +15,7 @@ use std::ffi::{CStr, c_char};
 use std::path::Path;
 use std::sync::Mutex;
 
-use super::{DisKind, LoadContext, Mark, ModelGrid, load_blocks};
+use super::{DisKind, LoadContext, Mark, ModelGrid, PeriodReader, load_blocks};
 use crate::utilities::constants::DNODATA;
 use crate::utilities::idm::definition;
 use crate::utilities::idm::input_definition::{ComponentDef, ParamDef, ParamType};
@@ -65,10 +65,20 @@ impl Item {
     }
 }
 
-/// Non-list blocks of one file, in file order.
-#[derive(Debug, Default)]
+/// Non-list blocks of one file, in file order, then the period block read
+/// last.
+#[derive(Default)]
 struct StaticFile {
     blocks: Vec<(&'static str, Vec<Item>)>,
+    /// reader of the period blocks; None once one cannot be read
+    period: Option<Periods>,
+}
+
+/// Period blocks still to be read, and the grids to read them with.
+struct Periods {
+    reader: PeriodReader,
+    grid: Option<ModelGrid>,
+    grid_b: Option<ModelGrid>,
 }
 
 /// Files open between `idm_rs_open` and `idm_rs_close`. The hybrid has one
@@ -393,7 +403,56 @@ fn open(
     let file = load_blocks(def, path, Path::new("."), ctx, true)
         .or_else(|_| load_blocks(def, path, Path::new("."), ctx, false))
         .map_err(|e| e.to_string())?;
-    static_blocks(&file.blocks, &file.marks, def, &ctx)
+    let mut out = static_blocks(&file.blocks, &file.marks, def, &ctx)?;
+    out.period = Some(Periods {
+        reader: PeriodReader::new(def, file.blocks, file.rd),
+        grid: grid.cloned(),
+        grid_b: grid_b.cloned(),
+    });
+    Ok(out)
+}
+
+/// Read the next period block, which must be period `kper`, and add its
+/// list columns as the last block. After an error no more are read.
+fn next_period(file: &mut StaticFile, kper: i32) -> Result<(), String> {
+    let r = read_period(file, kper);
+    if r.is_err() {
+        file.period = None;
+    }
+    r
+}
+
+fn read_period(file: &mut StaticFile, kper: i32) -> Result<(), String> {
+    let p = file.period.as_mut().ok_or("period blocks are not read")?;
+    let ctx = LoadContext {
+        grid: p.grid.as_ref(),
+        grid_b: p.grid_b.as_ref(),
+        nper: None,
+    };
+    let block = p
+        .reader
+        .next(ctx)
+        .map_err(|e| e.to_string())?
+        .ok_or_else(|| format!("no PERIOD {kper} block"))?;
+    if index1(block.index) != kper {
+        return Err(format!(
+            "PERIOD {} found where PERIOD {kper} was expected",
+            index1(block.index)
+        ));
+    }
+    let table = block
+        .values
+        .iter()
+        .find_map(|(_, v)| match v {
+            Value::Table(t) => Some(t),
+            _ => None,
+        })
+        .ok_or("PERIOD block is not a list")?;
+    let mut items = Vec::new();
+    table_items(table, &ctx, &mut items)?;
+    file.blocks.retain(|(n, _)| *n != "PERIOD");
+    file.blocks.push(("PERIOD", items));
+    Ok(())
 }
 
 unsafe fn str_arg<'a>(s: *const c_char) -> &'a str {
@@ -463,6 +522,40 @@ pub unsafe extern "C" fn idm_rs_open(
             }
             Err(e) => {
                 *handle = 0;
+                put_str(&e, errmsg, *lenerr);
+                1
+            }
+        }
+    }
+}
+
+/// Read the next period block of a file, which must be period `kper`;
+/// return 0 with its position and number of columns, or 1 and a message.
+/// After a block that cannot be read, no more are read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idm_rs_period(
+    handle: *const i32,
+    kper: *const i32,
+    iblock: *mut i32,
+    nitems: *mut i32,
+    errmsg: *mut c_char,
+    lenerr: *const i32,
+) -> i32 {
+    unsafe {
+        *iblock = 0;
+        *nitems = 0;
+        let mut files = FILES.lock().expect("loader store");
+        let Some(Some(file)) = files.get_mut((*handle - 1).max(0) as usize) else {
+            put_str("no file", errmsg, *lenerr);
+            return 1;
+        };
+        match next_period(file, *kper) {
+            Ok(()) => {
+                *iblock = file.blocks.len() as i32;
+                *nitems = file.blocks.last().map_or(0, |(_, it)| it.len() as i32);
+                0
+            }
+            Err(e) => {
                 put_str(&e, errmsg, *lenerr);
                 1
             }
@@ -780,6 +873,37 @@ mod tests {
         let cellid = |tag| &data.iter().find(|it| it.tag == tag).unwrap().ints;
         assert_eq!(cellid("CELLIDM1"), &[1, 3]);
         assert_eq!(cellid("CELLIDM2"), &[1, 1, 3]);
+    }
+
+    #[test]
+    fn period_blocks_are_read_one_at_a_time() {
+        let dir = std::env::temp_dir().join("mf6_ffi_chd");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = write(
+            &dir,
+            "a.chd",
+            "BEGIN DIMENSIONS\n  MAXBOUND 2\nEND DIMENSIONS\n\
+             BEGIN PERIOD 1\n  1 1 1 10.\n  1 1 3 5.\nEND PERIOD\n\
+             BEGIN PERIOD 3\n  1 1 2 7.\nEND PERIOD\n",
+        );
+        let g = grid(1, &[1, 1, 3]).unwrap();
+        let mut file = open("GWF", "CHD", &f, Some(&g), None).unwrap();
+        assert_eq!(file.blocks.len(), 1);
+        let column = |file: &StaticFile, tag| {
+            let (name, items) = file.blocks.last().unwrap();
+            assert_eq!(*name, "PERIOD");
+            let it = items.iter().find(|it| it.tag == tag).unwrap();
+            (it.ints.clone(), it.dbls.clone())
+        };
+        next_period(&mut file, 1).unwrap();
+        assert_eq!(column(&file, "CELLID").0, [1, 1, 1, 1, 1, 3]);
+        assert_eq!(column(&file, "HEAD").1, [10., 5.]);
+        next_period(&mut file, 3).unwrap();
+        assert_eq!(file.blocks.len(), 2);
+        assert_eq!(column(&file, "CELLID").0, [1, 1, 2]);
+        assert!(next_period(&mut file, 4).is_err());
+        // no more periods are read after an error
+        assert!(file.period.is_none());
     }
 
     #[test]

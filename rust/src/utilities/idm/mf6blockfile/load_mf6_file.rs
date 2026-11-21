@@ -143,6 +143,8 @@ struct Loader<'a> {
     marks: Vec<Vec<Mark>>,
     /// marks of the block being read
     cur_marks: Vec<Mark>,
+    /// number of the last period block read
+    last_period: Option<u32>,
 }
 
 /// Where a value of a block was read.
@@ -215,6 +217,7 @@ pub fn load_blocks(
         refs: Vec::new(),
         marks: Vec::new(),
         cur_marks: Vec::new(),
+        last_period: None,
     };
     ld.load()?;
     Ok(FileBlocks {
@@ -223,6 +226,51 @@ pub fn load_blocks(
         rd: ld.rd,
         marks: ld.marks,
     })
+}
+
+/// A file read up to its first PERIOD block, whose period blocks are then
+/// read one at a time.
+pub struct PeriodReader {
+    def: &'static ComponentDef,
+    rd: Option<LineReader>,
+    /// blocks before the period blocks, for dimensions and options
+    blocks: Vec<BlockData>,
+    last_period: Option<u32>,
+}
+
+impl PeriodReader {
+    /// Continue from blocks read with `nper: Some(0)`.
+    pub fn new(def: &'static ComponentDef, blocks: Vec<BlockData>, rd: LineReader) -> Self {
+        PeriodReader {
+            def,
+            rd: Some(rd),
+            blocks,
+            last_period: None,
+        }
+    }
+
+    /// Read the next PERIOD block; None at the end of the period blocks.
+    pub fn next(&mut self, ctx: LoadContext) -> Result<Option<BlockData>> {
+        let Some(rd) = self.rd.take() else {
+            return Ok(None);
+        };
+        let mut ld = Loader {
+            def: self.def,
+            ctx,
+            lists: true,
+            rd,
+            blocks: std::mem::take(&mut self.blocks),
+            refs: Vec::new(),
+            marks: Vec::new(),
+            cur_marks: Vec::new(),
+            last_period: self.last_period,
+        };
+        let r = ld.next_period();
+        self.rd = Some(ld.rd);
+        self.blocks = ld.blocks;
+        self.last_period = ld.last_period;
+        r
+    }
 }
 
 /// Definition for a file named by FILEIN, e.g. TS6 -> UTL-TS.
@@ -249,7 +297,6 @@ fn child_definition(
 impl<'a> Loader<'a> {
     fn load(&mut self) -> Result<()> {
         let mut last: Option<usize> = None;
-        let mut last_period: Option<u32> = None;
         while let Some(line) = self.rd.next_line() {
             let mut tok = Tokens::new(&line);
             match tok.next_upper().as_str() {
@@ -261,7 +308,7 @@ impl<'a> Loader<'a> {
             let bname = tok.next_upper();
             let pos = self.def.blocks.iter().position(|b| b.name == bname);
             // after the period blocks, any other block ends the input
-            if last_period.is_some() && bname != "PERIOD" {
+            if self.last_period.is_some() && bname != "PERIOD" {
                 break;
             }
             let in_order = match (pos, last) {
@@ -303,13 +350,15 @@ impl<'a> Loader<'a> {
                     .ok_or_else(|| self.rd.error(format!("invalid {bname} number '{s}'")))?;
                 if bname == "PERIOD" {
                     let n = n.max(0) as u32;
-                    if last_period.is_some_and(|p| n <= p) {
+                    if self.last_period.is_some_and(|p| n <= p) {
                         return Err(self.rd.error("period numbers not increasing"));
                     }
-                    last_period = Some(n);
                     if self.ctx.nper.is_some_and(|np| n > np) {
+                        // left for PeriodReader
+                        self.rd.backspace();
                         break;
                     }
+                    self.last_period = Some(n);
                 }
                 to_index(n)
             } else {
@@ -339,6 +388,43 @@ impl<'a> Loader<'a> {
             }
         }
         self.check_required(last.map_or(0, |l| l + 1), self.def.blocks.len())
+    }
+
+    /// Read the next PERIOD block; None at the end of the file or at a
+    /// block that is not a PERIOD block.
+    fn next_period(&mut self) -> Result<Option<BlockData>> {
+        let Some(bdef) = self.def.block("PERIOD") else {
+            return Ok(None);
+        };
+        while let Some(line) = self.rd.next_line() {
+            let mut tok = Tokens::new(&line);
+            match tok.next_upper().as_str() {
+                "BEGIN" => {}
+                "END" => return Err(self.rd.error("END found outside a block")),
+                _ => continue,
+            }
+            if tok.next_upper() != "PERIOD" {
+                self.rd.backspace();
+                return Ok(None);
+            }
+            let s = tok.next().unwrap_or("");
+            let n = parse_int(s)
+                .ok_or_else(|| self.rd.error(format!("invalid PERIOD number '{s}'")))?
+                .max(0) as u32;
+            if self.last_period.is_some_and(|p| n <= p) {
+                return Err(self.rd.error("period numbers not increasing"));
+            }
+            self.last_period = Some(n);
+            let values = self.read_block(bdef)?;
+            self.cur_marks.clear();
+            return Ok(Some(BlockData {
+                name: bdef.name,
+                index: to_index(n as i32),
+                header: None,
+                values,
+            }));
+        }
+        Ok(None)
     }
 
     /// Files named in list rows, e.g. "1 TAB6 FILEIN lak1.tab".

@@ -418,7 +418,7 @@ modflow_sources = files(
     upstream_src / 'Utilities' / 'Idm' / 'mf6blockfile' / 'Mf6FileGridArray.f90',
     upstream_src / 'Utilities' / 'Idm' / 'mf6blockfile' / 'Mf6FileLayerArray.f90',
     upstream_src / 'Utilities' / 'Idm' / 'mf6blockfile' / 'Mf6FileKeystring.f90',
-    upstream_src / 'Utilities' / 'Idm' / 'mf6blockfile' / 'Mf6FileList.f90',
+    'Utilities' / 'Idm' / 'mf6blockfile' / 'Mf6FileList.f90',
     upstream_src / 'Utilities' / 'Idm' / 'mf6blockfile' / 'Mf6FileSetting.f90',
     upstream_src / 'Utilities' / 'Idm' / 'mf6blockfile' / 'Mf6FileStoInput.f90',
     upstream_src / 'Utilities' / 'Idm' / 'mf6blockfile' / 'LoadNCInput.F90',
