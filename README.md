@@ -100,7 +100,7 @@ against `bin/`.
    bit and with the `Smoothing` unit suite).
 2. Input data model (reader, referenced files, and typed structs done; see
    below). Loading into the Fortran memory manager is done for the blocks
-   before the period blocks and for period lists. Remaining: period arrays,
+   before the period blocks and for period lists and arrays. Remaining:
    period blocks with keystrings and settings (advanced packages, OC, STO),
    repeating blocks, lists with keystring columns, NetCDF input, and checking
    `valid` values.
@@ -203,10 +203,13 @@ read by the parser; so is every list in a file whose lists the Rust reader
 rejects (for example an exchange whose models have no grid yet).
 
 Period lists (`Mf6FileList.f90`, the stress packages such as CHD, WEL, and
-RIV) keep the Rust reader open after the static blocks. Each time the parser
-reaches a PERIOD block, the reader reads the same block and the list is
-filled from its columns. If it cannot, that block and the later ones are read
-by the parser. Period arrays and the keystring, setting, and STO period
+RIV) and period arrays (`Mf6FileLayerArray.f90` for RCHA and EVTA,
+`Mf6FileGridArray.f90` for READARRAYGRID packages) keep the Rust reader open
+after the static blocks. Each time the parser reaches a PERIOD block, the
+reader reads the same block; a list is filled from its columns, and the
+parser skips the lines of an array block while each array is stored after
+the line it ends on. If the reader cannot read a block, that block and the
+later ones are read by the parser. The keystring, setting, and STO period
 loaders still use the parser.
 A file the Rust reader rejects (NETCDF arrays, time-series names in scalars,
 anything it cannot parse) is read by the Fortran loader, so its error

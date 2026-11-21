@@ -1,0 +1,614 @@
+!> @brief This module contains the LayerArrayLoadModule
+!!
+!! This module contains the routines for reading period block
+!! array based input that is associated with a layer and an
+!! layer index array, such as with the EVTA and RCHA packages.
+!!
+!<
+module LayerArrayLoadModule
+
+  use KindModule, only: I4B, DP, LGP
+  use ConstantsModule, only: DZERO, IZERO, LINELENGTH, LENVARNAME, &
+                             LENTIMESERIESNAME, LENAUXNAME
+  use SimVariablesModule, only: errmsg
+  use SimModule, only: store_error, store_error_filename
+  use InputDefinitionModule, only: InputParamDefinitionType
+  use MemoryManagerModule, only: mem_allocate, mem_reallocate, mem_setptr
+  use CharacterStringModule, only: CharacterStringType
+  use BlockParserModule, only: BlockParserType
+  use ModflowInputModule, only: ModflowInputType
+  use LoadContextModule, only: LoadContextType, ReadStateVarType, RS_NONE, &
+                               RS_VALUES, RS_SERIES, RS_NETCDF
+  use TimeArraySeriesManagerModule, only: TimeArraySeriesManagerType, &
+                                          tasmanager_cr
+  use AsciiInputLoadTypeModule, only: AsciiDynamicPkgLoadBaseType
+  use LoadMf6FileModule, only: LoadMf6FileType, RS_STRING
+
+  implicit none
+  private
+  public :: LayerArrayLoadType
+
+  !> @brief Ascii array layer dynamic loader type
+  !<
+  type, extends(AsciiDynamicPkgLoadBaseType) :: LayerArrayLoadType
+    integer(I4B) :: tas_active !< Are TAS6 inputs defined
+    type(CharacterStringType), dimension(:), contiguous, &
+      pointer :: aux_tasnames !< array of AUXVAR TAS names
+    type(CharacterStringType), dimension(:), contiguous, &
+      pointer :: param_tasnames !< array of dynamic param TAS names
+    type(ReadStateVarType), dimension(:), allocatable :: param_reads !< read states for current load
+    integer(I4B), dimension(:), pointer, contiguous :: aux_reads => null() !< read state of each auxiliary variable
+    type(TimeArraySeriesManagerType), pointer :: tasmanager !< TAS manager
+    type(LoadContextType) :: ctx
+    type(LoadMf6FileType) :: static_loader !< static loader, kept for the Rust loader
+  contains
+    procedure :: ainit
+    procedure :: df
+    procedure :: ts_advance
+    procedure :: rp
+    procedure :: destroy
+    procedure :: reset
+    procedure :: init_charstr1d
+    procedure :: params_alloc
+    procedure :: param_load
+    procedure :: rp_rs
+    procedure :: rs_items
+    procedure :: param_load_rs
+    procedure :: tas_arrays_alloc
+    procedure :: tas_links_create
+  end type LayerArrayLoadType
+
+contains
+
+  subroutine ainit(this, mf6_input, component_name, &
+                   component_input_name, input_name, &
+                   iperblock, parser, iout)
+    use MemoryManagerModule, only: get_isize
+    use BlockParserModule, only: BlockParserType
+    use DefinitionSelectModule, only: get_param_definition_type
+    class(LayerArrayLoadType), intent(inout) :: this
+    type(ModflowInputType), intent(in) :: mf6_input
+    character(len=*), intent(in) :: component_name
+    character(len=*), intent(in) :: component_input_name
+    character(len=*), intent(in) :: input_name
+    integer(I4B), intent(in) :: iperblock
+    type(BlockParserType), pointer, intent(inout) :: parser
+    integer(I4B), intent(in) :: iout
+    type(CharacterStringType), dimension(:), pointer, &
+      contiguous :: tas_fnames
+    type(InputParamDefinitionType), pointer :: idt
+    integer(I4B), dimension(:), pointer, contiguous :: int1d
+    character(len=LINELENGTH) :: fname
+    integer(I4B) :: tas6_size, n
+
+    ! initialize base type
+    call this%DynamicPkgLoadType%init(mf6_input, component_name, &
+                                      component_input_name, &
+                                      input_name, iperblock, iout)
+    ! initialize
+    nullify (this%aux_tasnames)
+    nullify (this%param_tasnames)
+    this%tas_active = 0
+    this%iout = iout
+
+    ! load static input, keeping the Rust loader for the period blocks
+    this%static_loader%rs_keep = .true.
+    call this%static_loader%load(parser, mf6_input, this%nc_vars, &
+                                 this%input_name, iout)
+
+    ! create tasmanager
+    allocate (this%tasmanager)
+    call tasmanager_cr(this%tasmanager, modelname=this%mf6_input%component_name, &
+                       iout=this%iout)
+
+    ! determine if TAS6 files were provided in OPTIONS block
+    call get_isize('TAS6_FILENAME', this%mf6_input%mempath, tas6_size)
+    if (tas6_size > 0) then
+      this%tas_active = 1
+      call mem_setptr(tas_fnames, 'TAS6_FILENAME', this%mf6_input%mempath)
+      ! add files to tasmanager
+      do n = 1, size(tas_fnames)
+        fname = tas_fnames(n)
+        call this%tasmanager%add_tasfile(fname)
+      end do
+    end if
+
+    ! initialize input context memory
+    call this%ctx%init(mf6_input)
+
+    ! allocate dfn params
+    call this%params_alloc()
+
+    ! allocate memory for storing TAS strings
+    call this%tas_arrays_alloc()
+
+    ! layer index variable (e.g. IRCH, IEVT) is 1 until it is specified
+    if (this%param_names(1) == &
+        'I'//trim(this%mf6_input%subcomponent_type(1:3))) then
+      idt => get_param_definition_type(this%mf6_input%param_dfns, &
+                                       this%mf6_input%component_type, &
+                                       this%mf6_input%subcomponent_type, &
+                                       'PERIOD', this%param_names(1), &
+                                       this%input_name)
+      call mem_setptr(int1d, idt%mf6varname, this%mf6_input%mempath)
+      int1d = 1
+    end if
+  end subroutine ainit
+
+  subroutine df(this)
+    class(LayerArrayLoadType), intent(inout) :: this
+    call this%tasmanager%tasmanager_df()
+  end subroutine df
+
+  subroutine ts_advance(this)
+    class(LayerArrayLoadType), intent(inout) :: this
+    call this%tasmanager%ad()
+  end subroutine ts_advance
+
+  subroutine rp(this, parser)
+    use TdisModule, only: kper
+    use MemoryManagerModule, only: mem_setptr
+    use BlockParserModule, only: BlockParserType
+    use InputDefinitionModule, only: InputParamDefinitionType
+    use DefinitionSelectModule, only: get_param_definition_type
+    use ArrayHandlersModule, only: ifind
+    use SourceCommonModule, only: ifind_charstr
+    use IdmLoggerModule, only: idm_log_header, idm_log_close, idm_log_var
+    class(LayerArrayLoadType), intent(inout) :: this
+    type(BlockParserType), pointer, intent(inout) :: parser
+    logical(LGP) :: endOfBlock, netcdf
+    character(len=LINELENGTH) :: keyword, param_tag
+    type(InputParamDefinitionType), pointer :: idt
+    integer(I4B) :: iaux, iparam
+    character(len=LENTIMESERIESNAME) :: tas_name
+    integer(I4B) :: irsblk, nitems
+
+    ! reset for this period
+    call this%reset()
+
+    ! log lst file header
+    call idm_log_header(this%mf6_input%component_name, &
+                        this%mf6_input%subcomponent_name, this%iout)
+
+    ! the Rust loader reads every period block, to stay in step
+    if (this%static_loader%rs_period(kper, irsblk, nitems)) then
+      call this%rp_rs(parser, irsblk, nitems)
+    else
+      do
+        ! initialize
+        iaux = 0
+        netcdf = .false.
+
+        ! read next line
+        call parser%GetNextLine(endOfBlock)
+        if (endOfBlock) exit
+        ! read param_tag
+        call parser%GetStringCaps(param_tag)
+
+        ! is param tag an auxvar?
+        iaux = ifind_charstr(this%ctx%auxname_cst, param_tag)
+        ! any auvxar corresponds to the definition tag 'AUX'
+        if (iaux > 0) param_tag = 'AUX'
+
+        ! set input definition
+        idt => get_param_definition_type(this%mf6_input%param_dfns, &
+                                         this%mf6_input%component_type, &
+                                         this%mf6_input%subcomponent_type, &
+                                         'PERIOD', param_tag, this%input_name)
+        ! look for TAS and NetCDF keywords
+        call parser%GetStringCaps(keyword)
+        if (keyword == 'TIMEARRAYSERIES') then
+          if (this%tas_active /= 0) then
+            call parser%GetStringCaps(tas_name)
+            if (param_tag == 'AUX') then
+              this%aux_tasnames(iaux) = tas_name
+              this%aux_reads(iaux) = RS_SERIES
+            else
+              iparam = ifind(this%param_names, param_tag)
+              this%param_tasnames(iparam) = tas_name
+              this%param_reads(iparam)%invar = RS_SERIES
+            end if
+            ! log variable
+            call idm_log_var(param_tag, this%mf6_input%mempath, this%iout, &
+                             .true., trim(tas_name))
+            ! cycle to next input param
+            cycle
+          else
+            ! TODO: throw error
+          end if
+        else if (keyword == 'NETCDF') then
+          netcdf = .true.
+        end if
+
+        ! read and load the parameter
+        call this%param_load(parser, idt, this%mf6_input%mempath, netcdf, iaux)
+      end do
+    end if
+
+    if (this%tas_active /= 0) then
+      call this%tas_links_create(parser%iuactive)
+    end if
+
+    ! log lst file header
+    call idm_log_close(this%mf6_input%component_name, &
+                       this%mf6_input%subcomponent_name, this%iout)
+  end subroutine rp
+
+  !> @brief Load a period block read by the Rust loader
+  !!
+  !! Move the parser past the block, storing each array after the line it
+  !! ends on, as the parser loader does.
+  !<
+  subroutine rp_rs(this, parser, irsblk, nitems)
+    class(LayerArrayLoadType), intent(inout) :: this
+    type(BlockParserType), pointer, intent(inout) :: parser
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: nitems !< number of arrays in the block
+    logical(LGP) :: endOfBlock
+    integer(I4B) :: item, iline
+
+    item = 1
+    iline = 0
+    do
+      call this%rs_items(irsblk, nitems, iline, item)
+      call parser%GetNextLine(endOfBlock)
+      if (endOfBlock) exit
+      iline = iline + 1
+    end do
+    call this%rs_items(irsblk, nitems, huge(iline), item)
+  end subroutine rp_rs
+
+  !> @brief Store the arrays of a Rust period block read by line iline
+  !<
+  subroutine rs_items(this, irsblk, nitems, iline, item)
+    use DefinitionSelectModule, only: get_param_definition_type
+    use ArrayHandlersModule, only: ifind
+    use SourceCommonModule, only: ifind_charstr
+    use IdmLoggerModule, only: idm_log_var
+    class(LayerArrayLoadType), intent(inout) :: this
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: nitems !< number of arrays in the block
+    integer(I4B), intent(in) :: iline !< block lines read
+    integer(I4B), intent(inout) :: item !< next array to store
+    type(InputParamDefinitionType), pointer :: idt
+    character(len=LINELENGTH) :: tag, auxname
+    character(len=LENTIMESERIESNAME) :: tas_name
+    integer(I4B) :: kind, nvals, iaux, iparam, istr
+
+    do while (this%static_loader%rs_next_item(irsblk, nitems, iline, item, &
+                                              tag, kind, nvals))
+      ! an aux array starts with the aux name
+      iaux = 0
+      istr = 1
+      if (tag == 'AUX') then
+        auxname = this%static_loader%rs_str(irsblk, item, 1)
+        iaux = ifind_charstr(this%ctx%auxname_cst, auxname)
+        istr = 2
+      end if
+      idt => get_param_definition_type(this%mf6_input%param_dfns, &
+                                       this%mf6_input%component_type, &
+                                       this%mf6_input%subcomponent_type, &
+                                       'PERIOD', tag, this%input_name)
+      if (kind == RS_STRING) then
+        ! time array series name
+        if (this%tas_active /= 0) then
+          tas_name = this%static_loader%rs_str(irsblk, item, istr)
+          if (tag == 'AUX') then
+            this%aux_tasnames(iaux) = tas_name
+            this%aux_reads(iaux) = RS_SERIES
+          else
+            iparam = ifind(this%param_names, tag)
+            this%param_tasnames(iparam) = tas_name
+            this%param_reads(iparam)%invar = RS_SERIES
+          end if
+          call idm_log_var(tag, this%mf6_input%mempath, this%iout, .true., &
+                           trim(tas_name))
+        end if
+      else
+        call this%param_load_rs(idt, irsblk, item, nvals, iaux)
+      end if
+      item = item + 1
+    end do
+  end subroutine rs_items
+
+  !> @brief Store an array read by the Rust loader, as param_load does
+  !<
+  subroutine param_load_rs(this, idt, irsblk, item, nvals, iaux)
+    use ArrayHandlersModule, only: ifind
+    use IdmLoggerModule, only: idm_log_var
+    class(LayerArrayLoadType), intent(inout) :: this
+    type(InputParamDefinitionType), intent(in) :: idt
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: item !< item index
+    integer(I4B), intent(in) :: nvals !< number of values read
+    integer(I4B), intent(in) :: iaux !< aux variable index
+    integer(I4B), dimension(:), pointer, contiguous :: int1d
+    real(DP), dimension(:), pointer, contiguous :: dbl1d
+    real(DP), dimension(:, :), pointer, contiguous :: dbl2d
+    integer(I4B) :: iparam, n, nsize
+
+    select case (idt%datatype)
+    case ('INTEGER1D')
+      call mem_setptr(int1d, idt%mf6varname, this%mf6_input%mempath)
+      nsize = size(int1d)
+      call check_size()
+      call this%static_loader%rs_ints(irsblk, item, int1d, nsize)
+      call idm_log_var(int1d, idt%tagname, this%mf6_input%mempath, this%iout)
+    case ('DOUBLE1D')
+      call mem_setptr(dbl1d, idt%mf6varname, this%mf6_input%mempath)
+      nsize = size(dbl1d)
+      call check_size()
+      call this%static_loader%rs_dbls(irsblk, item, dbl1d, nsize)
+      call idm_log_var(dbl1d, idt%tagname, this%mf6_input%mempath, this%iout)
+    case ('DOUBLE2D')
+      call mem_setptr(dbl2d, idt%mf6varname, this%mf6_input%mempath)
+      nsize = this%ctx%ncpl
+      call check_size()
+      allocate (dbl1d(nsize))
+      call this%static_loader%rs_dbls(irsblk, item, dbl1d, nsize)
+      do n = 1, nsize
+        dbl2d(iaux, n) = dbl1d(n)
+      end do
+      call idm_log_var(dbl1d, idt%tagname, this%mf6_input%mempath, this%iout)
+      deallocate (dbl1d)
+      this%aux_reads(iaux) = RS_VALUES
+    case default
+      errmsg = 'IDM unimplemented. LayerArrayLoad::param_load_rs &
+               &datatype='//trim(idt%datatype)
+      call store_error(errmsg)
+      call store_error_filename(this%input_name)
+    end select
+
+    ! if param is tracked set read state
+    iparam = ifind(this%param_names, idt%tagname)
+    if (iparam > 0) then
+      this%param_reads(iparam)%invar = RS_VALUES
+    end if
+
+  contains
+
+    !> @brief Report an array whose size is not the expected one
+    !<
+    subroutine check_size()
+      if (nvals /= nsize) then
+        write (errmsg, '(a,a,a,i0,a,i0,a)') 'Rust input loader read ', &
+          trim(idt%tagname), ' with ', nvals, ' values; expected ', nsize, '.'
+        call store_error(errmsg)
+        call store_error_filename(this%input_name)
+      end if
+    end subroutine check_size
+  end subroutine param_load_rs
+
+  subroutine destroy(this)
+    class(LayerArrayLoadType), intent(inout) :: this
+    !
+    ! nullify ctx pointers (including mshape) before deallocate
+    call this%ctx%destroy()
+    !
+    ! deallocate tasmanager
+    call this%tasmanager%da()
+    call this%static_loader%rs_close()
+    deallocate (this%tasmanager)
+    nullify (this%tasmanager)
+  end subroutine destroy
+
+  subroutine reset(this)
+    class(LayerArrayLoadType), intent(inout) :: this
+    integer(I4B) :: n
+
+    if (this%tas_active /= 0) then
+      ! reset tasmanager
+      call this%tasmanager%reset(this%mf6_input%subcomponent_name)
+      ! reinitialize tas name arrays
+      call this%init_charstr1d('AUXTASNAME', this%input_name)
+      call this%init_charstr1d('PARAMTASNAME', this%input_name)
+    end if
+
+    do n = 1, this%nparam
+      ! reset read state
+      this%param_reads(n)%invar = RS_NONE
+    end do
+    this%aux_reads = RS_NONE
+
+  end subroutine reset
+
+  subroutine init_charstr1d(this, varname, input_name)
+    use MemoryManagerModule, only: mem_setptr
+    class(LayerArrayLoadType) :: this
+    character(len=*), intent(in) :: varname
+    character(len=*), intent(in) :: input_name
+    type(CharacterStringType), dimension(:), pointer, &
+      contiguous :: charstr1d
+    integer(I4B) :: n
+    call mem_setptr(charstr1d, varname, this%mf6_input%mempath)
+    do n = 1, size(charstr1d)
+      charstr1d(n) = ''
+    end do
+  end subroutine init_charstr1d
+
+  subroutine params_alloc(this)
+    class(LayerArrayLoadType), intent(inout) :: this
+    character(len=LENVARNAME) :: rs_varname
+    integer(I4B), pointer :: intvar
+    integer(I4B) :: iparam
+
+    ! set in-scope param names directly from context
+    this%param_names = this%ctx%params
+    this%nparam = size(this%ctx%params)
+    call this%ctx%allocate_params()
+    call this%ctx%check_developmode(this%input_name)
+    call this%ctx%allocate_arrays()
+
+    ! allocate and set param_reads pointer array
+    allocate (this%param_reads(this%nparam))
+
+    ! store read state variable pointers
+    do iparam = 1, this%nparam
+      ! allocate and store name of read state variable
+      rs_varname = this%ctx%rsv_alloc(this%param_names(iparam))
+      call mem_setptr(intvar, rs_varname, this%mf6_input%mempath)
+      this%param_reads(iparam)%invar => intvar
+      this%param_reads(iparam)%invar = RS_NONE
+    end do
+
+    ! read state of each auxiliary variable
+    call mem_allocate(this%aux_reads, this%ctx%naux, 'INAUXVARS', &
+                      this%mf6_input%mempath)
+    this%aux_reads = RS_NONE
+  end subroutine params_alloc
+
+  subroutine param_load(this, parser, idt, mempath, netcdf, iaux)
+    use TdisModule, only: kper
+    use MemoryManagerModule, only: mem_setptr
+    use ArrayHandlersModule, only: ifind
+    use InputDefinitionModule, only: InputParamDefinitionType
+    use DefinitionSelectModule, only: get_param_definition_type
+    use Double1dReaderModule, only: read_dbl1d
+    use Double2dReaderModule, only: read_dbl2d
+    use Integer1dReaderModule, only: read_int1d
+    use LoadNCInputModule, only: netcdf_read_array
+    use IdmLoggerModule, only: idm_log_var
+    class(LayerArrayLoadType), intent(inout) :: this
+    type(BlockParserType), intent(in) :: parser
+    type(InputParamDefinitionType), intent(in) :: idt
+    character(len=*), intent(in) :: mempath
+    logical(LGP), intent(in) :: netcdf
+    integer(I4B), intent(in) :: iaux
+    integer(I4B), dimension(:), pointer, contiguous :: int1d
+    real(DP), dimension(:), pointer, contiguous :: dbl1d
+    real(DP), dimension(:, :), pointer, contiguous :: dbl2d
+    integer(I4B) :: iparam, n
+
+    select case (idt%datatype)
+    case ('INTEGER1D')
+      call mem_setptr(int1d, idt%mf6varname, mempath)
+      if (netcdf) then
+        call netcdf_read_array(int1d, this%ctx%mshape, idt, &
+                               this%mf6_input, this%nc_vars, this%input_name, &
+                               this%iout, kper)
+      else
+        call read_int1d(parser, int1d, idt%mf6varname)
+      end if
+      call idm_log_var(int1d, idt%tagname, mempath, this%iout)
+    case ('DOUBLE1D')
+      call mem_setptr(dbl1d, idt%mf6varname, mempath)
+      if (netcdf) then
+        call netcdf_read_array(dbl1d, this%ctx%mshape, idt, &
+                               this%mf6_input, this%nc_vars, this%input_name, &
+                               this%iout, kper)
+      else
+        call read_dbl1d(parser, dbl1d, idt%mf6varname)
+      end if
+      call idm_log_var(dbl1d, idt%tagname, mempath, this%iout)
+    case ('DOUBLE2D')
+      call mem_setptr(dbl2d, idt%mf6varname, mempath)
+      allocate (dbl1d(this%ctx%ncpl))
+      if (netcdf) then
+        call netcdf_read_array(dbl1d, this%ctx%mshape, idt, &
+                               this%mf6_input, this%nc_vars, this%input_name, &
+                               this%iout, kper, iaux)
+      else
+        call read_dbl1d(parser, dbl1d, idt%mf6varname)
+      end if
+      do n = 1, this%ctx%ncpl
+        dbl2d(iaux, n) = dbl1d(n)
+      end do
+      call idm_log_var(dbl1d, idt%tagname, mempath, this%iout)
+      deallocate (dbl1d)
+      this%aux_reads(iaux) = merge(RS_NETCDF, RS_VALUES, netcdf)
+    case default
+      errmsg = 'IDM unimplemented. LayerArrayLoad::param_load &
+               &datatype='//trim(idt%datatype)
+      call store_error(errmsg)
+      call store_error_filename(this%input_name)
+    end select
+
+    ! if param is tracked set read state
+    iparam = ifind(this%param_names, idt%tagname)
+    if (iparam > 0) then
+      this%param_reads(iparam)%invar = merge(RS_NETCDF, RS_VALUES, netcdf)
+    end if
+  end subroutine param_load
+
+  subroutine tas_arrays_alloc(this)
+    use MemoryManagerModule, only: mem_allocate
+    class(LayerArrayLoadType), intent(inout) :: this
+
+    ! count params other than AUX
+    if (this%tas_active /= 0) then
+      call mem_allocate(this%aux_tasnames, LENTIMESERIESNAME, &
+                        this%ctx%naux, 'AUXTASNAME', &
+                        this%mf6_input%mempath)
+      call mem_allocate(this%param_tasnames, LENTIMESERIESNAME, this%nparam, &
+                        'PARAMTASNAME', this%mf6_input%mempath)
+      call this%init_charstr1d('AUXTASNAME', this%input_name)
+      call this%init_charstr1d('PARAMTASNAME', this%input_name)
+    else
+      call mem_allocate(this%aux_tasnames, LENTIMESERIESNAME, 0, &
+                        'AUXTASNAME', this%mf6_input%mempath)
+      call mem_allocate(this%param_tasnames, LENTIMESERIESNAME, 0, &
+                        'PARAMTASNAME', this%mf6_input%mempath)
+    end if
+  end subroutine tas_arrays_alloc
+
+  ! FLUX and SFAC are handled in model context
+  subroutine tas_links_create(this, inunit)
+    use InputDefinitionModule, only: InputParamDefinitionType
+    use DefinitionSelectModule, only: get_param_definition_type
+    class(LayerArrayLoadType), intent(inout) :: this
+    integer(I4B), intent(in) :: inunit
+    type(InputParamDefinitionType), pointer :: idt
+    ! non-contiguous because a slice of bound is passed
+    real(DP), dimension(:), pointer :: auxArrayPtr, bndArrayPtr
+    real(DP), dimension(:), pointer, contiguous :: bound
+    integer(I4B), dimension(:), pointer, contiguous :: nodelist
+    character(len=LENTIMESERIESNAME) :: tas_name
+    character(len=LENAUXNAME) :: aux_name
+    logical :: convertFlux
+    integer(I4B) :: n
+
+    ! initialize
+    nullify (auxArrayPtr)
+    nullify (bndArrayPtr)
+    nullify (nodelist)
+    convertflux = .false.
+
+    ! Create AUX Time Array Series links
+    do n = 1, this%ctx%naux
+      tas_name = this%aux_tasnames(n)
+      if (tas_name /= '') then
+        ! set auxvar pointer
+        auxArrayPtr => this%ctx%auxvar(n, :)
+        aux_name = this%ctx%auxname_cst(n)
+        call this%tasmanager%MakeTasLink(this%mf6_input%subcomponent_name, &
+                                         auxArrayPtr, this%ctx%iprpak, &
+                                         tas_name, aux_name, convertFlux, &
+                                         nodelist, inunit)
+      end if
+    end do
+
+    ! Create BND Time Array Series links
+    do n = 1, this%nparam
+      ! assign param definition pointer
+      idt => get_param_definition_type(this%mf6_input%param_dfns, &
+                                       this%mf6_input%component_type, &
+                                       this%mf6_input%subcomponent_type, &
+                                       'PERIOD', this%param_names(n), &
+                                       this%input_name)
+      if (idt%timeseries) then
+        if (this%param_reads(n)%invar == RS_SERIES) then
+          tas_name = this%param_tasnames(n)
+          call mem_setptr(bound, idt%mf6varname, this%mf6_input%mempath)
+          ! set bound pointer
+          bndArrayPtr => bound(:)
+          call this%tasmanager%MakeTasLink(this%mf6_input%subcomponent_name, &
+                                           bndArrayPtr, &
+                                           this%ctx%iprpak, &
+                                           tas_name, idt%mf6varname, &
+                                           convertFlux, nodelist, inunit)
+        end if
+      end if
+    end do
+  end subroutine tas_links_create
+
+end module LayerArrayLoadModule

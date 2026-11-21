@@ -139,6 +139,26 @@ fn flatten(p: &'static ParamDef, v: &Value, out: &mut Vec<Item>) -> Result<(), S
             dbls: a.data.clone(),
             ..item(DOUBLE_ARRAY)
         }),
+        // an aux array of a period block: the aux name, then its array or
+        // time-array-series name
+        Value::Record(members) if p.tag == "AUX" => {
+            let [(_, Value::Str(name)), (_, v)] = &members[..] else {
+                return Err("invalid aux array".to_string());
+            };
+            let mut it = Item {
+                strs: vec![name.clone()],
+                ..item(STRING)
+            };
+            match v {
+                Value::DoubleArray(a) => {
+                    it.kind = DOUBLE_ARRAY;
+                    it.dbls = a.data.clone();
+                }
+                Value::Str(s) => it.strs.push(s.clone()),
+                _ => return Err(format!("invalid aux array {name}")),
+            }
+            out.push(it);
+        }
         Value::Record(members) => {
             // the Fortran does not store the first keyword of a PRINT_FORMAT
             // record, e.g. HEAD in "HEAD PRINT_FORMAT ..."
@@ -327,8 +347,8 @@ fn static_blocks(
         if file.blocks.iter().any(|(n, _)| *n == b.name) {
             continue;
         }
-        let mut items = Vec::new();
         if bdef.aggregate {
+            let mut items = Vec::new();
             // a list the Fortran cannot be given is left to the Fortran reader
             let table = b.values.iter().find_map(|(_, v)| match v {
                 Value::Table(t) => Some(t),
@@ -341,28 +361,32 @@ fn static_blocks(
             }
             continue;
         }
-        for (iv, (p, v)) in b.values.iter().enumerate() {
-            let n = items.len();
-            flatten(p, v, &mut items)?;
-            // values without a mark are stored after the block is skipped
-            let mark = marks
-                .get(ib)
-                .and_then(|m| m.get(iv))
-                .copied()
-                .unwrap_or(Mark {
-                    line: usize::MAX,
-                    nopened: 0,
-                });
-            for (i, it) in items[n..].iter_mut().enumerate() {
-                it.mark = Mark {
-                    nopened: if i == 0 { mark.nopened } else { 0 },
-                    ..mark
-                };
-            }
-        }
+        let items = param_items(&b.values, marks.get(ib).map_or(&[], |m| m))?;
         file.blocks.push((b.name, items));
     }
     Ok(file)
+}
+
+/// Items of a block read a tag at a time, each marked where its value was
+/// read.
+fn param_items(values: &[(&'static ParamDef, Value)], marks: &[Mark]) -> Result<Vec<Item>, String> {
+    let mut items = Vec::new();
+    for (iv, (p, v)) in values.iter().enumerate() {
+        let n = items.len();
+        flatten(p, v, &mut items)?;
+        // values without a mark are stored after the block is skipped
+        let mark = marks.get(iv).copied().unwrap_or(Mark {
+            line: usize::MAX,
+            nopened: 0,
+        });
+        for (i, it) in items[n..].iter_mut().enumerate() {
+            it.mark = Mark {
+                nopened: if i == 0 { mark.nopened } else { 0 },
+                ..mark
+            };
+        }
+    }
+    Ok(items)
 }
 
 fn grid(distype: i32, shape: &[i32]) -> Option<ModelGrid> {
@@ -413,7 +437,7 @@ fn open(
 }
 
 /// Read the next period block, which must be period `kper`, and add its
-/// list columns as the last block. After an error no more are read.
+/// list columns or arrays as the last block. After an error no more are read.
 fn next_period(file: &mut StaticFile, kper: i32) -> Result<(), String> {
     let r = read_period(file, kper);
     if r.is_err() {
@@ -440,16 +464,19 @@ fn read_period(file: &mut StaticFile, kper: i32) -> Result<(), String> {
             index1(block.index)
         ));
     }
-    let table = block
-        .values
-        .iter()
-        .find_map(|(_, v)| match v {
-            Value::Table(t) => Some(t),
-            _ => None,
-        })
-        .ok_or("PERIOD block is not a list")?;
-    let mut items = Vec::new();
-    table_items(table, &ctx, &mut items)?;
+    let table = block.values.iter().find_map(|(_, v)| match v {
+        Value::Table(t) => Some(t),
+        _ => None,
+    });
+    let items = match table {
+        Some(t) => {
+            let mut items = Vec::new();
+            table_items(t, &ctx, &mut items)?;
+            items
+        }
+        // arrays, each stored after the line it ends on
+        None => param_items(&block.values, p.reader.marks())?,
+    };
     file.blocks.retain(|(n, _)| *n != "PERIOD");
     file.blocks.push(("PERIOD", items));
     Ok(())
@@ -904,6 +931,58 @@ mod tests {
         assert!(next_period(&mut file, 4).is_err());
         // no more periods are read after an error
         assert!(file.period.is_none());
+    }
+
+    #[test]
+    fn period_arrays_are_marked_by_line() {
+        let dir = std::env::temp_dir().join("mf6_ffi_rcha");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = write(
+            &dir,
+            "a.rcha",
+            "BEGIN OPTIONS\n  READASARRAYS\n  AUXILIARY CONC\nEND OPTIONS\n\
+             BEGIN PERIOD 1\n  IRCH\n    CONSTANT 2\n  RECHARGE\n    INTERNAL\n    1. 2. 3.\n\
+               CONC TIMEARRAYSERIES C1\nEND PERIOD\n",
+        );
+        let g = grid(1, &[2, 1, 3]).unwrap();
+        let mut file = open("GWF", "RCHA", &f, Some(&g), None).unwrap();
+        next_period(&mut file, 1).unwrap();
+        let (_, items) = file.blocks.last().unwrap();
+        let summary: Vec<_> = items
+            .iter()
+            .map(|it| (it.tag, it.kind, it.mark.line))
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                ("IRCH", INTEGER_ARRAY, 2),
+                ("RECHARGE", DOUBLE_ARRAY, 5),
+                ("AUX", STRING, 6)
+            ]
+        );
+        assert_eq!(items[0].ints, [2, 2, 2]);
+        assert_eq!(items[1].dbls, [1., 2., 3.]);
+        assert_eq!(items[2].strs, ["CONC", "C1"]);
+    }
+
+    #[test]
+    fn grid_aux_arrays_can_be_layered() {
+        let dir = std::env::temp_dir().join("mf6_ffi_chdg");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = write(
+            &dir,
+            "a.chdg",
+            "BEGIN OPTIONS\n  READARRAYGRID\n  AUXILIARY CONC TEMP\nEND OPTIONS\n\
+             BEGIN PERIOD 1\n  HEAD\n    CONSTANT 1.\n  CONC LAYERED\n\
+                 CONSTANT 3.\n    CONSTANT 4.\nEND PERIOD\n",
+        );
+        let g = grid(1, &[2, 1, 2]).unwrap();
+        let mut file = open("GWF", "CHDG", &f, Some(&g), None).unwrap();
+        next_period(&mut file, 1).unwrap();
+        let (_, items) = file.blocks.last().unwrap();
+        assert_eq!(items[1].tag, "AUX");
+        assert_eq!(items[1].strs, ["CONC"]);
+        assert_eq!(items[1].dbls, [3., 3., 4., 4.]);
     }
 
     #[test]

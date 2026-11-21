@@ -236,6 +236,8 @@ pub struct PeriodReader {
     /// blocks before the period blocks, for dimensions and options
     blocks: Vec<BlockData>,
     last_period: Option<u32>,
+    /// where each value of the last period block was read
+    marks: Vec<Mark>,
 }
 
 impl PeriodReader {
@@ -246,7 +248,13 @@ impl PeriodReader {
             rd: Some(rd),
             blocks,
             last_period: None,
+            marks: Vec::new(),
         }
+    }
+
+    /// Where each value of the last period block was read; empty for a list.
+    pub fn marks(&self) -> &[Mark] {
+        &self.marks
     }
 
     /// Read the next PERIOD block; None at the end of the period blocks.
@@ -269,6 +277,7 @@ impl PeriodReader {
         self.rd = Some(ld.rd);
         self.blocks = ld.blocks;
         self.last_period = ld.last_period;
+        self.marks = ld.marks.pop().unwrap_or_default();
         r
     }
 }
@@ -416,7 +425,7 @@ impl<'a> Loader<'a> {
             }
             self.last_period = Some(n);
             let values = self.read_block(bdef)?;
-            self.cur_marks.clear();
+            self.marks = vec![std::mem::take(&mut self.cur_marks)];
             return Ok(Some(BlockData {
                 name: bdef.name,
                 index: to_index(n as i32),
@@ -956,6 +965,11 @@ impl<'a> Loader<'a> {
 
     /// Read a grid array: "TAG [LAYERED]" then control record(s).
     fn grid_array(&mut self, p: &ParamDef, tok: &mut Tokens) -> Result<Value> {
+        self.shaped_array(p, p.shape, tok)
+    }
+
+    /// Read a grid array of the given shape.
+    fn shaped_array(&mut self, p: &ParamDef, dims: &[&str], tok: &mut Tokens) -> Result<Value> {
         let opt = tok.next_upper();
         if opt == "NETCDF" {
             return Err(self
@@ -967,7 +981,7 @@ impl<'a> Loader<'a> {
             return Ok(Value::Str(name));
         }
         let layered = opt == "LAYERED" && p.layered;
-        let shape: Vec<usize> = p.shape.iter().map(|s| self.dim(s)).collect::<Result<_>>()?;
+        let shape: Vec<usize> = dims.iter().map(|s| self.dim(s)).collect::<Result<_>>()?;
         let n: usize = shape.iter().product();
         let is_int = matches!(p.ptype, ParamType::IntegerArray(_));
         let (nlayer, rowlen) = if layered {
@@ -1026,28 +1040,12 @@ impl<'a> Loader<'a> {
         else {
             return Ok(None);
         };
-        let opt = tok.next_upper();
-        if opt == "TIMEARRAYSERIES" {
-            let s = self.token(tok)?.to_ascii_uppercase();
-            return Ok(Some((
-                p,
-                Value::Record(vec![(p, Value::Str(name.to_string())), (p, Value::Str(s))]),
-            )));
-        }
-        let n = self.dim("NCPL")?;
-        let data = read_array::<f64>(&mut self.rd, n, None)?;
+        // one row of the aux array, shaped and layered as the other arrays
+        let dims = p.shape.strip_prefix(&["NAUX"]).unwrap_or(p.shape);
+        let v = self.shaped_array(p, dims, tok)?;
         Ok(Some((
             p,
-            Value::Record(vec![
-                (p, Value::Str(name.to_string())),
-                (
-                    p,
-                    Value::DoubleArray(Array {
-                        shape: vec![n],
-                        data,
-                    }),
-                ),
-            ]),
+            Value::Record(vec![(p, Value::Str(name.to_string())), (p, v)]),
         )))
     }
 

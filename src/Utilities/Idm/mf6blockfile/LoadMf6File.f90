@@ -42,6 +42,7 @@ module LoadMf6FileModule
   private
   public :: LoadMf6FileType
   public :: read_control_record
+  public :: RS_STRING, RS_INTEGER_ARRAY, RS_DOUBLE_ARRAY
 
   ! item kinds returned by the Rust loader
   integer(I4B), parameter :: RS_KEYWORD = 1
@@ -199,6 +200,11 @@ module LoadMf6FileModule
     procedure :: load_rs_list
     procedure :: load_rs_column
     procedure :: rs_period
+    procedure :: rs_next_item
+    procedure :: rs_ints
+    procedure :: rs_dbls
+    procedure :: rs_str
+    procedure :: rs_close
   end type LoadMf6FileType
 
 contains
@@ -1974,6 +1980,84 @@ contains
       end if
     end if
   end function rs_period
+
+  !> @brief Return the next item of a period block stored by line iline
+  !!
+  !! Take the unit numbers of the array files it opened, as the parser
+  !! loader does.
+  !<
+  function rs_next_item(this, irsblk, nitems, iline, item, tag, kind, &
+                        nvals) result(ready)
+    use InputOutputModule, only: getunit
+    class(LoadMf6FileType) :: this
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: nitems !< number of items in the block
+    integer(I4B), intent(in) :: iline !< block lines read
+    integer(I4B), intent(in) :: item !< item index
+    character(len=*), intent(out) :: tag !< item tag
+    integer(I4B), intent(out) :: kind !< item kind
+    integer(I4B), intent(out) :: nvals !< number of values
+    logical(LGP) :: ready
+    integer(I4B) :: line, nopened, n, iu
+
+    ready = .false.
+    tag = ''
+    kind = 0
+    nvals = 0
+    if (item > nitems) return
+    call idm_rs_item_mark(this%rs_handle, irsblk, item, line, nopened)
+    if (line > iline) return
+    do n = 1, nopened
+      iu = getunit()
+    end do
+    call idm_rs_item(this%rs_handle, irsblk, item, tag, len(tag), kind, nvals)
+    ready = .true.
+  end function rs_next_item
+
+  !> @brief Copy the integers of an item
+  !<
+  subroutine rs_ints(this, irsblk, item, buf, nbuf)
+    class(LoadMf6FileType) :: this
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: item !< item index
+    integer(I4B), intent(in) :: nbuf !< buffer size
+    integer(I4B), dimension(nbuf), intent(inout) :: buf !< values
+    call idm_rs_item_ints(this%rs_handle, irsblk, item, buf, nbuf)
+  end subroutine rs_ints
+
+  !> @brief Copy the doubles of an item
+  !<
+  subroutine rs_dbls(this, irsblk, item, buf, nbuf)
+    class(LoadMf6FileType) :: this
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: item !< item index
+    integer(I4B), intent(in) :: nbuf !< buffer size
+    real(DP), dimension(nbuf), intent(inout) :: buf !< values
+    call idm_rs_item_dbls(this%rs_handle, irsblk, item, buf, nbuf)
+  end subroutine rs_dbls
+
+  !> @brief Return string istr of an item
+  !<
+  function rs_str(this, irsblk, item, istr) result(str)
+    class(LoadMf6FileType) :: this
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: item !< item index
+    integer(I4B), intent(in) :: istr !< string index
+    character(len=LINELENGTH) :: str
+    integer(I4B) :: nchar
+    str = ''
+    nchar = idm_rs_item_str(this%rs_handle, irsblk, item, istr, str, len(str))
+  end function rs_str
+
+  !> @brief Release the Rust loader
+  !<
+  subroutine rs_close(this)
+    class(LoadMf6FileType) :: this
+    if (this%rs_handle > 0) then
+      call idm_rs_close(this%rs_handle)
+      this%rs_handle = 0
+    end if
+  end subroutine rs_close
 
   !> @brief Store one value read by the Rust loader, as load_tag does
   !<
