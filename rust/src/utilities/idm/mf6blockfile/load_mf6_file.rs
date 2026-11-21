@@ -109,6 +109,15 @@ pub struct LoadContext<'a> {
     pub nper: Option<u32>,
 }
 
+impl<'a> LoadContext<'a> {
+    /// Grid of a cell id column.
+    pub fn grid_for(&self, tag: &str) -> Option<&'a ModelGrid> {
+        // second model of an exchange: CELLIDM2, and CELLIDM of an exchange GNC
+        let second = tag == "CELLIDM2" || (tag == "CELLIDM" && self.grid_b.is_some());
+        if second { self.grid_b } else { self.grid }
+    }
+}
+
 /// Convert a 1-based index; 0 means none.
 fn to_index(v: i32) -> Option<u32> {
     if v > 0 { Some(v as u32 - 1) } else { None }
@@ -1011,14 +1020,9 @@ impl<'a> Loader<'a> {
     }
 
     fn grid_for(&self, p: &ParamDef) -> Result<&'a ModelGrid> {
-        // second model of an exchange: CELLIDM2, and CELLIDM of an exchange GNC
-        let second = p.tag == "CELLIDM2" || (p.tag == "CELLIDM" && self.ctx.grid_b.is_some());
-        let g = if second {
-            self.ctx.grid_b
-        } else {
-            self.ctx.grid
-        };
-        g.ok_or_else(|| self.rd.error(format!("{} needs a model grid", p.tag)))
+        self.ctx
+            .grid_for(p.tag)
+            .ok_or_else(|| self.rd.error(format!("{} needs a model grid", p.tag)))
     }
 
     fn empty_column(&self, p: &ParamDef) -> Result<Column> {

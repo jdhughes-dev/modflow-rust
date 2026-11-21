@@ -16,9 +16,12 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use super::{DisKind, LoadContext, Mark, ModelGrid, load_blocks};
+use crate::utilities::constants::DNODATA;
 use crate::utilities::idm::definition;
 use crate::utilities::idm::input_definition::{ComponentDef, ParamDef, ParamType};
-use crate::utilities::idm::input_value::{BlockData, SignedIndex, TsDouble, Value};
+use crate::utilities::idm::input_value::{
+    BlockData, CellId, Column, SignedIndex, Table, TsDouble, Value,
+};
 
 const KEYWORD: i32 = 1;
 const INTEGER: i32 = 2;
@@ -27,6 +30,14 @@ const STRING: i32 = 4;
 const STRINGS: i32 = 5;
 const INTEGER_ARRAY: i32 = 6;
 const DOUBLE_ARRAY: i32 = 7;
+// list columns, one value (or ncelldim or width values) per row
+const COL_INT: i32 = 11;
+const COL_DOUBLE: i32 = 12;
+const COL_STRING: i32 = 13;
+const COL_CELLID: i32 = 14;
+const COL_DOUBLE_N: i32 = 15;
+/// count per row, then the values of all rows
+const COL_INT_RAGGED: i32 = 16;
 
 /// One value to store, named by its DFN tag.
 #[derive(Debug, Default, PartialEq)]
@@ -39,14 +50,16 @@ struct Item {
     /// block lines read before the value is stored, and the array files it
     /// opened
     mark: Mark,
+    /// rows of a list column
+    nrow: usize,
 }
 
 impl Item {
     fn len(&self) -> usize {
         match self.kind {
             KEYWORD => 0,
-            INTEGER | INTEGER_ARRAY => self.ints.len(),
-            DOUBLE | DOUBLE_ARRAY => self.dbls.len(),
+            INTEGER | INTEGER_ARRAY | COL_INT | COL_CELLID | COL_INT_RAGGED => self.ints.len(),
+            DOUBLE | DOUBLE_ARRAY | COL_DOUBLE | COL_DOUBLE_N => self.dbls.len(),
             _ => self.strs.len(),
         }
     }
@@ -151,25 +164,173 @@ fn flatten(p: &'static ParamDef, v: &Value, out: &mut Vec<Item>) -> Result<(), S
     Ok(())
 }
 
+/// Values of a time-series column, and the series names, blank where a
+/// value is given.
+fn ts_values(v: &[TsDouble]) -> (Vec<f64>, Vec<String>) {
+    v.iter()
+        .map(|t| match t {
+            TsDouble::Value(d) => (*d, String::new()),
+            TsDouble::Series(s) => (DNODATA, s.clone()),
+        })
+        .unzip()
+}
+
+/// Add a column of each list column, values 1-based as the Fortran stores
+/// them.
+fn table_items(t: &Table, ctx: &LoadContext, out: &mut Vec<Item>) -> Result<(), String> {
+    for (p, c) in &t.columns {
+        let item = |kind| Item {
+            tag: p.tag,
+            kind,
+            nrow: t.nrow,
+            ..Item::default()
+        };
+        let it = match c {
+            // a keyword column holds the keyword where it is given
+            Column::Int(v) if p.ptype == ParamType::Keyword => Item {
+                strs: v
+                    .iter()
+                    .map(|&k| {
+                        if k != 0 {
+                            p.tag.to_string()
+                        } else {
+                            String::new()
+                        }
+                    })
+                    .collect(),
+                ..item(COL_STRING)
+            },
+            Column::Int(v) => Item {
+                ints: v.clone(),
+                ..item(COL_INT)
+            },
+            Column::Index(v) => Item {
+                ints: v.iter().map(|i| index1(*i)).collect(),
+                ..item(COL_INT)
+            },
+            Column::SignedIndex(v) => Item {
+                ints: v.iter().map(|s| signed1(*s)).collect(),
+                ..item(COL_INT)
+            },
+            Column::Double(v) => Item {
+                dbls: v.clone(),
+                ..item(COL_DOUBLE)
+            },
+            Column::TsDouble(v) => {
+                let (dbls, strs) = ts_values(v);
+                Item {
+                    dbls,
+                    strs,
+                    ..item(COL_DOUBLE)
+                }
+            }
+            Column::Str(v) => Item {
+                strs: v.clone(),
+                ..item(COL_STRING)
+            },
+            Column::CellId(v) => {
+                // a cell id of none is stored as zeros; with no cell ids at
+                // all, the column is left as allocated (zeros)
+                let grid = ctx.grid_for(p.tag);
+                let width = match (grid, v.iter().flatten().next()) {
+                    (Some(g), Some(_)) => g.ncelldim(),
+                    _ => 0,
+                };
+                // DIS2D cell ids are held as DIS cell ids in layer 1
+                let dis2d = grid.is_some_and(|g| g.kind == DisKind::Dis2d);
+                let mut ints = Vec::new();
+                for id in v.iter().filter(|_| width > 0) {
+                    match id {
+                        Some(CellId::Dis { row, col, .. }) if dis2d => {
+                            ints.extend([*row as i32 + 1, *col as i32 + 1])
+                        }
+                        Some(CellId::Dis { layer, row, col }) => {
+                            ints.extend([*layer as i32 + 1, *row as i32 + 1, *col as i32 + 1])
+                        }
+                        Some(CellId::Disv { layer, cell }) => {
+                            ints.extend([*layer as i32 + 1, *cell as i32 + 1])
+                        }
+                        Some(CellId::Disu { node }) => ints.push(*node as i32 + 1),
+                        None => ints.extend(std::iter::repeat_n(0, width)),
+                    }
+                }
+                Item {
+                    ints,
+                    ..item(COL_CELLID)
+                }
+            }
+            Column::DoubleN { data, .. } => Item {
+                dbls: data.clone(),
+                ..item(COL_DOUBLE_N)
+            },
+            Column::TsDoubleN { data, .. } => {
+                let (dbls, strs) = ts_values(data);
+                Item {
+                    dbls,
+                    strs,
+                    ..item(COL_DOUBLE_N)
+                }
+            }
+            Column::IntRagged(_) | Column::IndexRagged(_) | Column::SignedIndexRagged(_) => {
+                let rows: Vec<Vec<i32>> = match c {
+                    Column::IntRagged(v) => v.clone(),
+                    Column::IndexRagged(v) => v
+                        .iter()
+                        .map(|r| r.iter().map(|i| index1(*i)).collect())
+                        .collect(),
+                    Column::SignedIndexRagged(v) => v
+                        .iter()
+                        .map(|r| r.iter().map(|s| signed1(*s)).collect())
+                        .collect(),
+                    _ => unreachable!(),
+                };
+                let mut ints: Vec<i32> = rows.iter().map(|r| r.len() as i32).collect();
+                ints.extend(rows.into_iter().flatten());
+                Item {
+                    ints,
+                    ..item(COL_INT_RAGGED)
+                }
+            }
+            Column::Setting(_) => return Err(format!("keystring column {}", p.tag)),
+        };
+        out.push(it);
+    }
+    Ok(())
+}
+
 /// Items for the non-list blocks the Fortran loader reads one tag at a time.
 fn static_blocks(
     blocks: &[BlockData],
     marks: &[Vec<Mark>],
     def: &ComponentDef,
+    ctx: &LoadContext,
 ) -> Result<StaticFile, String> {
     let mut file = StaticFile::default();
     for (ib, b) in blocks.iter().enumerate() {
         let Some(bdef) = def.block(b.name) else {
             continue;
         };
-        // list blocks and repeating blocks stay with the Fortran reader
-        if bdef.aggregate || bdef.block_variable {
+        // repeating blocks stay with the Fortran reader
+        if bdef.block_variable {
             continue;
         }
         if file.blocks.iter().any(|(n, _)| *n == b.name) {
             continue;
         }
         let mut items = Vec::new();
+        if bdef.aggregate {
+            // a list the Fortran cannot be given is left to the Fortran reader
+            let table = b.values.iter().find_map(|(_, v)| match v {
+                Value::Table(t) => Some(t),
+                _ => None,
+            });
+            if let Some(t) = table
+                && table_items(t, ctx, &mut items).is_ok()
+            {
+                file.blocks.push((b.name, items));
+            }
+            continue;
+        }
         for (iv, (p, v)) in b.values.iter().enumerate() {
             let n = items.len();
             flatten(p, v, &mut items)?;
@@ -217,18 +378,22 @@ fn open(
     subcomponent: &str,
     fname: &str,
     grid: Option<&ModelGrid>,
+    grid_b: Option<&ModelGrid>,
 ) -> Result<StaticFile, String> {
     let def = definition(component, subcomponent)
         .ok_or_else(|| format!("no definition for {component} {subcomponent}"))?;
     let ctx = LoadContext {
         grid,
-        grid_b: None,
+        grid_b,
         // stop at the first period block
         nper: Some(0),
     };
-    let file = load_blocks(def, Path::new(fname), Path::new("."), ctx, false)
+    let path = Path::new(fname);
+    // a list the reader rejects leaves the other blocks to it
+    let file = load_blocks(def, path, Path::new("."), ctx, true)
+        .or_else(|_| load_blocks(def, path, Path::new("."), ctx, false))
         .map_err(|e| e.to_string())?;
-    static_blocks(&file.blocks, &file.marks, def)
+    static_blocks(&file.blocks, &file.marks, def, &ctx)
 }
 
 unsafe fn str_arg<'a>(s: *const c_char) -> &'a str {
@@ -262,6 +427,9 @@ pub unsafe extern "C" fn idm_rs_open(
     distype: *const i32,
     mshape: *const i32,
     nmshape: *const i32,
+    distype_b: *const i32,
+    mshape_b: *const i32,
+    nmshape_b: *const i32,
     handle: *mut i32,
     errmsg: *mut c_char,
     lenerr: *const i32,
@@ -269,11 +437,14 @@ pub unsafe extern "C" fn idm_rs_open(
     unsafe {
         let shape = std::slice::from_raw_parts(mshape, (*nmshape).max(0) as usize);
         let g = grid(*distype, shape);
+        let shape_b = std::slice::from_raw_parts(mshape_b, (*nmshape_b).max(0) as usize);
+        let g_b = grid(*distype_b, shape_b);
         match open(
             str_arg(component),
             str_arg(subcomponent),
             str_arg(fname),
             g.as_ref(),
+            g_b.as_ref(),
         ) {
             Ok(file) => {
                 let mut files = FILES.lock().expect("loader store");
@@ -377,6 +548,23 @@ pub unsafe extern "C" fn idm_rs_item_mark(
     }
 }
 
+/// Rows of a list column and the number of its strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn idm_rs_item_info(
+    handle: *const i32,
+    iblock: *const i32,
+    item: *const i32,
+    nrow: *mut i32,
+    nstrs: *mut i32,
+) {
+    unsafe {
+        let (r, n) =
+            with_item(*handle, *iblock, *item, |it| (it.nrow, it.strs.len())).unwrap_or((0, 0));
+        *nrow = r as i32;
+        *nstrs = n as i32;
+    }
+}
+
 /// Copy the integers of an item.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn idm_rs_item_ints(
@@ -456,7 +644,7 @@ mod tests {
                TOP\n  CONSTANT 5.\n  BOTM LAYERED\n  CONSTANT 0.\n\
                IDOMAIN\n  INTERNAL\n  1 1 1 1 0 1\nEND GRIDDATA\n",
         );
-        let file = open("GWF", "DIS", &f, None).unwrap();
+        let file = open("GWF", "DIS", &f, None, None).unwrap();
         let names: Vec<_> = file.blocks.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ["OPTIONS", "DIMENSIONS", "GRIDDATA"]);
         let opts = &file.blocks[0].1;
@@ -481,7 +669,7 @@ mod tests {
                HEAD PRINT_FORMAT COLUMNS 10 WIDTH 15 DIGITS 6 GENERAL\nEND OPTIONS\n\
              BEGIN PERIOD 1\n  SAVE HEAD ALL\nEND PERIOD\n",
         );
-        let file = open("GWF", "OC", &f, None).unwrap();
+        let file = open("GWF", "OC", &f, None, None).unwrap();
         let tags: Vec<_> = file.blocks[0].1.iter().map(|it| it.tag).collect();
         assert_eq!(tags[..2], ["BUDGETFILE", "HEADFILE"]);
         assert_eq!(tags[2], "PRINT_FORMAT");
@@ -498,7 +686,7 @@ mod tests {
             "a.oc",
             "BEGIN OPTIONS\n  HEAD PRINT_FORMAT COLUMNS 2 WIDTH 16 DIGITS 9\nEND OPTIONS\n",
         );
-        let file = open("GWF", "OC", &f, None).unwrap();
+        let file = open("GWF", "OC", &f, None, None).unwrap();
         let last = file.blocks[0].1.last().unwrap();
         assert_eq!((last.tag, last.kind), ("FORMAT", STRING));
         assert_eq!(last.strs, [""]);
@@ -520,7 +708,7 @@ mod tests {
                  END GRIDDATA\n"
             ),
         );
-        let file = open("GWF", "DIS", &f, None).unwrap();
+        let file = open("GWF", "DIS", &f, None, None).unwrap();
         let lines = |ib: usize| -> Vec<_> {
             file.blocks[ib]
                 .1
@@ -535,6 +723,30 @@ mod tests {
     }
 
     #[test]
+    fn list_columns_are_one_based_with_counts_before_ragged_values() {
+        let dir = std::env::temp_dir().join("mf6_ffi_disv");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = write(
+            &dir,
+            "a.disv",
+            "BEGIN DIMENSIONS\n  NLAY 1\n  NCPL 1\n  NVERT 4\nEND DIMENSIONS\n\
+             BEGIN GRIDDATA\n  TOP\n  CONSTANT 1.\n  BOTM\n  CONSTANT 0.\nEND GRIDDATA\n\
+             BEGIN VERTICES\n  1 0. 0.\n  2 0. 1.\n  3 1. 1.\n  4 1. 0.\nEND VERTICES\n\
+             BEGIN CELL2D\n  1 0.5 0.5 4 1 2 3 4\nEND CELL2D\n",
+        );
+        let file = open("GWF", "DISV", &f, None, None).unwrap();
+        let names: Vec<_> = file.blocks.iter().map(|(n, _)| *n).collect();
+        assert_eq!(names, ["DIMENSIONS", "GRIDDATA", "VERTICES", "CELL2D"]);
+        let verts = &file.blocks[2].1;
+        assert_eq!((verts[0].kind, verts[0].nrow), (COL_INT, 4));
+        assert_eq!(verts[0].ints, [1, 2, 3, 4]);
+        let cell2d = &file.blocks[3].1;
+        let icvert = cell2d.iter().find(|it| it.tag == "ICVERT").unwrap();
+        assert_eq!(icvert.kind, COL_INT_RAGGED);
+        assert_eq!(icvert.ints, [4, 1, 2, 3, 4]);
+    }
+
+    #[test]
     fn list_blocks_are_skipped() {
         let dir = std::env::temp_dir().join("mf6_ffi_exg");
         std::fs::create_dir_all(&dir).unwrap();
@@ -546,9 +758,28 @@ mod tests {
              BEGIN EXCHANGEDATA\n  1 1 1  1 1 1  1 50. 50. 100.\nEND EXCHANGEDATA\n",
         );
         // no model grids: the cell ids are not read
-        let file = open("EXG", "GWFGWF", &f, None).unwrap();
+        let file = open("EXG", "GWFGWF", &f, None, None).unwrap();
         let names: Vec<_> = file.blocks.iter().map(|(n, _)| *n).collect();
         assert_eq!(names, ["OPTIONS", "DIMENSIONS"]);
+    }
+
+    #[test]
+    fn dis2d_cell_ids_have_two_values() {
+        let dir = std::env::temp_dir().join("mf6_ffi_olfgwf");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = write(
+            &dir,
+            "a.olfgwf",
+            "BEGIN DIMENSIONS\n  NEXG 1\nEND DIMENSIONS\n\
+             BEGIN EXCHANGEDATA\n  1 3  1 1 3  1. 1.\nEND EXCHANGEDATA\n",
+        );
+        let olf = grid(201, &[1, 3]).unwrap();
+        let gwf = grid(1, &[1, 1, 3]).unwrap();
+        let file = open("EXG", "OLFGWF", &f, Some(&olf), Some(&gwf)).unwrap();
+        let data = &file.blocks[1].1;
+        let cellid = |tag| &data.iter().find(|it| it.tag == tag).unwrap().ints;
+        assert_eq!(cellid("CELLIDM1"), &[1, 3]);
+        assert_eq!(cellid("CELLIDM2"), &[1, 1, 3]);
     }
 
     #[test]

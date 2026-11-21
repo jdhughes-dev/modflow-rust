@@ -99,9 +99,9 @@ against `bin/`.
 1. Plumbing and a pure slice: `SmoothingModule` (done; checked bit for
    bit and with the `Smoothing` unit suite).
 2. Input data model (reader, referenced files, and typed structs done; see
-   below). Loading into the Fortran memory manager is done for blocks that
-   are not lists. Remaining: list blocks, period blocks, NetCDF input, and
-   checking `valid` values.
+   below). Loading into the Fortran memory manager is done for the blocks
+   before the period blocks. Remaining: period blocks, repeating blocks,
+   lists with keystring columns, NetCDF input, and checking `valid` values.
 3. Memory manager in Rust with a C interface the Fortran memory manager
    wraps. BMI reads through it unchanged.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
@@ -194,7 +194,11 @@ not a list is then skipped by the block parser and stored from the Rust
 values, with the same memory manager allocations, list file log, and array
 export as the parser loader. Each value is stored after the line it ends on
 and takes the unit numbers of the array files it opened, so list files are
-unchanged. List blocks still go through `StructArray`.
+unchanged. A list block is sized and checked by `StructArray` as before,
+and its columns are filled from the Rust columns instead of the parser.
+Lists with keystring columns, binary lists, and repeating blocks are still
+read by the parser; so is every list in a file whose lists the Rust reader
+rejects (for example an exchange whose models have no grid yet).
 A file the Rust reader rejects (NETCDF arrays, time-series names in scalars,
 anything it cannot parse) is read by the Fortran loader, so its error
 messages are unchanged.

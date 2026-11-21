@@ -11,8 +11,8 @@ module LoadMf6FileModule
   use, intrinsic :: iso_c_binding, only: c_char, c_int, c_double, c_null_char
   use KindModule, only: DP, I4B, LGP
   use SimVariablesModule, only: errmsg
-  use SimModule, only: store_error
-  use ConstantsModule, only: LINELENGTH, LENVARNAME
+  use SimModule, only: store_error, store_error_filename
+  use ConstantsModule, only: LINELENGTH, LENVARNAME, LENMEMPATH
   use BlockParserModule, only: BlockParserType
   use LayeredArrayReaderModule, only: read_dbl1d_layered, &
                                       read_dbl2d_layered, &
@@ -31,7 +31,9 @@ module LoadMf6FileModule
   use ModflowInputModule, only: ModflowInputType
   use MemoryManagerModule, only: mem_allocate, mem_setptr, get_isize, get_mem_rank
   use StructArrayModule, only: StructArrayType
-  use StructVectorModule, only: StructVectorType
+  use StructVectorModule, only: StructVectorType, MTYPE_INT, MTYPE_DBL, &
+                                MTYPE_STR, MTYPE_INTVEC, MTYPE_INT2D, &
+                                MTYPE_DBL2D
   use NCFileVarsModule, only: NCPackageVarsType
   use IdmLoggerModule, only: idm_log_var, idm_log_header, idm_log_close, &
                              idm_export
@@ -49,10 +51,17 @@ module LoadMf6FileModule
   integer(I4B), parameter :: RS_STRINGS = 5
   integer(I4B), parameter :: RS_INTEGER_ARRAY = 6
   integer(I4B), parameter :: RS_DOUBLE_ARRAY = 7
+  integer(I4B), parameter :: RS_COL_INT = 11
+  integer(I4B), parameter :: RS_COL_DOUBLE = 12
+  integer(I4B), parameter :: RS_COL_STRING = 13
+  integer(I4B), parameter :: RS_COL_CELLID = 14
+  integer(I4B), parameter :: RS_COL_DOUBLE_N = 15
+  integer(I4B), parameter :: RS_COL_INT_RAGGED = 16
 
   interface
     function idm_rs_open(component, subcomponent, fname, distype, mshape, &
-                         nmshape, handle, errmsg, lenerr) result(status) &
+                         nmshape, distype_b, mshape_b, nmshape_b, handle, &
+                         errmsg, lenerr) result(status) &
       bind(C, name='idm_rs_open')
       import :: c_char, c_int
       character(kind=c_char), dimension(*), intent(in) :: component
@@ -61,6 +70,9 @@ module LoadMf6FileModule
       integer(c_int), intent(in) :: distype
       integer(c_int), dimension(*), intent(in) :: mshape
       integer(c_int), intent(in) :: nmshape
+      integer(c_int), intent(in) :: distype_b
+      integer(c_int), dimension(*), intent(in) :: mshape_b
+      integer(c_int), intent(in) :: nmshape_b
       integer(c_int), intent(out) :: handle
       character(kind=c_char), dimension(*), intent(out) :: errmsg
       integer(c_int), intent(in) :: lenerr
@@ -92,6 +104,12 @@ module LoadMf6FileModule
       integer(c_int), intent(in) :: handle, iblock, item
       integer(c_int), intent(out) :: line, nopened
     end subroutine idm_rs_item_mark
+    subroutine idm_rs_item_info(handle, iblock, item, nrow, nstrs) &
+      bind(C, name='idm_rs_item_info')
+      import :: c_int
+      integer(c_int), intent(in) :: handle, iblock, item
+      integer(c_int), intent(out) :: nrow, nstrs
+    end subroutine idm_rs_item_info
     subroutine idm_rs_item_ints(handle, iblock, item, buf, nbuf) &
       bind(C, name='idm_rs_item_ints')
       import :: c_int
@@ -167,6 +185,8 @@ module LoadMf6FileModule
     procedure :: load_rs_items
     procedure :: load_rs_item
     procedure :: load_rs_array
+    procedure :: load_rs_list
+    procedure :: load_rs_column
   end type LoadMf6FileType
 
 contains
@@ -687,6 +707,7 @@ contains
     logical(LGP) :: is_sum_shape
     character(len=LINELENGTH) :: shape_name
     integer(I4B), pointer :: pkgdata_maxbound
+    integer(I4B) :: irsblk, nitems
 
     nrows = -1
 
@@ -828,9 +849,20 @@ contains
       call this%parser%terminateblock()
       close (oc_inunit)
     else
-      ! read from ascii
-      nrowsread = this%structarray%read_from_parser(this%parser, this%ts_active, &
-                                                    this%iout, this%filename)
+      ! read from the Rust loader if it read the block, otherwise from ascii
+      irsblk = 0
+      if (this%rs_handle > 0) then
+        irsblk = idm_rs_block(this%rs_handle, &
+                              trim(this%mf6_input%block_dfns(iblk)%blockname) &
+                              //c_null_char, nitems)
+      end if
+      if (irsblk > 0) then
+        nrowsread = this%load_rs_list(irsblk, nitems)
+      else
+        nrowsread = this%structarray%read_from_parser(this%parser, &
+                                                      this%ts_active, &
+                                                      this%iout, this%filename)
+      end if
     end if
 
     ! record which rows of time series capable columns are linked
@@ -1548,8 +1580,9 @@ contains
     character(len=LINELENGTH) :: mode
     character(len=LINELENGTH) :: msg
     integer(I4B), pointer :: distype
-    integer(I4B), dimension(:), allocatable :: ishape
+    integer(I4B), dimension(:), allocatable :: ishape, ishape_b
     integer(I4B) :: isize, nshape, idis, status, i
+    integer(I4B) :: nshape_b, idis_b
 
     this%rs_handle = 0
     call get_environment_variable('MF6_IDM_LOADER', mode)
@@ -1571,11 +1604,24 @@ contains
       ishape(i) = this%mshape(i)
     end do
 
+    ! an exchange reads cell ids of both models
+    idis_b = 0
+    nshape_b = 0
+    if (this%mf6_input%component_type == 'EXG') then
+      call exg_model_grid('EXGMNAMEA', idis, ishape, nshape)
+      call exg_model_grid('EXGMNAMEB', idis_b, ishape_b, nshape_b)
+    end if
+    if (.not. allocated(ishape_b)) then
+      allocate (ishape_b(1))
+      ishape_b(1) = 0
+    end if
+
     msg = ''
     status = idm_rs_open(trim(this%mf6_input%component_type)//c_null_char, &
                          trim(this%mf6_input%subcomponent_type)//c_null_char, &
                          trim(adjustl(this%filename))//c_null_char, idis, &
-                         ishape, nshape, this%rs_handle, msg, len(msg))
+                         ishape, nshape, idis_b, ishape_b, nshape_b, &
+                         this%rs_handle, msg, len(msg))
     if (status /= 0) then
       this%rs_handle = 0
       if (mode == 'RUST') then
@@ -1583,6 +1629,58 @@ contains
         call store_error_filename(this%filename)
       end if
     end if
+
+  contains
+
+    !> @brief Grid type and shape of one model of the exchange
+    !<
+    subroutine exg_model_grid(mnamevar, idis_m, ishape_m, nshape_m)
+      use ConstantsModule, only: LENMODELNAME
+      use MemoryHelperModule, only: create_mem_path
+      use SimVariablesModule, only: idm_context
+      use CharacterStringModule, only: CharacterStringType
+      character(len=*), intent(in) :: mnamevar !< EXGMNAMEA or EXGMNAMEB
+      integer(I4B), intent(out) :: idis_m
+      integer(I4B), dimension(:), allocatable, intent(inout) :: ishape_m
+      integer(I4B), intent(out) :: nshape_m
+      type(CharacterStringType), dimension(:), contiguous, pointer :: mnames
+      integer(I4B), pointer :: exgid, ival
+      integer(I4B), dimension(:), contiguous, pointer :: mshape
+      character(len=LENMEMPATH) :: sim_mempath, model_mempath
+      character(len=LENMODELNAME) :: mname
+      integer(I4B) :: j
+
+      idis_m = 0
+      nshape_m = 0
+      if (allocated(ishape_m)) deallocate (ishape_m)
+      allocate (ishape_m(1))
+      ishape_m(1) = 0
+      call get_isize('EXGID', this%mf6_input%mempath, isize)
+      if (isize < 0) return
+      call mem_setptr(exgid, 'EXGID', this%mf6_input%mempath)
+      sim_mempath = create_mem_path('SIM', 'NAM', idm_context)
+      call get_isize(mnamevar, sim_mempath, isize)
+      if (isize < exgid .or. exgid < 1) return
+      call mem_setptr(mnames, mnamevar, sim_mempath)
+      mname = mnames(exgid)
+      model_mempath = create_mem_path(component=mname, context=idm_context)
+      call get_isize('DISENUM', model_mempath, isize)
+      if (isize > 0) then
+        call mem_setptr(ival, 'DISENUM', model_mempath)
+        idis_m = ival
+      end if
+      call get_isize('MODEL_SHAPE', model_mempath, isize)
+      if (isize > 0) then
+        call mem_setptr(mshape, 'MODEL_SHAPE', model_mempath)
+        nshape_m = isize
+        deallocate (ishape_m)
+        allocate (ishape_m(nshape_m))
+        do j = 1, nshape_m
+          ishape_m(j) = mshape(j)
+        end do
+      end if
+    end subroutine exg_model_grid
+
   end subroutine rs_open
 
   !> @brief Load a block read by the Rust loader
@@ -1640,6 +1738,186 @@ contains
       item = item + 1
     end do
   end subroutine load_rs_items
+
+  !> @brief Fill the structarray of a list block from the Rust loader
+  !!
+  !! The block lines are skipped as the parser loader reads them, so the
+  !! structarray is sized and checked the same way; the columns are then
+  !! stored from the Rust values.
+  !<
+  function load_rs_list(this, irsblk, nitems) result(irow)
+    class(LoadMf6FileType) :: this
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: nitems !< number of columns read
+    integer(I4B) :: irow
+    type(StructArrayType), pointer :: sa
+    character(len=LINELENGTH) :: tag
+    logical(LGP) :: endOfBlock
+    integer(I4B) :: item, kind, nvals, nrow, nstrs, j, jfirst, icol
+
+    sa => this%structarray
+    irow = 0
+    if (sa%deferred_shape) sa%nrow = 0
+    do
+      call this%parser%GetNextLine(endOfBlock)
+      if (endOfBlock) exit
+      if (sa%deferred_shape) then
+        sa%nrow = sa%nrow + 1
+        call sa%check_reallocate()
+      end if
+      irow = irow + 1
+      if (.not. sa%deferred_shape .and. irow > sa%nrow) then
+        write (errmsg, '(a,i0,a)') &
+          'Input error: line count exceeds input dimension. Expected rows=', &
+          sa%nrow, '.'
+        call store_error(errmsg)
+        call store_error_filename(this%filename)
+      end if
+    end do
+
+    ! store each column
+    jfirst = 1
+    if (sa%blocknum > 0) jfirst = 2
+    do item = 1, nitems
+      call idm_rs_item(this%rs_handle, irsblk, item, tag, len(tag), kind, nvals)
+      call idm_rs_item_info(this%rs_handle, irsblk, item, nrow, nstrs)
+      icol = 0
+      do j = jfirst, sa%ncol
+        if (sa%struct_vectors(j)%idt%tagname == tag) then
+          icol = j
+          exit
+        end if
+      end do
+      if (icol == 0 .or. nrow /= irow) then
+        write (errmsg, '(3a)') 'Rust input loader: list column "', &
+          trim(tag), '" does not match the block.'
+        call store_error(errmsg)
+        call store_error_filename(this%filename)
+      end if
+      call this%load_rs_column(icol, irsblk, item, kind, nvals, nrow, nstrs)
+    end do
+
+    ! as read_from_parser
+    call sa%memload_vectors()
+    if (this%iout > 0) then
+      call sa%log_structarray_vars(this%iout)
+    end if
+  end function load_rs_list
+
+  !> @brief Store one list column from the Rust loader
+  !<
+  subroutine load_rs_column(this, icol, irsblk, item, kind, nvals, nrow, nstrs)
+    class(LoadMf6FileType) :: this
+    integer(I4B), intent(in) :: icol !< structarray column
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: item !< column in the Rust block
+    integer(I4B), intent(in) :: kind !< column kind
+    integer(I4B), intent(in) :: nvals !< number of values
+    integer(I4B), intent(in) :: nrow !< number of rows
+    integer(I4B), intent(in) :: nstrs !< number of strings
+    type(StructVectorType), pointer :: sv
+    integer(I4B), dimension(:), allocatable :: ints
+    real(DP), dimension(:), allocatable :: dbls
+    character(len=LINELENGTH) :: str
+    integer(I4B) :: i, n, k, m, ncount, iv, irow, ia_last, expected
+    logical(LGP) :: ok
+
+    sv => this%structarray%struct_vectors(icol)
+    allocate (ints(max(nvals, 1)))
+    allocate (dbls(max(nvals, 1)))
+
+    ! kind and size must fit the column
+    select case (sv%memtype)
+    case (MTYPE_INT)
+      ok = (kind == RS_COL_INT .and. nvals == nrow)
+    case (MTYPE_DBL)
+      ok = (kind == RS_COL_DOUBLE .and. nvals == nrow)
+    case (MTYPE_STR)
+      ok = (kind == RS_COL_STRING .and. nvals == nrow)
+    case (MTYPE_INT2D)
+      expected = nrow * sv%intshape
+      ok = (kind == RS_COL_CELLID .and. (nvals == expected .or. nvals == 0))
+    case (MTYPE_DBL2D)
+      ok = (kind == RS_COL_DOUBLE_N .and. nvals == nrow * sv%intshape)
+    case (MTYPE_INTVEC)
+      ok = (kind == RS_COL_INT_RAGGED .and. nvals >= nrow)
+    case default
+      ok = .false.
+    end select
+    if (.not. ok) then
+      write (errmsg, '(3a)') 'Rust input loader: list column "', &
+        trim(sv%idt%tagname), '" does not match its definition.'
+      call store_error(errmsg)
+      call store_error_filename(this%filename)
+    end if
+
+    select case (sv%memtype)
+    case (MTYPE_INT)
+      call idm_rs_item_ints(this%rs_handle, irsblk, item, ints, nvals)
+      do i = 1, nrow
+        sv%int1d(i) = ints(i)
+      end do
+    case (MTYPE_DBL)
+      call idm_rs_item_dbls(this%rs_handle, irsblk, item, dbls, nvals)
+      do i = 1, nrow
+        sv%dbl1d(i) = dbls(i)
+        if (nstrs > 0) then
+          if (idm_rs_item_str(this%rs_handle, irsblk, item, i, str, &
+                              len(str)) > 0) then
+            call sv%add_ts_strloc(str, this%structarray%startidx(icol), 1, i)
+          end if
+        end if
+      end do
+    case (MTYPE_STR)
+      do i = 1, nrow
+        n = idm_rs_item_str(this%rs_handle, irsblk, item, i, str, len(str))
+        sv%charstr1d(i) = str
+      end do
+    case (MTYPE_INT2D)
+      if (nvals > 0) then
+        call idm_rs_item_ints(this%rs_handle, irsblk, item, ints, nvals)
+        k = 0
+        do i = 1, nrow
+          do n = 1, sv%intshape
+            k = k + 1
+            sv%int2d(n, i) = ints(k)
+          end do
+        end do
+      end if
+    case (MTYPE_DBL2D)
+      call idm_rs_item_dbls(this%rs_handle, irsblk, item, dbls, nvals)
+      k = 0
+      do i = 1, nrow
+        do n = 1, sv%intshape
+          k = k + 1
+          sv%dbl2d(n, i) = dbls(k)
+          if (nstrs > 0) then
+            if (idm_rs_item_str(this%rs_handle, irsblk, item, k, str, &
+                                len(str)) > 0) then
+              m = this%structarray%startidx(icol) + n - 1
+              call sv%add_ts_strloc(str, m, n, i)
+            end if
+          end if
+        end do
+      end do
+    case (MTYPE_INTVEC)
+      ! counts per row, then the values
+      call idm_rs_item_ints(this%rs_handle, irsblk, item, ints, nvals)
+      iv = nrow
+      do irow = 1, nrow
+        ncount = ints(irow)
+        do n = 1, ncount
+          iv = iv + 1
+          call sv%intvector%push_back(ints(iv))
+        end do
+        ia_last = sv%intvector_ia%at(sv%intvector_ia%size)
+        call sv%intvector_ia%push_back(ia_last + ncount)
+      end do
+    end select
+
+    deallocate (ints)
+    deallocate (dbls)
+  end subroutine load_rs_column
 
   !> @brief Store one value read by the Rust loader, as load_tag does
   !<
