@@ -31,9 +31,9 @@ module LoadMf6FileModule
   use ModflowInputModule, only: ModflowInputType
   use MemoryManagerModule, only: mem_allocate, mem_setptr, get_isize, get_mem_rank
   use StructArrayModule, only: StructArrayType
-  use StructVectorModule, only: StructVectorType, MTYPE_INT, MTYPE_DBL, &
-                                MTYPE_STR, MTYPE_INTVEC, MTYPE_INT2D, &
-                                MTYPE_DBL2D
+  use StructVectorModule, only: StructVectorType, MTYPE_UNDEF, MTYPE_INT, &
+                                MTYPE_DBL, MTYPE_STR, MTYPE_INTVEC, &
+                                MTYPE_INT2D, MTYPE_DBL2D
   use NCFileVarsModule, only: NCPackageVarsType
   use IdmLoggerModule, only: idm_log_var, idm_log_header, idm_log_close, &
                              idm_export
@@ -92,6 +92,10 @@ module LoadMf6FileModule
       import :: c_int
       integer(c_int), intent(in) :: handle
     end subroutine idm_rs_close
+    subroutine idm_rs_keystring(handle) bind(C, name='idm_rs_keystring')
+      import :: c_int
+      integer(c_int), intent(in) :: handle
+    end subroutine idm_rs_keystring
     function idm_rs_block(handle, blockname, nitems) result(iblock) &
       bind(C, name='idm_rs_block')
       import :: c_char, c_int
@@ -198,6 +202,8 @@ module LoadMf6FileModule
     procedure :: load_rs_item
     procedure :: load_rs_array
     procedure :: load_rs_list
+    procedure :: load_rs_keystring
+    procedure :: rs_keystring
     procedure :: load_rs_column
     procedure :: rs_period
     procedure :: rs_next_item
@@ -1826,6 +1832,258 @@ contains
       call sa%log_structarray_vars(this%iout)
     end if
   end function load_rs_list
+
+  !> @brief Fill the structarray of a keystring list block from the Rust loader
+  !!
+  !! Each row is dispatched on its keyword as read_from_parser_keystring
+  !! does; the member columns are then stored from the Rust columns.
+  !<
+  function load_rs_keystring(this, sa, nleading, timeseries, irsblk, &
+                             nitems) result(irow)
+    use ConstantsModule, only: DNODATA, IZERO
+    class(LoadMf6FileType) :: this
+    type(StructArrayType), pointer, intent(in) :: sa !< list to fill
+    integer(I4B), intent(in) :: nleading !< number of leading columns
+    logical(LGP), intent(in) :: timeseries !< .true. when TS files are loaded
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: nitems !< number of columns read
+    integer(I4B) :: irow
+    type(StructVectorType), pointer :: sv
+    integer(I4B), dimension(:), allocatable :: rd_first, rd_last
+    integer(I4B), dimension(:), allocatable :: ints
+    real(DP), dimension(:), allocatable :: dbls
+    character(len=LINELENGTH) :: tag, keyword, str
+    logical(LGP) :: endOfBlock, ok
+    integer(I4B) :: item, kind, nvals, nrow, nstrs, icol, jcol, i, n
+    integer(I4B) :: setting_icol, isetting, found_col, last_set_col
+
+    ! SETTING column is at nleading+1 when present
+    setting_icol = 0
+    if (nleading + 1 <= sa%ncol) then
+      if (trim(sa%struct_vectors(nleading + 1)%idt%tagname) == 'SETTING') then
+        setting_icol = nleading + 1
+      end if
+    end if
+
+    ! skip the block lines, sizing the structarray as the parser loader does
+    irow = 0
+    if (sa%deferred_shape) sa%nrow = 0
+    do
+      call this%parser%GetNextLine(endOfBlock)
+      if (endOfBlock) exit
+      if (sa%deferred_shape) then
+        sa%nrow = sa%nrow + 1
+        call sa%check_reallocate()
+      end if
+      irow = irow + 1
+      if (.not. sa%deferred_shape .and. irow > sa%nrow) then
+        write (errmsg, '(a,i0,a)') &
+          'Input error: keystring row count exceeds pre-allocated maxbound=', &
+          sa%nrow, '.'
+        call store_error(errmsg)
+        call store_error_filename(this%filename)
+        exit
+      end if
+    end do
+
+    ! leading columns, and the keyword of each row
+    isetting = 0
+    do item = 1, nitems
+      call idm_rs_item(this%rs_handle, irsblk, item, tag, len(tag), kind, nvals)
+      call idm_rs_item_info(this%rs_handle, irsblk, item, nrow, nstrs)
+      if (nrow /= irow) then
+        write (errmsg, '(3a)') 'Rust input loader: list column "', &
+          trim(tag), '" does not match the block.'
+        call store_error(errmsg)
+        call store_error_filename(this%filename)
+      end if
+      if (tag == 'SETTING') then
+        isetting = item
+        exit
+      end if
+      icol = 0
+      do jcol = 1, nleading
+        if (sa%struct_vectors(jcol)%idt%tagname == tag) then
+          icol = jcol
+          exit
+        end if
+      end do
+      if (icol == 0) then
+        write (errmsg, '(3a)') 'Rust input loader: list column "', &
+          trim(tag), '" does not match the block.'
+        call store_error(errmsg)
+        call store_error_filename(this%filename)
+      end if
+      call this%load_rs_column(sa, icol, irsblk, item, kind, nvals, nrow, &
+                               nstrs)
+    end do
+    if (isetting == 0) then
+      call store_error('Rust input loader: keystring column not found.')
+      call store_error_filename(this%filename)
+    end if
+
+    ! dispatch each row on its keyword; rd_first:rd_last are the columns
+    ! the row reads
+    allocate (rd_first(max(irow, 1)))
+    allocate (rd_last(max(irow, 1)))
+    do i = 1, irow
+      n = idm_rs_item_str(this%rs_handle, irsblk, isetting, i, keyword, &
+                          len(keyword))
+      rd_first(i) = 1
+      rd_last(i) = 0
+
+      ! match the keystring-member column, skipping SETTING and a KEYWORD
+      ! header's own sub-members
+      found_col = 0
+      icol = nleading + 1
+      do while (icol <= sa%ncol)
+        if (icol == setting_icol) then
+          icol = icol + 1
+          cycle
+        end if
+        if (trim(sa%struct_vectors(icol)%idt%tagname) == trim(keyword)) then
+          found_col = icol
+          exit
+        end if
+        if (sa%struct_vectors(icol)%head_nbody > 0) then
+          icol = icol + sa%struct_vectors(icol)%head_nbody + 1
+        else
+          icol = icol + 1
+        end if
+      end do
+      if (found_col < 1) then
+        write (errmsg, '(a,a,a)') &
+          'Unrecognized keystring keyword "', trim(keyword), &
+          '" in PERIOD block.'
+        call store_error(errmsg)
+        call store_error_filename(this%filename)
+        cycle
+      end if
+      if (setting_icol > 0) then
+        sa%struct_vectors(setting_icol)%charstr1d(i) = &
+          trim(sa%struct_vectors(found_col)%idt%mf6varname)
+      end if
+
+      ! columns read: the body of a KEYWORD header, or the matched column
+      last_set_col = found_col
+      if (sa%struct_vectors(found_col)%idt%datatype == 'KEYWORD') then
+        if (sa%struct_vectors(found_col)%body_start > 0) then
+          rd_first(i) = sa%struct_vectors(found_col)%body_start
+          rd_last(i) = min(rd_first(i) + &
+                           sa%struct_vectors(found_col)%head_nbody - 1, &
+                           sa%ncol)
+          if (rd_last(i) >= rd_first(i)) last_set_col = rd_last(i)
+        end if
+      else
+        rd_first(i) = found_col
+        rd_last(i) = found_col
+      end if
+
+      ! sentinels for the columns not set, and for the columns read until
+      ! their values are stored
+      do icol = nleading + 1, sa%ncol
+        if (icol == setting_icol) cycle
+        if (sa%struct_vectors(icol)%memtype == MTYPE_UNDEF) cycle
+        if (icol >= found_col .and. icol <= last_set_col .and. &
+            (icol < rd_first(i) .or. icol > rd_last(i))) cycle
+        select case (sa%struct_vectors(icol)%memtype)
+        case (MTYPE_INT)
+          sa%struct_vectors(icol)%int1d(i) = IZERO
+        case (MTYPE_DBL)
+          sa%struct_vectors(icol)%dbl1d(i) = DNODATA
+        case (MTYPE_STR)
+          sa%struct_vectors(icol)%charstr1d(i) = ''
+        end select
+      end do
+    end do
+
+    ! store each member column in the rows that read it
+    allocate (ints(max(irow, 1)))
+    allocate (dbls(max(irow, 1)))
+    do item = isetting + 1, nitems
+      call idm_rs_item(this%rs_handle, irsblk, item, tag, len(tag), kind, nvals)
+      call idm_rs_item_info(this%rs_handle, irsblk, item, nrow, nstrs)
+      icol = 0
+      do jcol = nleading + 1, sa%ncol
+        if (jcol == setting_icol) cycle
+        if (sa%struct_vectors(jcol)%idt%tagname == tag) then
+          icol = jcol
+          exit
+        end if
+      end do
+      ok = (icol > 0 .and. nrow == irow)
+      if (ok) then
+        sv => sa%struct_vectors(icol)
+        select case (sv%memtype)
+        case (MTYPE_INT)
+          ok = (kind == RS_COL_INT .and. nvals == nrow)
+        case (MTYPE_DBL)
+          ok = (kind == RS_COL_DOUBLE .and. nvals == nrow)
+        case (MTYPE_STR)
+          ok = (kind == RS_COL_STRING .and. nvals == nrow)
+        case default
+          ok = .false.
+        end select
+      end if
+      if (.not. ok) then
+        write (errmsg, '(3a)') 'Rust input loader: keystring member "', &
+          trim(tag), '" does not match its definition.'
+        call store_error(errmsg)
+        call store_error_filename(this%filename)
+        cycle
+      end if
+      select case (sv%memtype)
+      case (MTYPE_INT)
+        call idm_rs_item_ints(this%rs_handle, irsblk, item, ints, nvals)
+        do i = 1, irow
+          if (icol < rd_first(i) .or. icol > rd_last(i)) cycle
+          sv%int1d(i) = ints(i)
+        end do
+      case (MTYPE_DBL)
+        call idm_rs_item_dbls(this%rs_handle, irsblk, item, dbls, nvals)
+        do i = 1, irow
+          if (icol < rd_first(i) .or. icol > rd_last(i)) cycle
+          sv%dbl1d(i) = dbls(i)
+          if (nstrs > 0) then
+            if (idm_rs_item_str(this%rs_handle, irsblk, item, i, str, &
+                                len(str)) > 0) then
+              if (sv%idt%timeseries .and. timeseries) then
+                call sv%add_ts_strloc(str, sa%startidx(icol), 1, i)
+              else
+                write (errmsg, '(5a)') 'Expected a number for ', &
+                  trim(tag), ', found "', trim(str), '".'
+                call store_error(errmsg)
+                call store_error_filename(this%filename)
+              end if
+            end if
+          end if
+        end do
+      case (MTYPE_STR)
+        do i = 1, irow
+          if (icol < rd_first(i) .or. icol > rd_last(i)) cycle
+          n = idm_rs_item_str(this%rs_handle, irsblk, item, i, str, len(str))
+          sv%charstr1d(i) = str
+        end do
+      end select
+    end do
+    deallocate (ints)
+    deallocate (dbls)
+    deallocate (rd_first)
+    deallocate (rd_last)
+
+    ! as read_from_parser_keystring
+    call sa%memload_vectors()
+    if (this%iout > 0) then
+      call sa%log_structarray_vars(this%iout)
+    end if
+  end function load_rs_keystring
+
+  !> @brief Give the period keystring lists as a column per member
+  !<
+  subroutine rs_keystring(this)
+    class(LoadMf6FileType) :: this
+    if (this%rs_handle > 0) call idm_rs_keystring(this%rs_handle)
+  end subroutine rs_keystring
 
   !> @brief Store one list column from the Rust loader
   !<

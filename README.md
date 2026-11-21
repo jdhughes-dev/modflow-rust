@@ -100,10 +100,9 @@ against `bin/`.
    bit and with the `Smoothing` unit suite).
 2. Input data model (reader, referenced files, and typed structs done; see
    below). Loading into the Fortran memory manager is done for the blocks
-   before the period blocks and for period lists and arrays. Remaining:
-   period blocks with keystrings and settings (advanced packages, OC, STO),
-   repeating blocks, lists with keystring columns, NetCDF input, and checking
-   `valid` values.
+   before the period blocks and for every kind of period block. Remaining:
+   repeating blocks, static lists with keystring columns, NetCDF input, and
+   checking `valid` values.
 3. Memory manager in Rust with a C interface the Fortran memory manager
    wraps. BMI reads through it unchanged.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
@@ -208,9 +207,14 @@ RIV) and period arrays (`Mf6FileLayerArray.f90` for RCHA and EVTA,
 after the static blocks. Each time the parser reaches a PERIOD block, the
 reader reads the same block; a list is filled from its columns, and the
 parser skips the lines of an array block while each array is stored after
-the line it ends on. If the reader cannot read a block, that block and the
-later ones are read by the parser. The keystring, setting, and STO period
-loaders still use the parser.
+the line it ends on. The STO loader (`Mf6FileStoInput.f90`) takes its
+keyword from the reader, and the setting loader (`Mf6FileSetting.f90`, OC
+and PRP) fills its list from the reader's records, each setting stored as
+text such as `STEPS 1 3` for OC and PRP to parse as before. If the reader
+cannot read a block, that block and the later ones are read by the parser.
+The keystring loader (`Mf6FileKeystring.f90`, the advanced packages) gets
+each row's keyword and a column per keystring member, and fills its list
+as the parser would, row by row.
 A file the Rust reader rejects (NETCDF arrays, time-series names in scalars,
 anything it cannot parse) is read by the Fortran loader, so its error
 messages are unchanged.
