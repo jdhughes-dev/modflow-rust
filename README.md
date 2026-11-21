@@ -64,6 +64,7 @@ tools/
   sync_build.py          writes src/meson.build (pixi run sync-build)
   dfn2rs.py, typed_rs.py writes rust/src/idm (pixi run update-rust-definitions)
   check_parity.py        compares outputs with the Fortran reference (pixi run check-parity)
+  check_loader.py        compares the Rust and Fortran input loaders (pixi run check-loader)
   check_upstream.py      reports upstream changes to ported files (pixi run check-upstream)
   ported.txt             upstream files replaced or followed here, with their blobs
   check_format.py        fprettify, rustfmt, ruff (pixi run check-format)
@@ -98,8 +99,9 @@ against `bin/`.
 1. Plumbing and a pure slice: `SmoothingModule` (done; checked bit for
    bit and with the `Smoothing` unit suite).
 2. Input data model (reader, referenced files, and typed structs done; see
-   below). Remaining: NetCDF input, checking `valid` values, and loading
-   into the Fortran memory manager in place of the Fortran IDM.
+   below). Loading into the Fortran memory manager is done for blocks that
+   are not lists. Remaining: list blocks, period blocks, NetCDF input, and
+   checking `valid` values.
 3. Memory manager in Rust with a C interface the Fortran memory manager
    wraps. BMI reads through it unchanged.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
@@ -182,6 +184,26 @@ cannot drift apart unnoticed. For example, `GwfChd` has
 
 OBS `id` values stay strings; they are converted when the observation type
 is resolved.
+
+### Loading into the memory manager
+
+`src/Utilities/Idm/mf6blockfile/LoadMf6File.f90` replaces the upstream
+static loader. When it starts on a file, the Rust reader reads the blocks
+before the first PERIOD block (`load_mf6_file/ffi.rs`). Each block that is
+not a list is then skipped by the block parser and stored from the Rust
+values, with the same memory manager allocations, list file log, and array
+export as the parser loader. Each value is stored after the line it ends on
+and takes the unit numbers of the array files it opened, so list files are
+unchanged. List blocks still go through `StructArray`.
+A file the Rust reader rejects (NETCDF arrays, time-series names in scalars,
+anything it cannot parse) is read by the Fortran loader, so its error
+messages are unchanged.
+
+`MF6_IDM_LOADER=FORTRAN` turns the Rust reader off; `MF6_IDM_LOADER=RUST`
+makes a rejected file an error. `pixi run check-loader KEEP_DIR` reruns
+kept autotest workspaces both ways and compares every output, list files
+included; input that both loaders reject is listed apart, since only the
+messages differ.
 
 ## Notes
 

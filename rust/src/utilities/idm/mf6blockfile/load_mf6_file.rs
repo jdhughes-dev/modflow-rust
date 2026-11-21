@@ -15,6 +15,8 @@ use crate::utilities::idm::input_definition::{
 };
 use crate::utilities::idm::input_value::*;
 
+pub mod ffi;
+
 /// Discretization type of a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DisKind {
@@ -122,10 +124,25 @@ fn to_signed(v: i32) -> SignedIndex {
 struct Loader<'a> {
     def: &'static ComponentDef,
     ctx: LoadContext<'a>,
+    /// read list blocks
+    lists: bool,
     rd: LineReader,
     blocks: Vec<BlockData>,
     /// files named by FILEIN, as (file type, file name), e.g. ("TS6", "a.ts")
     refs: Vec<(String, String)>,
+    /// where each value of each block was read
+    marks: Vec<Vec<Mark>>,
+    /// marks of the block being read
+    cur_marks: Vec<Mark>,
+}
+
+/// Where a value of a block was read.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Mark {
+    /// lines of the block read when the value was complete, comments excluded
+    pub line: usize,
+    /// array files the value opened
+    pub nopened: usize,
 }
 
 /// Load a file for the given component definition.
@@ -136,31 +153,66 @@ pub fn load_file(
     name: &str,
     ctx: LoadContext,
 ) -> Result<ComponentInput> {
-    let rd = LineReader::open(path, base_dir)?;
-    let mut ld = Loader {
-        def,
-        ctx,
-        rd,
-        blocks: Vec::new(),
-        refs: Vec::new(),
-    };
-    ld.load()?;
+    let FileBlocks {
+        blocks, refs, rd, ..
+    } = load_blocks(def, path, base_dir, ctx, true)?;
     let mut children = Vec::new();
-    for (ftype, fname) in &ld.refs {
-        let Some(cdef) = child_definition(def, ftype, &ld.rd.resolve(fname)) else {
+    for (ftype, fname) in &refs {
+        let Some(cdef) = child_definition(def, ftype, &rd.resolve(fname)) else {
             // not a block file, e.g. NETCDF
             continue;
         };
-        let path = ld.rd.resolve(fname);
+        let path = rd.resolve(fname);
         let child = load_file(cdef, &path, base_dir, fname, ctx)
-            .map_err(|e| ld.rd.error(format!("{ftype} {fname}: {e}")))?;
+            .map_err(|e| rd.error(format!("{ftype} {fname}: {e}")))?;
         children.push(child);
     }
     Ok(ComponentInput {
         def,
         name: name.to_string(),
-        blocks: ld.blocks,
+        blocks,
         children,
+    })
+}
+
+/// Blocks of one file, without the files it names.
+pub struct FileBlocks {
+    pub blocks: Vec<BlockData>,
+    /// files named by FILEIN, as (file type, file name)
+    pub refs: Vec<(String, String)>,
+    /// reader, to resolve the names in `refs`
+    pub rd: LineReader,
+    /// per block, where each value was read; empty for blocks that are not
+    /// read a tag at a time
+    pub marks: Vec<Vec<Mark>>,
+}
+
+/// Load the blocks of one file without the files it names. Without `lists`,
+/// list blocks are skipped and stored empty.
+pub fn load_blocks(
+    def: &'static ComponentDef,
+    path: &Path,
+    base_dir: &Path,
+    ctx: LoadContext,
+    lists: bool,
+) -> Result<FileBlocks> {
+    let rd = LineReader::open(path, base_dir)?;
+    let mut ld = Loader {
+        def,
+        ctx,
+        lists,
+        rd,
+        blocks: Vec::new(),
+        refs: Vec::new(),
+        marks: Vec::new(),
+        cur_marks: Vec::new(),
+    };
+    ld.load()?;
+    Ok(FileBlocks {
+        blocks: ld.blocks,
+        refs: ld.refs,
+        rd: ld.rd,
+        marks: ld.marks,
     })
 }
 
@@ -254,7 +306,12 @@ impl<'a> Loader<'a> {
             } else {
                 None
             };
-            let values = self.read_block(bdef)?;
+            let values = if !self.lists && bdef.aggregate {
+                self.skip_block(bdef.name)?;
+                Vec::new()
+            } else {
+                self.read_block(bdef)?
+            };
             let header = if bdef.block_variable && !numbered {
                 Some(header)
             } else {
@@ -266,6 +323,7 @@ impl<'a> Loader<'a> {
                 header,
                 values,
             });
+            self.marks.push(std::mem::take(&mut self.cur_marks));
             // the Fortran stops reading after the last block it defines
             if bi + 1 == self.def.blocks.len() && !bdef.block_variable {
                 break;
@@ -491,7 +549,10 @@ impl<'a> Loader<'a> {
 
     fn read_params(&mut self, bdef: &'static BlockDef) -> Result<Vec<(&'static ParamDef, Value)>> {
         let mut values: Vec<(&'static ParamDef, Value)> = Vec::new();
+        let mut marks = Vec::new();
+        let (line0, opened0) = (self.rd.nlines, self.rd.nopened);
         while let Some(line) = self.block_line(bdef)? {
+            self.mark(&mut marks, values.len(), line0, opened0);
             let mut tok = Tokens::new(&line);
             let mut tag = tok.next_upper();
             // the time-series reader accepts NAME for NAMES
@@ -526,8 +587,22 @@ impl<'a> Loader<'a> {
             // values read so far are visible to later lookups in this block
             self.pending(&values);
         }
+        self.mark(&mut marks, values.len(), line0, opened0);
+        self.cur_marks = marks;
         self.clear_pending();
         Ok(values)
+    }
+
+    /// Mark the values added since the last call as read before the line
+    /// just read; the files they opened are counted on the first of them.
+    fn mark(&self, marks: &mut Vec<Mark>, nvalues: usize, line0: usize, opened0: usize) {
+        let line = self.rd.nlines - 1 - line0;
+        let mut nopened =
+            self.rd.nopened - opened0 - marks.iter().map(|m| m.nopened).sum::<usize>();
+        while marks.len() < nvalues {
+            marks.push(Mark { line, nopened });
+            nopened = 0;
+        }
     }
 
     /// Keep values of the block being read visible to dimension lookups.
@@ -597,8 +672,6 @@ impl<'a> Loader<'a> {
                 names.push(t.to_ascii_uppercase());
             }
             Value::Strings(names)
-        } else if !p.shape.is_empty() {
-            Value::Str(tok.rest().to_string())
         } else {
             Value::Str(tok.next().map(|s| Self::case(p, s)).unwrap_or_default())
         }
@@ -1052,8 +1125,9 @@ impl<'a> Loader<'a> {
                     let ids: Vec<i32> = (0..g.ncelldim())
                         .map(|_| self.int(tok))
                         .collect::<Result<_>>()?;
-                    // a zero cell id means none in readers that are not IDM, e.g. GNC
-                    if !self.def.idm && ids.iter().all(|&x| x == 0) {
+                    // a zero cell id means none, e.g. an SFR reach not connected
+                    // to the aquifer or a GNC without a second ghost node
+                    if ids.iter().all(|&x| x == 0) {
                         v.push(None);
                         return Ok(());
                     }

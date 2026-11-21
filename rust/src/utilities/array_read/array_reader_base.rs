@@ -86,6 +86,7 @@ pub fn read_array<T: Element>(
                 .next()
                 .ok_or_else(|| rd.error("expected file name"))?
                 .to_string();
+            rd.nopened += 1;
             let mut binary = false;
             let mut factor = None;
             while let Some(t) = tok.next() {

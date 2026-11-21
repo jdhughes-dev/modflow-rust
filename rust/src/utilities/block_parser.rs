@@ -29,6 +29,11 @@ pub struct LineReader {
     /// directory that relative file names are resolved against
     pub base_dir: PathBuf,
     stack: Vec<Source>,
+    /// lines read that are not blank or comments, OPEN/CLOSE block bodies
+    /// included
+    pub nlines: usize,
+    /// array files opened with OPEN/CLOSE
+    pub nopened: usize,
 }
 
 /// Separators between tokens.
@@ -47,6 +52,8 @@ impl LineReader {
         Ok(LineReader {
             base_dir: base_dir.to_path_buf(),
             stack: vec![Source::open(path)?],
+            nlines: 0,
+            nopened: 0,
         })
     }
 
@@ -80,7 +87,11 @@ impl LineReader {
             let s = self.stack.last_mut()?;
             if s.pos < s.lines.len() {
                 s.pos += 1;
-                return Some(s.lines[s.pos - 1].clone());
+                let line = s.lines[s.pos - 1].clone();
+                if !is_comment(&line) {
+                    self.nlines += 1;
+                }
+                return Some(line);
             }
             if self.stack.len() == 1 {
                 return None;
@@ -103,6 +114,9 @@ impl LineReader {
     pub fn backspace(&mut self) {
         let s = self.stack.last_mut().expect("reader has a source");
         s.pos -= 1;
+        if !is_comment(&s.lines[s.pos]) {
+            self.nlines -= 1;
+        }
     }
 
     /// Error at the current location.

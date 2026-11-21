@@ -26,6 +26,8 @@ See README.md for the design and the order of work.
 - Rust tests and lint: `pixi run cargo-test`, `pixi run cargo-clippy`
 - Integration tests (upstream suite against `bin/`): `pixi run autotest`,
   scoped to the affected test files
+- Rust input loader against the Fortran one, on kept autotest workspaces:
+  `pixi run check-loader KEEP_DIR`
 - Style: `pixi run check-format` (fprettify, rustfmt, ruff) and
   `pixi run check-spelling`
 - Regenerate: `pixi run sync-build` (after the submodule moves or a file is
