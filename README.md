@@ -115,11 +115,16 @@ against `bin/`.
    are still read by the Fortran NetCDF reader (step 7). `valid` values are
    checked by each package, as in the Fortran.
 3. Memory manager in Rust with a C interface the Fortran memory manager
-   wraps. BMI reads through it unchanged. Started: numeric variables are
-   allocated, reallocated, aliased, and freed by the Rust store (see
-   below). Remaining: strings, the record table, and the memory summary.
+   wraps. BMI reads through it unchanged. Numeric variables are allocated,
+   reallocated, aliased, and freed by the Rust store (see below), so Rust
+   code can find any numeric array by path and name. Strings, the record
+   table, and the memory summary stay in the Fortran until the code that
+   uses them is ported: Fortran cannot portably point a character variable
+   at memory it did not allocate, and `CharacterStringType` arrays hold
+   Fortran-allocated components.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
    boundary packages, OC and budget output, then the advanced packages.
+   Done: the STO default storage (see below).
 5. IMS linear and nonlinear solver in Rust.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -266,6 +271,20 @@ column), checks in, and reassigns numeric values through the store, and
 `Memory.F90` frees a record's values there. Character strings are still
 allocated by the Fortran. New values are zero; Fortran `allocate` left them
 undefined.
+
+## GWF kernels
+
+A kernel loops over the cells in Rust (`rust/src/model/`, mirroring
+`src/Model/`), with the arrays passed from the Fortran package. It updates
+the right-hand side and flows itself, in the order the Fortran added to
+them, and returns the matrix terms for the Fortran to add to the solution
+matrix, so IMS and PETSc are unchanged. Additions to one value keep their
+Fortran order, since a different order changes the last bit.
+
+STO: `gwf_sto.rs` computes the default storage terms (formulate,
+Newton-Raphson, and flows) with the specific storage and specific yield
+functions of `gwf_storage_utils.rs`. `GwfStorageUtils.f90` is still built
+but no longer called.
 
 ## Notes
 

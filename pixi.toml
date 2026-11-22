@@ -69,7 +69,7 @@ install = { depends-on = [
 # style: Fortran replacements in src/, Rust, and tools/
 check-format = "python tools/check_format.py"
 fix-format = "python tools/check_format.py --write-changes"
-check-spelling = "codespell --ignore-words modflow6/.codespell.ignore README.md AGENTS.md src tools rust/src/ffi.rs rust/src/lib.rs rust/src/bin rust/src/utilities rust/tests"
+check-spelling = "codespell --ignore-words modflow6/.codespell.ignore README.md AGENTS.md src tools rust/src/ffi.rs rust/src/lib.rs rust/src/bin rust/src/model rust/src/utilities rust/tests"
 
 # meson build/test for mf6 and zbud6
 builddir = "echo _builddir"
