@@ -42,7 +42,7 @@ module LoadMf6FileModule
   private
   public :: LoadMf6FileType
   public :: read_control_record
-  public :: RS_STRING, RS_INTEGER_ARRAY, RS_DOUBLE_ARRAY
+  public :: RS_STRING, RS_INTEGER_ARRAY, RS_DOUBLE_ARRAY, RS_NETCDF_ARRAY
 
   ! item kinds returned by the Rust loader
   integer(I4B), parameter :: RS_KEYWORD = 1
@@ -52,6 +52,7 @@ module LoadMf6FileModule
   integer(I4B), parameter :: RS_STRINGS = 5
   integer(I4B), parameter :: RS_INTEGER_ARRAY = 6
   integer(I4B), parameter :: RS_DOUBLE_ARRAY = 7
+  integer(I4B), parameter :: RS_NETCDF_ARRAY = 8 !< read from the NetCDF file
   integer(I4B), parameter :: RS_COL_INT = 11
   integer(I4B), parameter :: RS_COL_DOUBLE = 12
   integer(I4B), parameter :: RS_COL_STRING = 13
@@ -2474,8 +2475,9 @@ contains
           charstr1d(idx) = str(1:LINELENGTH)
         end do
       end if
-    case (RS_INTEGER_ARRAY, RS_DOUBLE_ARRAY)
-      call this%load_rs_array(idt, irsblk, item, nvals)
+    case (RS_INTEGER_ARRAY, RS_DOUBLE_ARRAY, RS_NETCDF_ARRAY)
+      call this%load_rs_array(idt, irsblk, item, nvals, &
+                              kind == RS_NETCDF_ARRAY)
     case default
       write (errmsg, '(a,a)') 'Failure reading data for tag: ', trim(idt%tagname)
       call store_error(errmsg)
@@ -2486,17 +2488,19 @@ contains
     this%block_tags(size(this%block_tags)) = trim(idt%tagname)
   end subroutine load_rs_item
 
-  !> @brief Store a grid array read by the Rust loader
+  !> @brief Store a grid array read by the Rust loader or from the NetCDF file
   !<
-  subroutine load_rs_array(this, idt, irsblk, item, nvals)
+  subroutine load_rs_array(this, idt, irsblk, item, nvals, netcdf)
     use ConstantsModule, only: LENMEMPATH
     use SimModule, only: store_error_filename
     use SourceCommonModule, only: get_shape_from_string
+    use LoadNCInputModule, only: netcdf_read_array
     class(LoadMf6FileType) :: this
     type(InputParamDefinitionType), pointer, intent(in) :: idt
     integer(I4B), intent(in) :: irsblk
     integer(I4B), intent(in) :: item
     integer(I4B), intent(in) :: nvals
+    logical(LGP), intent(in) :: netcdf !< array is in the NetCDF file
     integer(I4B), dimension(:), pointer, contiguous :: int1d
     integer(I4B), dimension(:, :), pointer, contiguous :: int2d
     integer(I4B), dimension(:, :, :), pointer, contiguous :: int3d
@@ -2529,7 +2533,7 @@ contains
     do i = 1, size(array_shape)
       nsize = nsize * array_shape(i)
     end do
-    if (nsize /= nvals) then
+    if (nsize /= nvals .and. .not. netcdf) then
       write (errmsg, '(a,a,a,i0,a,i0,a)') 'Rust input loader read ', &
         trim(idt%tagname), ' with ', nvals, ' values; expected ', nsize, '.'
       call store_error(errmsg)
@@ -2539,7 +2543,12 @@ contains
     select case (idt%datatype)
     case ('INTEGER1D')
       call mem_allocate(int1d, array_shape(1), idt%mf6varname, mempath)
-      call idm_rs_item_ints(this%rs_handle, irsblk, item, int1d, nsize)
+      if (netcdf) then
+        call netcdf_read_array(int1d, this%mshape, idt, this%mf6_input, &
+                               this%nc_vars, this%filename, this%iout)
+      else
+        call idm_rs_item_ints(this%rs_handle, irsblk, item, int1d, nsize)
+      end if
       call idm_log_var(int1d, idt%tagname, mempath, this%iout)
       if (this%export .and. idt%blockname == 'GRIDDATA') then
         call idm_export(int1d, idt%tagname, mempath, idt%shape, this%iout)
@@ -2547,7 +2556,12 @@ contains
     case ('INTEGER2D')
       call mem_allocate(int2d, array_shape(1), array_shape(2), &
                         idt%mf6varname, mempath)
-      call idm_rs_item_ints(this%rs_handle, irsblk, item, int2d, nsize)
+      if (netcdf) then
+        call netcdf_read_array(int2d, this%mshape, idt, this%mf6_input, &
+                               this%nc_vars, this%filename, this%iout)
+      else
+        call idm_rs_item_ints(this%rs_handle, irsblk, item, int2d, nsize)
+      end if
       call idm_log_var(int2d, idt%tagname, mempath, this%iout)
       if (this%export .and. idt%blockname == 'GRIDDATA') then
         call idm_export(int2d, idt%tagname, mempath, idt%shape, this%iout)
@@ -2555,14 +2569,24 @@ contains
     case ('INTEGER3D')
       call mem_allocate(int3d, array_shape(1), array_shape(2), &
                         array_shape(3), idt%mf6varname, mempath)
-      call idm_rs_item_ints(this%rs_handle, irsblk, item, int3d, nsize)
+      if (netcdf) then
+        call netcdf_read_array(int3d, this%mshape, idt, this%mf6_input, &
+                               this%nc_vars, this%filename, this%iout)
+      else
+        call idm_rs_item_ints(this%rs_handle, irsblk, item, int3d, nsize)
+      end if
       call idm_log_var(int3d, idt%tagname, mempath, this%iout)
       if (this%export .and. idt%blockname == 'GRIDDATA') then
         call idm_export(int3d, idt%tagname, mempath, idt%shape, this%iout)
       end if
     case ('DOUBLE1D')
       call mem_allocate(dbl1d, array_shape(1), idt%mf6varname, mempath)
-      call idm_rs_item_dbls(this%rs_handle, irsblk, item, dbl1d, nsize)
+      if (netcdf) then
+        call netcdf_read_array(dbl1d, this%mshape, idt, this%mf6_input, &
+                               this%nc_vars, this%filename, this%iout)
+      else
+        call idm_rs_item_dbls(this%rs_handle, irsblk, item, dbl1d, nsize)
+      end if
       call idm_log_var(dbl1d, idt%tagname, mempath, this%iout)
       if (this%export .and. idt%blockname == 'GRIDDATA') then
         call idm_export(dbl1d, idt%tagname, mempath, idt%shape, this%iout)
@@ -2570,7 +2594,12 @@ contains
     case ('DOUBLE2D')
       call mem_allocate(dbl2d, array_shape(1), array_shape(2), &
                         idt%mf6varname, mempath)
-      call idm_rs_item_dbls(this%rs_handle, irsblk, item, dbl2d, nsize)
+      if (netcdf) then
+        call netcdf_read_array(dbl2d, this%mshape, idt, this%mf6_input, &
+                               this%nc_vars, this%filename, this%iout)
+      else
+        call idm_rs_item_dbls(this%rs_handle, irsblk, item, dbl2d, nsize)
+      end if
       call idm_log_var(dbl2d, idt%tagname, mempath, this%iout)
       if (this%export .and. idt%blockname == 'GRIDDATA') then
         call idm_export(dbl2d, idt%tagname, mempath, idt%shape, this%iout)
@@ -2578,7 +2607,12 @@ contains
     case ('DOUBLE3D')
       call mem_allocate(dbl3d, array_shape(1), array_shape(2), &
                         array_shape(3), idt%mf6varname, mempath)
-      call idm_rs_item_dbls(this%rs_handle, irsblk, item, dbl3d, nsize)
+      if (netcdf) then
+        call netcdf_read_array(dbl3d, this%mshape, idt, this%mf6_input, &
+                               this%nc_vars, this%filename, this%iout)
+      else
+        call idm_rs_item_dbls(this%rs_handle, irsblk, item, dbl3d, nsize)
+      end if
       call idm_log_var(dbl3d, idt%tagname, mempath, this%iout)
       if (this%export .and. idt%blockname == 'GRIDDATA') then
         call idm_export(dbl3d, idt%tagname, mempath, idt%shape, this%iout)

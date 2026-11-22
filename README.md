@@ -101,8 +101,9 @@ against `bin/`.
 2. Input data model (reader, referenced files, and typed structs done; see
    below). Loading into the Fortran memory manager is done for the blocks
    before the period blocks, the repeating SOLUTIONGROUP blocks, binary
-   lists, and every kind of period block. Remaining: NetCDF input and
-   checking `valid` values.
+   lists, and every kind of period block. Arrays read from a NetCDF file
+   are still read by the Fortran NetCDF reader (step 7). `valid` values are
+   checked by each package, as in the Fortran.
 3. Memory manager in Rust with a C interface the Fortran memory manager
    wraps. BMI reads through it unchanged.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
@@ -219,8 +220,11 @@ cannot read a block, that block and the later ones are read by the parser.
 The keystring loader (`Mf6FileKeystring.f90`, the advanced packages) gets
 each row's keyword and a column per keystring member, and fills its list
 as the parser would, row by row.
-A file the Rust reader rejects (NETCDF arrays, time-series names in scalars,
-anything it cannot parse) is read by the Fortran loader, so its error
+An array given as `NETCDF`, in a static or a period block, is read by the
+Fortran NetCDF reader at the point the parser loader would read it; the rest
+of the file comes from the Rust reader.
+A file the Rust reader rejects (time-series names in scalars, anything it
+cannot parse) is read by the Fortran loader, so its error
 messages are unchanged.
 
 `MF6_IDM_LOADER=FORTRAN` turns the Rust reader off; `MF6_IDM_LOADER=RUST`

@@ -22,7 +22,7 @@ module LayerArrayLoadModule
   use TimeArraySeriesManagerModule, only: TimeArraySeriesManagerType, &
                                           tasmanager_cr
   use AsciiInputLoadTypeModule, only: AsciiDynamicPkgLoadBaseType
-  use LoadMf6FileModule, only: LoadMf6FileType, RS_STRING
+  use LoadMf6FileModule, only: LoadMf6FileType, RS_STRING, RS_NETCDF_ARRAY
 
   implicit none
   private
@@ -305,7 +305,8 @@ contains
                            trim(tas_name))
         end if
       else
-        call this%param_load_rs(idt, irsblk, item, nvals, iaux)
+        call this%param_load_rs(idt, irsblk, item, nvals, iaux, &
+                                kind == RS_NETCDF_ARRAY)
       end if
       item = item + 1
     end do
@@ -313,8 +314,10 @@ contains
 
   !> @brief Store an array read by the Rust loader, as param_load does
   !<
-  subroutine param_load_rs(this, idt, irsblk, item, nvals, iaux)
+  subroutine param_load_rs(this, idt, irsblk, item, nvals, iaux, netcdf)
+    use TdisModule, only: kper
     use ArrayHandlersModule, only: ifind
+    use LoadNCInputModule, only: netcdf_read_array
     use IdmLoggerModule, only: idm_log_var
     class(LayerArrayLoadType), intent(inout) :: this
     type(InputParamDefinitionType), intent(in) :: idt
@@ -322,6 +325,7 @@ contains
     integer(I4B), intent(in) :: item !< item index
     integer(I4B), intent(in) :: nvals !< number of values read
     integer(I4B), intent(in) :: iaux !< aux variable index
+    logical(LGP), intent(in) :: netcdf !< array is in the NetCDF file
     integer(I4B), dimension(:), pointer, contiguous :: int1d
     real(DP), dimension(:), pointer, contiguous :: dbl1d
     real(DP), dimension(:, :), pointer, contiguous :: dbl2d
@@ -332,26 +336,42 @@ contains
       call mem_setptr(int1d, idt%mf6varname, this%mf6_input%mempath)
       nsize = size(int1d)
       call check_size()
-      call this%static_loader%rs_ints(irsblk, item, int1d, nsize)
+      if (netcdf) then
+        call netcdf_read_array(int1d, this%ctx%mshape, idt, this%mf6_input, &
+                               this%nc_vars, this%input_name, this%iout, kper)
+      else
+        call this%static_loader%rs_ints(irsblk, item, int1d, nsize)
+      end if
       call idm_log_var(int1d, idt%tagname, this%mf6_input%mempath, this%iout)
     case ('DOUBLE1D')
       call mem_setptr(dbl1d, idt%mf6varname, this%mf6_input%mempath)
       nsize = size(dbl1d)
       call check_size()
-      call this%static_loader%rs_dbls(irsblk, item, dbl1d, nsize)
+      if (netcdf) then
+        call netcdf_read_array(dbl1d, this%ctx%mshape, idt, this%mf6_input, &
+                               this%nc_vars, this%input_name, this%iout, kper)
+      else
+        call this%static_loader%rs_dbls(irsblk, item, dbl1d, nsize)
+      end if
       call idm_log_var(dbl1d, idt%tagname, this%mf6_input%mempath, this%iout)
     case ('DOUBLE2D')
       call mem_setptr(dbl2d, idt%mf6varname, this%mf6_input%mempath)
       nsize = this%ctx%ncpl
       call check_size()
       allocate (dbl1d(nsize))
-      call this%static_loader%rs_dbls(irsblk, item, dbl1d, nsize)
+      if (netcdf) then
+        call netcdf_read_array(dbl1d, this%ctx%mshape, idt, this%mf6_input, &
+                               this%nc_vars, this%input_name, this%iout, kper, &
+                               iaux)
+      else
+        call this%static_loader%rs_dbls(irsblk, item, dbl1d, nsize)
+      end if
       do n = 1, nsize
         dbl2d(iaux, n) = dbl1d(n)
       end do
       call idm_log_var(dbl1d, idt%tagname, this%mf6_input%mempath, this%iout)
       deallocate (dbl1d)
-      this%aux_reads(iaux) = RS_VALUES
+      this%aux_reads(iaux) = merge(RS_NETCDF, RS_VALUES, netcdf)
     case default
       errmsg = 'IDM unimplemented. LayerArrayLoad::param_load_rs &
                &datatype='//trim(idt%datatype)
@@ -362,7 +382,7 @@ contains
     ! if param is tracked set read state
     iparam = ifind(this%param_names, idt%tagname)
     if (iparam > 0) then
-      this%param_reads(iparam)%invar = RS_VALUES
+      this%param_reads(iparam)%invar = merge(RS_NETCDF, RS_VALUES, netcdf)
     end if
 
   contains
@@ -370,7 +390,7 @@ contains
     !> @brief Report an array whose size is not the expected one
     !<
     subroutine check_size()
-      if (nvals /= nsize) then
+      if (nvals /= nsize .and. .not. netcdf) then
         write (errmsg, '(a,a,a,i0,a,i0,a)') 'Rust input loader read ', &
           trim(idt%tagname), ' with ', nvals, ' values; expected ', nsize, '.'
         call store_error(errmsg)

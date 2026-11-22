@@ -114,6 +114,7 @@ pub fn int_input(v: &Value) -> Result<ArrayInput<i32>> {
     match v {
         Value::IntArray(a) => Ok(ArrayInput::Values(a.clone())),
         Value::Str(s) => Ok(ArrayInput::Series(s.clone())),
+        Value::Netcdf => Ok(ArrayInput::Netcdf),
         _ => Err(bad("integer array or series", v)),
     }
 }
@@ -122,6 +123,7 @@ pub fn index_input(v: &Value) -> Result<ArrayInput<Option<u32>>> {
     match v {
         Value::IndexArray(a) => Ok(ArrayInput::Values(a.clone())),
         Value::Str(s) => Ok(ArrayInput::Series(s.clone())),
+        Value::Netcdf => Ok(ArrayInput::Netcdf),
         _ => Err(bad("index array or series", v)),
     }
 }
@@ -130,6 +132,7 @@ pub fn double_input(v: &Value) -> Result<ArrayInput<f64>> {
     match v {
         Value::DoubleArray(a) => Ok(ArrayInput::Values(a.clone())),
         Value::Str(s) => Ok(ArrayInput::Series(s.clone())),
+        Value::Netcdf => Ok(ArrayInput::Netcdf),
         _ => Err(bad("double array or series", v)),
     }
 }

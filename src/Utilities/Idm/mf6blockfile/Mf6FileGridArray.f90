@@ -18,7 +18,7 @@ module GridArrayLoadModule
   use LoadContextModule, only: LoadContextType, ReadStateVarType, RS_NONE, &
                                RS_VALUES, RS_NETCDF
   use AsciiInputLoadTypeModule, only: AsciiDynamicPkgLoadBaseType
-  use LoadMf6FileModule, only: LoadMf6FileType, RS_STRING
+  use LoadMf6FileModule, only: LoadMf6FileType, RS_STRING, RS_NETCDF_ARRAY
 
   implicit none
   private
@@ -233,7 +233,8 @@ contains
         call store_error(errmsg)
         call store_error_filename(this%input_name)
       else
-        call this%param_load_rs(idt, irsblk, item, nvals, iaux)
+        call this%param_load_rs(idt, irsblk, item, nvals, iaux, &
+                                kind == RS_NETCDF_ARRAY)
       end if
       item = item + 1
     end do
@@ -241,8 +242,10 @@ contains
 
   !> @brief Store an array read by the Rust loader, as param_load does
   !<
-  subroutine param_load_rs(this, idt, irsblk, item, nvals, iaux)
+  subroutine param_load_rs(this, idt, irsblk, item, nvals, iaux, netcdf)
+    use TdisModule, only: kper
     use ConstantsModule, only: DNODATA
+    use LoadNCInputModule, only: netcdf_read_array
     use ArrayHandlersModule, only: ifind
     use IdmLoggerModule, only: idm_log_var
     class(GridArrayLoadType), intent(inout) :: this
@@ -251,6 +254,7 @@ contains
     integer(I4B), intent(in) :: item !< item index
     integer(I4B), intent(in) :: nvals !< number of values read
     integer(I4B), intent(in) :: iaux !< aux variable index
+    logical(LGP), intent(in) :: netcdf !< array is in the NetCDF file
     real(DP), dimension(:), pointer :: bnd !< values stored, a row for aux
     real(DP), dimension(:), pointer, contiguous :: dbl1d, nodes
     real(DP), dimension(:, :), pointer, contiguous :: dbl2d
@@ -270,7 +274,7 @@ contains
       call store_error_filename(this%input_name)
       return
     end select
-    if (nvals /= this%ctx%nodes) then
+    if (nvals /= this%ctx%nodes .and. .not. netcdf) then
       write (errmsg, '(a,a,a,i0,a,i0,a)') 'Rust input loader read ', &
         trim(idt%tagname), ' with ', nvals, ' values; expected ', &
         this%ctx%nodes, '.'
@@ -280,7 +284,16 @@ contains
     end if
 
     allocate (nodes(this%ctx%nodes))
-    call this%static_loader%rs_dbls(irsblk, item, nodes, this%ctx%nodes)
+    if (.not. netcdf) then
+      call this%static_loader%rs_dbls(irsblk, item, nodes, this%ctx%nodes)
+    else if (idt%datatype == 'DOUBLE2D') then
+      call netcdf_read_array(nodes, this%ctx%mshape, idt, this%mf6_input, &
+                             this%nc_vars, this%input_name, this%iout, kper, &
+                             iaux)
+    else
+      call netcdf_read_array(nodes, this%ctx%mshape, idt, this%mf6_input, &
+                             this%nc_vars, this%input_name, this%iout, kper)
+    end if
     call idm_log_var(nodes, idt%tagname, this%mf6_input%mempath, this%iout)
 
     if (this%nodeulist_set) then
@@ -309,12 +322,14 @@ contains
       this%nodeulist_set = .true.
     end if
     deallocate (nodes)
-    if (idt%datatype == 'DOUBLE2D') this%aux_reads(iaux) = RS_VALUES
+    if (idt%datatype == 'DOUBLE2D') then
+      this%aux_reads(iaux) = merge(RS_NETCDF, RS_VALUES, netcdf)
+    end if
 
     ! if param is tracked set read state
     iparam = ifind(this%param_names, idt%tagname)
     if (iparam > 0) then
-      this%param_reads(iparam)%invar = RS_VALUES
+      this%param_reads(iparam)%invar = merge(RS_NETCDF, RS_VALUES, netcdf)
     end if
   end subroutine param_load_rs
 

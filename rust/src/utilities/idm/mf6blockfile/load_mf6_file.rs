@@ -973,9 +973,7 @@ impl<'a> Loader<'a> {
     fn shaped_array(&mut self, p: &ParamDef, dims: &[&str], tok: &mut Tokens) -> Result<Value> {
         let opt = tok.next_upper();
         if opt == "NETCDF" {
-            return Err(self
-                .rd
-                .error(format!("{}: NETCDF input is not supported yet", p.tag)));
+            return Ok(Value::Netcdf);
         }
         if opt == "TIMEARRAYSERIES" {
             let name = self.token(tok)?.to_ascii_uppercase();

@@ -30,6 +30,8 @@ const STRING: i32 = 4;
 const STRINGS: i32 = 5;
 const INTEGER_ARRAY: i32 = 6;
 const DOUBLE_ARRAY: i32 = 7;
+/// array the Fortran reads from the model NetCDF file
+const NETCDF_ARRAY: i32 = 8;
 // list columns, one value (or ncelldim or width values) per row
 const COL_INT: i32 = 11;
 const COL_DOUBLE: i32 = 12;
@@ -57,7 +59,7 @@ struct Item {
 impl Item {
     fn len(&self) -> usize {
         match self.kind {
-            KEYWORD => 0,
+            KEYWORD | NETCDF_ARRAY => 0,
             INTEGER | INTEGER_ARRAY | COL_INT | COL_CELLID | COL_INT_RAGGED => self.ints.len(),
             DOUBLE | DOUBLE_ARRAY | COL_DOUBLE | COL_DOUBLE_N => self.dbls.len(),
             _ => self.strs.len(),
@@ -143,6 +145,7 @@ fn flatten(p: &'static ParamDef, v: &Value, out: &mut Vec<Item>) -> Result<(), S
             dbls: a.data.clone(),
             ..item(DOUBLE_ARRAY)
         }),
+        Value::Netcdf => out.push(item(NETCDF_ARRAY)),
         // an aux array of a period block: the aux name, then its array or
         // time-array-series name
         Value::Record(members) if p.tag == "AUX" => {
@@ -159,6 +162,7 @@ fn flatten(p: &'static ParamDef, v: &Value, out: &mut Vec<Item>) -> Result<(), S
                     it.dbls = a.data.clone();
                 }
                 Value::Str(s) => it.strs.push(s.clone()),
+                Value::Netcdf => it.kind = NETCDF_ARRAY,
                 _ => return Err(format!("invalid aux array {name}")),
             }
             out.push(it);
@@ -1014,6 +1018,32 @@ mod tests {
         let grid = &file.blocks[2].1;
         assert_eq!(grid[1].dbls, [1., 2.]);
         assert_eq!(grid[4].ints, [1, 1, 1, 1, 0, 1]);
+    }
+
+    #[test]
+    fn netcdf_arrays_are_left_to_the_fortran() {
+        let dir = std::env::temp_dir().join("mf6_ffi_netcdf");
+        std::fs::create_dir_all(&dir).unwrap();
+        let f = write(
+            &dir,
+            "a.dis",
+            "BEGIN DIMENSIONS\n  NLAY 1\n  NROW 2\n  NCOL 3\nEND DIMENSIONS\n\
+             BEGIN GRIDDATA\n  DELR NETCDF\n  DELC\n  CONSTANT 1.\n  TOP NETCDF\n\
+               BOTM\n  CONSTANT 0.\nEND GRIDDATA\n",
+        );
+        let file = open("GWF", "DIS", &f, None, None).unwrap();
+        let grid = &file.blocks[1].1;
+        let kinds: Vec<_> = grid.iter().map(|it| (it.tag, it.kind, it.len())).collect();
+        assert_eq!(
+            kinds,
+            [
+                ("DELR", NETCDF_ARRAY, 0),
+                ("DELC", DOUBLE_ARRAY, 2),
+                ("TOP", NETCDF_ARRAY, 0),
+                ("BOTM", DOUBLE_ARRAY, 6)
+            ]
+        );
+        assert_eq!(grid[2].mark.line, 4);
     }
 
     #[test]

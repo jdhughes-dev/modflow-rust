@@ -31,11 +31,13 @@ pub struct Array<T> {
     pub data: Vec<T>,
 }
 
-/// Array that may instead name a time-array series (period blocks).
+/// Array that may instead name a time-array series (period blocks) or be
+/// read from the model NetCDF file.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ArrayInput<T> {
     Values(Array<T>),
     Series(String),
+    Netcdf,
 }
 
 /// Block that repeats with a header value, e.g. PERIOD 3.
@@ -117,6 +119,8 @@ pub enum Value {
     IntArray(Array<i32>),
     IndexArray(Array<Option<u32>>),
     DoubleArray(Array<f64>),
+    /// array read from the model NetCDF file
+    Netcdf,
     /// record members that were given, in order
     Record(Vec<(&'static ParamDef, Value)>),
     Table(Table),

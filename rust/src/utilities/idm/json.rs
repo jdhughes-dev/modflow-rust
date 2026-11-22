@@ -114,6 +114,7 @@ fn value(v: &Value) -> String {
             list(&a.shape, |x| x.to_string()),
             list(&a.data, |x| num(*x))
         ),
+        Value::Netcdf => "\"NETCDF\"".to_string(),
         Value::Record(r) => format!(
             "{{{}}}",
             r.iter()
