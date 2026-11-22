@@ -115,7 +115,9 @@ against `bin/`.
    are still read by the Fortran NetCDF reader (step 7). `valid` values are
    checked by each package, as in the Fortran.
 3. Memory manager in Rust with a C interface the Fortran memory manager
-   wraps. BMI reads through it unchanged.
+   wraps. BMI reads through it unchanged. Started: numeric variables are
+   allocated, reallocated, aliased, and freed by the Rust store (see
+   below). Remaining: strings, the record table, and the memory summary.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
    boundary packages, OC and budget output, then the advanced packages.
 5. IMS linear and nonlinear solver in Rust.
@@ -245,6 +247,25 @@ makes a rejected file an error. `pixi run check-loader KEEP_DIR` reruns
 kept autotest workspaces both ways and compares every output, list files
 included; input that both loaders reject is listed apart, since only the
 messages differ.
+
+## Memory manager
+
+`rust/src/utilities/memory/memory_manager.rs` holds the store: each numeric
+variable (integer, double, or logical; scalar or up to 3d) with its memory
+path and name, shape, values, and the variable it aliases, if any. The
+values are a buffer the store owns, or values owned elsewhere for an array
+checked in or a pointer reassigned to another variable. A buffer does not
+move while its variable holds it, so the Fortran record for the variable
+(`MemoryType`, kept in the Fortran hash table) points at it through
+`c_f_pointer`, and the record's `id` names the variable in the store. The
+same path and name may be added twice, as in the Fortran, and each record
+keeps its own variable.
+
+`MemoryManager.f90` allocates, reallocates (keeping the overlap of each
+column), checks in, and reassigns numeric values through the store, and
+`Memory.F90` frees a record's values there. Character strings are still
+allocated by the Fortran. New values are zero; Fortran `allocate` left them
+undefined.
 
 ## Notes
 
