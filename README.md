@@ -22,13 +22,23 @@ pixi run test builddir && pixi run cargo-test
 | First target  | GWF, with the simulation, TDIS, IMS, and the GWF packages.      |
 | BMI/XMI       | Kept. `libmf6` stays the public library for modflowapi/xmipy.   |
 | Input files   | Unchanged and 1-based. Converted to 0-based when read.          |
-| Repository    | Local only for now. Fortran is the `modflow6/` submodule.      |
+| Repository    | jdhughes-dev/modflow-rust (private). Fortran is a submodule.    |
+| Contract      | Results only. List files and messages may change.               |
 | Tests         | The existing autotest suite runs against the hybrid binary.     |
 
 Indices are 1-based in input files and 0-based in the Rust input data model:
 cell ids and every field the DFN marks `numeric_index` are converted when
 read. While Fortran packages consume input, values written to the Fortran
 memory manager, output files, and BMI stay 1-based.
+
+The Rust version must reproduce the Fortran results: the binary head,
+concentration, temperature, and budget files, observation output, and BMI
+values. The list-file layout, the wording of messages, unit numbers, and the
+memory summary are not part of that contract; input errors are still
+reported with their file and line. The Rust input loader matches the Fortran
+list files (line marks, unit numbers, logging order) only so `check-loader`
+can compare the two loaders while both run; that is not carried into the
+final version.
 
 Working defaults, open to change:
 
@@ -132,6 +142,9 @@ Fortran-facing wrappers may hold the single instance the hybrid needs.
 - `cargo test` for the Rust modules, and the Fortran unit suites
   (`pixi run test builddir`), which call the Rust code through the Fortran
   interfaces.
+- Recorded expected results, which become the reference once the Fortran is
+  removed: `rust/tests/data/idm` holds small simulations with a checksum of
+  what the input loader reads from each (`cargo test`).
 - Parity: build unmodified Fortran from the same upstream commit, run the
   affected autotests with `--keep`, rerun each workspace with the Fortran
   binary, and compare the binary and CSV outputs byte for byte.
