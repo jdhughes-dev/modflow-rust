@@ -202,6 +202,7 @@ module LoadMf6FileModule
     procedure :: load_rs_item
     procedure :: load_rs_array
     procedure :: load_rs_list
+    procedure :: load_rs_columns
     procedure :: load_rs_keystring
     procedure :: rs_keystring
     procedure :: load_rs_column
@@ -731,7 +732,7 @@ contains
     logical(LGP) :: is_sum_shape
     character(len=LINELENGTH) :: shape_name
     integer(I4B), pointer :: pkgdata_maxbound
-    integer(I4B) :: irsblk, nitems
+    integer(I4B) :: irsblk, nitems, nrsrow, nstrs
     character(len=LINELENGTH) :: rsname
 
     nrows = -1
@@ -868,30 +869,42 @@ contains
     ! read the block control record
     ibinary = read_control_record(this%parser, oc_inunit, this%iout)
 
+    ! the block as read by the Rust loader; a repeating block is named with
+    ! its number
+    irsblk = 0
+    if (this%rs_handle > 0) then
+      rsname = this%mf6_input%block_dfns(iblk)%blockname
+      if (blocknum > 0) then
+        write (rsname, '(a,1x,i0)') trim(rsname), blocknum
+      end if
+      irsblk = idm_rs_block(this%rs_handle, trim(rsname)//c_null_char, nitems)
+    end if
+
     if (ibinary == 1) then
-      ! read from binary
-      nrowsread = this%structarray%read_from_binary(oc_inunit, this%iout)
+      ! read from binary, taking the values from the Rust loader if it read
+      ! no more rows than the list holds
+      nrsrow = -1
+      if (irsblk > 0 .and. nitems > 0 .and. &
+          .not. this%structarray%deferred_shape) then
+        call idm_rs_item_info(this%rs_handle, irsblk, 1, nrsrow, nstrs)
+        if (nrsrow > this%structarray%nrow) nrsrow = -1
+      end if
+      if (nrsrow >= 0) then
+        nrowsread = nrsrow
+        call this%load_rs_columns(this%structarray, irsblk, nitems, nrowsread)
+      else
+        nrowsread = this%structarray%read_from_binary(oc_inunit, this%iout)
+      end if
       call this%parser%terminateblock()
       close (oc_inunit)
+    else if (irsblk > 0) then
+      ! read from the Rust loader
+      nrowsread = this%load_rs_list(this%structarray, irsblk, nitems)
     else
-      ! read from the Rust loader if it read the block, otherwise from ascii;
-      ! a repeating block is named with its number
-      irsblk = 0
-      if (this%rs_handle > 0) then
-        rsname = this%mf6_input%block_dfns(iblk)%blockname
-        if (blocknum > 0) then
-          write (rsname, '(a,1x,i0)') trim(rsname), blocknum
-        end if
-        irsblk = idm_rs_block(this%rs_handle, trim(rsname)//c_null_char, &
-                              nitems)
-      end if
-      if (irsblk > 0) then
-        nrowsread = this%load_rs_list(this%structarray, irsblk, nitems)
-      else
-        nrowsread = this%structarray%read_from_parser(this%parser, &
-                                                      this%ts_active, &
-                                                      this%iout, this%filename)
-      end if
+      ! read from ascii
+      nrowsread = this%structarray%read_from_parser(this%parser, &
+                                                    this%ts_active, &
+                                                    this%iout, this%filename)
     end if
 
     ! record which rows of time series capable columns are linked
@@ -1785,9 +1798,7 @@ contains
     integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
     integer(I4B), intent(in) :: nitems !< number of columns read
     integer(I4B) :: irow
-    character(len=LINELENGTH) :: tag
     logical(LGP) :: endOfBlock
-    integer(I4B) :: item, kind, nvals, nrow, nstrs, j, jfirst, icol
 
     irow = 0
     if (sa%deferred_shape) sa%nrow = 0
@@ -1807,6 +1818,20 @@ contains
         call store_error_filename(this%filename)
       end if
     end do
+
+    call this%load_rs_columns(sa, irsblk, nitems, irow)
+  end function load_rs_list
+
+  !> @brief Fill the irow rows of a structarray from the Rust list columns
+  !<
+  subroutine load_rs_columns(this, sa, irsblk, nitems, irow)
+    class(LoadMf6FileType) :: this
+    type(StructArrayType), pointer, intent(in) :: sa !< list to fill
+    integer(I4B), intent(in) :: irsblk !< block index in the Rust loader
+    integer(I4B), intent(in) :: nitems !< number of columns read
+    integer(I4B), intent(in) :: irow !< number of rows
+    character(len=LINELENGTH) :: tag
+    integer(I4B) :: item, kind, nvals, nrow, nstrs, j, jfirst, icol
 
     ! store each column, after the block number of a repeating block
     jfirst = 1
@@ -1841,7 +1866,7 @@ contains
     if (this%iout > 0) then
       call sa%log_structarray_vars(this%iout)
     end if
-  end function load_rs_list
+  end subroutine load_rs_columns
 
   !> @brief Fill the structarray of a keystring list block from the Rust loader
   !!

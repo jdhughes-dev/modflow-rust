@@ -100,9 +100,9 @@ against `bin/`.
    bit and with the `Smoothing` unit suite).
 2. Input data model (reader, referenced files, and typed structs done; see
    below). Loading into the Fortran memory manager is done for the blocks
-   before the period blocks, the repeating SOLUTIONGROUP blocks, and every
-   kind of period block. Remaining: static lists with keystring columns,
-   NetCDF input, and checking `valid` values.
+   before the period blocks, the repeating SOLUTIONGROUP blocks, binary
+   lists, and every kind of period block. Remaining: NetCDF input and
+   checking `valid` values.
 3. Memory manager in Rust with a C interface the Fortran memory manager
    wraps. BMI reads through it unchanged.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
@@ -199,9 +199,11 @@ unchanged. A list block is sized and checked by `StructArray` as before,
 and its columns are filled from the Rust columns instead of the parser.
 A repeating list (SOLUTIONGROUP in `mfsim.nam`) is found by its block
 number; each MXITER line is a row of tag and value, in file order, as the
-parser reads it. Lists with keystring columns and binary lists are still
-read by the parser; so is every list in a file whose lists the Rust reader
-rejects (for example an exchange whose models have no grid yet).
+parser reads it. A binary list (`OPEN/CLOSE ... (BINARY)`) is opened and
+logged as before, and filled from the Rust columns when the reader read no
+more rows than the list holds. Every list in a file whose lists the Rust
+reader rejects (for example an exchange whose models have no grid yet) is
+still read by the parser.
 
 Period lists (`Mf6FileList.f90`, the stress packages such as CHD, WEL, and
 RIV) and period arrays (`Mf6FileLayerArray.f90` for RCHA and EVTA,
