@@ -1020,6 +1020,53 @@ mod tests {
         assert_eq!(grid[4].ints, [1, 1, 1, 1, 0, 1]);
     }
 
+    /// Kind codes at the top of this file, from lines like
+    /// `const KEYWORD: i32 = 1;`.
+    fn rust_kind_codes() -> Vec<(String, i32)> {
+        let mut codes = Vec::new();
+        for line in include_str!("ffi.rs").lines() {
+            let Some(rest) = line.strip_prefix("const ") else {
+                continue;
+            };
+            let Some((name, value)) = rest.split_once(": i32 = ") else {
+                continue;
+            };
+            let value = value.trim_end_matches(';');
+            codes.push((name.to_string(), value.parse().unwrap()));
+        }
+        codes.sort();
+        codes
+    }
+
+    /// Kind codes in LoadMf6File.f90, from lines like
+    /// `integer(I4B), parameter :: RS_KEYWORD = 1`, without the RS_ prefix.
+    fn fortran_kind_codes() -> Vec<(String, i32)> {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../src/Utilities/Idm/mf6blockfile/LoadMf6File.f90");
+        let text = std::fs::read_to_string(path).unwrap();
+        let mut codes = Vec::new();
+        for line in text.lines() {
+            let Some((_, rest)) = line.split_once("parameter :: RS_") else {
+                continue;
+            };
+            let Some((name, value)) = rest.split_once('=') else {
+                continue;
+            };
+            // drop a trailing comment
+            let value = value.split('!').next().unwrap().trim();
+            codes.push((name.trim().to_string(), value.parse().unwrap()));
+        }
+        codes.sort();
+        codes
+    }
+
+    #[test]
+    fn item_kinds_match_the_fortran() {
+        let rust = rust_kind_codes();
+        assert!(!rust.is_empty());
+        assert_eq!(rust, fortran_kind_codes());
+    }
+
     #[test]
     fn netcdf_arrays_are_left_to_the_fortran() {
         let dir = std::env::temp_dir().join("mf6_ffi_netcdf");
