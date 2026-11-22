@@ -1,4 +1,4 @@
-//! Real constants from ConstantsModule.
+//! Constants from ConstantsModule.
 
 pub const DZERO: f64 = 0.0;
 pub const DHALF: f64 = 0.5;
@@ -16,3 +16,12 @@ pub const DEM14: f64 = 1.0e-14;
 pub const DPREC: f64 = f64::EPSILON;
 /// value stored where input was not given
 pub const DNODATA: f64 = 3.0e30;
+/// ratios of two conductivities between which their log mean is the
+/// arithmetic mean
+pub const DLNLOW: f64 = 0.995;
+pub const DLNHIGH: f64 = 1.005;
+
+/// connection types (ihc)
+pub const C3D_VERTICAL: i32 = 0;
+pub const C3D_HORIZONTAL: i32 = 1;
+pub const C3D_STAGGERED: i32 = 2;

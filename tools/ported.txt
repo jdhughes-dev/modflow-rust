@@ -3,10 +3,13 @@
 meson.build                                           9226a62b9e0b22afd766b648367d8d1c75c23e4a  meson.build
 pixi.toml                                             4d2776849de3aff9bba174668dbf5b2c60dfc306  pixi.toml
 src/Exchange/GhostNode.f90                            a612e3f41d1f00ce03c382283dca6b9c0fe6463a  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
+src/Model/GroundWaterFlow/gwf-npf.f90                 d50d4e0ae85e2abc7d931adb4de152fd4b7590c6  src/Model/GroundWaterFlow/gwf-npf.f90
 src/Model/GroundWaterFlow/gwf-sto.f90                 0bf0c1ed2c7bd66d7ce1df1083ac2f28294f3cfa  src/Model/GroundWaterFlow/gwf-sto.f90
+src/Model/ModelUtilities/GwfConductanceUtils.f90      9f48dff717f31601c700ce168830013c21614cfc  rust/src/model/model_utilities/gwf_conductance_utils.rs
 src/Model/ModelUtilities/GwfStorageUtils.f90          46625e721da6d25a684d2b5906131b24b71b1adc  rust/src/model/model_utilities/gwf_storage_utils.rs
 src/Utilities/ArrayRead/ArrayReaderBase.f90           fbac684d7ac4d624cb5dfe8fc196c8320d79f34f  rust/src/utilities/array_read/array_reader_base.rs
 src/Utilities/BlockParser.f90                         9a4571a9c506f9478ac360e1578f321a29b03d6f  rust/src/utilities/block_parser.rs
+src/Utilities/HGeoUtil.f90                            780d498d8df54e63f1656ccc0b222db77f2346d4  rust/src/utilities/h_geo_util.rs
 src/Utilities/Idm/LoadContext.f90                     1a7811506bfe88e7f10b19632e6bc01e3db3303c  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/Idm/ModelPackageInputs.f90              9e53a811ee9a70cd3c1e35d4421935da177e06b2  rust/src/utilities/idm/idm_load.rs
 src/Utilities/Idm/ModflowInput.f90                    fef3f5028b14c697789534695bc8df0897a93d9a  rust/src/utilities/idm/idm_load.rs

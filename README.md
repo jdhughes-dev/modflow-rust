@@ -124,7 +124,8 @@ against `bin/`.
    Fortran-allocated components.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
    boundary packages, OC and budget output, then the advanced packages.
-   Done: the STO default storage (see below).
+   Done: the STO default storage and the NPF default flow formulation
+   (see below).
 5. IMS linear and nonlinear solver in Rust.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -285,6 +286,21 @@ STO: `gwf_sto.rs` computes the default storage terms (formulate,
 Newton-Raphson, and flows) with the specific storage and specific yield
 functions of `gwf_storage_utils.rs`. `GwfStorageUtils.f90` is still built
 but no longer called.
+
+NPF: `gwf_npf.rs` computes the conductance of each connection of the
+default formulation (`default_flow_fc`) with the effective conductivity,
+highest-cell saturation, and the horizontal and vertical conductances of
+`gwf_conductance_utils.rs` and `h_geo_util.rs`, and applies the perched
+correction to the right-hand side. The Fortran adds the conductances to the
+matrix in its loop order. The unit normals an anisotropic conductivity
+needs depend on the grid type, so the Fortran computes them once, in both
+directions of each connection, and passes them in. The Newton-Raphson
+terms (`default_flow_fn`) are computed the same way, with the upstream cell
+of each term, and the Fortran adds them; its reads and writes of a matrix
+value that leave it unchanged are dropped. The flows (`default_flow_cq`)
+use the same conductance and write `flowja` directly; they include masked
+connections, as the Fortran does, so the normals are computed for those too.
+XT3D, the specific discharge, and the other NPF routines are still Fortran.
 
 ## Notes
 

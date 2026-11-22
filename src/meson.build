@@ -219,7 +219,7 @@ modflow_sources = files(
     upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-lak.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-maw.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-mvr.f90',
-    upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-npf.f90',
+    'Model' / 'GroundWaterFlow' / 'gwf-npf.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-obs.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-oc.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-rch.f90',
