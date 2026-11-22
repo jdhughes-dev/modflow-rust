@@ -5,7 +5,8 @@ Each simulation workspace kept by an autotest run (pytest --keep DIR) is
 copied twice and run with bin/mf6, once with MF6_IDM_LOADER=FORTRAN and once
 with MF6_IDM_LOADER=RUST, which makes a file the Rust loader rejects an error.
 Every file either run writes is compared; list files are compared without the
-run dates and times, since they log each value the loader stores. A file both
+run dates and times, since they log each value the loader stores, and NetCDF
+files by content, without the creation time in their history. A file both
 loaders reject is reported apart, since only the error messages differ.
 
 Usage: python tools/check_loader.py KEEP_DIR [MF6]
@@ -60,6 +61,29 @@ def text_lines(p: Path) -> list[str]:
     return [ln for ln in lines if not TIMING.search(ln)]
 
 
+def same_netcdf(a: Path, b: Path) -> bool:
+    """Whether two NetCDF files hold the same data and attributes."""
+    import netCDF4
+    import numpy as np
+
+    def attrs(x) -> dict:
+        return {k: str(x.getncattr(k)) for k in x.ncattrs() if k != "history"}
+
+    with netCDF4.Dataset(a) as da, netCDF4.Dataset(b) as db:
+        if attrs(da) != attrs(db) or set(da.variables) != set(db.variables):
+            return False
+        for name, va in da.variables.items():
+            vb = db.variables[name]
+            if attrs(va) != attrs(vb):
+                return False
+            x, y = va[...], vb[...]
+            if not np.array_equal(
+                np.ma.getdata(x), np.ma.getdata(y)
+            ) or not np.array_equal(np.ma.getmaskarray(x), np.ma.getmaskarray(y)):
+                return False
+    return True
+
+
 def rust_error(ws: Path) -> str:
     """The Rust loader's error message in a run, if any."""
     lst = ws / "mfsim.lst"
@@ -90,6 +114,8 @@ def compare(ws: Path, mf6: Path) -> list[str]:
         a, b = fout[name], rout[name]
         if a.suffix in (".lst", ".stdout", ".txt"):
             same = text_lines(a) == text_lines(b)
+        elif a.suffix == ".nc":
+            same = a.read_bytes() == b.read_bytes() or same_netcdf(a, b)
         else:
             same = a.read_bytes() == b.read_bytes()
         if not same:
