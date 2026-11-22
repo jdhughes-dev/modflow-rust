@@ -67,6 +67,9 @@ in the `check-upstream` report until it is.
   each reported upstream change before recording the new blob.
 - Ported numerical code must match the Fortran results; compare outputs
   against a build of the same upstream commit (see README.md).
+- Write Rust that is easy to read: plain functions, loops, and concrete
+  types rather than generic layers, trait hierarchies, or macros. Use an
+  abstraction only where it is needed for performance.
 - Keep Rust state in structs passed explicitly, not in globals or static
   variables, so each simulation instance can later own its memory (README
   step 9). The only exception is the FFI wrapper that holds the hybrid's
