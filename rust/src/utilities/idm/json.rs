@@ -182,6 +182,76 @@ pub fn component(c: &ComponentInput) -> String {
     )
 }
 
+/// Start a new line at the given depth.
+fn newline(out: &mut String, depth: usize) {
+    out.push('\n');
+    for _ in 0..depth {
+        out.push_str("  ");
+    }
+}
+
+/// Indent JSON written by this module: each object field on its own line,
+/// and each array on one line unless it holds objects, so two outputs can
+/// be compared with a line diff.
+pub fn pretty(json: &str) -> String {
+    let chars: Vec<char> = json.chars().collect();
+    let mut out = String::new();
+    let mut depth = 0;
+    // for each open object or array, whether its items go on their own lines
+    let mut on_lines: Vec<bool> = Vec::new();
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, &c) in chars.iter().enumerate() {
+        if in_string {
+            out.push(c);
+            if escaped {
+                escaped = false;
+            } else if c == '\\' {
+                escaped = true;
+            } else if c == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_string = true;
+                out.push(c);
+            }
+            '{' | '[' => {
+                let next = chars.get(i + 1).copied();
+                let empty = next == Some('}') || next == Some(']');
+                let lines = !empty && (c == '{' || next == Some('{'));
+                on_lines.push(lines);
+                out.push(c);
+                if lines {
+                    depth += 1;
+                    newline(&mut out, depth);
+                }
+            }
+            '}' | ']' => {
+                if on_lines.pop() == Some(true) {
+                    depth -= 1;
+                    newline(&mut out, depth);
+                }
+                out.push(c);
+            }
+            ',' => {
+                out.push(c);
+                if on_lines.last() == Some(&true) {
+                    newline(&mut out, depth);
+                } else {
+                    out.push(' ');
+                }
+            }
+            ':' => out.push_str(": "),
+            _ => out.push(c),
+        }
+    }
+    out.push('\n');
+    out
+}
+
 /// Whole simulation as JSON.
 pub fn simulation(s: &Simulation) -> String {
     let models = list(&s.models, |m| {

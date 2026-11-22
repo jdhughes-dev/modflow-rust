@@ -1,0 +1,8 @@
+BEGIN options
+  READASARRAYS
+  TAS6 FILEIN tasfac.rcha.tas
+END options
+
+BEGIN period 1
+  RECHARGE TIMEARRAYSERIES rts
+END period 1

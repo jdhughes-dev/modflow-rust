@@ -24,6 +24,12 @@ See README.md for the design and the order of work.
 - Build: `pixi run setup builddir` then `pixi run build builddir`
 - Fortran unit tests: `pixi run test builddir`
 - Rust tests and lint: `pixi run cargo-test`, `pixi run cargo-clippy`
+- Input examples: `rust/tests/data/idm` holds small simulations and a
+  checksum of what the Rust loader reads from each (`expected.txt`). After a
+  change meant to alter what is read, rewrite it with
+  `MF6_UPDATE_EXPECTED=1 pixi run cargo-test`, after checking the JSON the
+  failing test writes. Keep large or often-changing files out of the
+  repository.
 - Integration tests (upstream suite against `bin/`): `pixi run autotest`,
   scoped to the affected test files
 - Rust input loader against the Fortran one, on kept autotest workspaces:
