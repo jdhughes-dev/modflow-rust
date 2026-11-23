@@ -1,5 +1,5 @@
-//! Conjugate gradient and BiCGSTAB solvers of IMS and their
-//! preconditioners (ImsLinearBase.f90).
+//! Conjugate gradient and BiCGSTAB solvers of IMS, their preconditioners,
+//! and the scaling and reordering of the system (ImsLinearBase.f90).
 //!
 //! Matrices are in compressed row storage with 1-based row pointers and
 //! column indices, as the Fortran stores them. Sums are taken in the
@@ -7,10 +7,13 @@
 
 pub mod ffi;
 pub mod ilut;
+pub mod rcm;
 
 use crate::utilities::constants::{DEM3, DEM6, DHALF, DONE, DPREC, DSAME, DZERO};
 
+use super::ims_reordering::odrv;
 use ilut::{ilut, lusol};
+use rcm::genrcm;
 
 /// Preconditioners (IPC_*).
 pub const IPC_ILU0: i32 = 1;
@@ -233,6 +236,198 @@ pub fn pcu(ipc: i32, relax: f64, level: i32, droptol: f64, a: &Csr, f: PcFactors
         }
     }
     (icount, ierr)
+}
+
+/// Scaling methods (ISCL).
+pub const ISCL_SYMMETRIC: i32 = 1;
+pub const ISCL_L2NORM: i32 = 2;
+
+/// Reordering methods (IORD).
+pub const IORD_RCM: i32 = 1;
+pub const IORD_MD: i32 = 2;
+
+/// Scale the coefficient matrix `a`, the solution `x`, and the right-hand
+/// side `b` (ims_base_scale with IOPT 0): A = DSCALE(row) A DSCALE2(col).
+/// The diagonal is the first entry of each row.
+#[allow(clippy::too_many_arguments)]
+pub fn scale(
+    iscl: i32,
+    ia: &[i32],
+    ja: &[i32],
+    a: &mut [f64],
+    x: &mut [f64],
+    b: &mut [f64],
+    dscale: &mut [f64],
+    dscale2: &mut [f64],
+) {
+    let neq = x.len();
+    match iscl {
+        ISCL_SYMMETRIC => {
+            for n in 0..neq {
+                let v = a[(ia[n] - 1) as usize];
+                let c1 = DONE / v.abs().sqrt();
+                dscale[n] = c1;
+                dscale2[n] = c1;
+            }
+            for n in 0..neq {
+                let c1 = dscale[n];
+                for i in (ia[n] - 1) as usize..(ia[n + 1] - 1) as usize {
+                    let c2 = dscale2[(ja[i] - 1) as usize];
+                    a[i] = c1 * a[i] * c2;
+                }
+            }
+        }
+        ISCL_L2NORM => {
+            // scale each row so that its L-2 norm is 1
+            for n in 0..neq {
+                let i0 = (ia[n] - 1) as usize;
+                let i1 = (ia[n + 1] - 1) as usize;
+                let mut c1 = DZERO;
+                for &v in &a[i0..i1] {
+                    c1 += v * v;
+                }
+                c1 = c1.sqrt();
+                if c1 == DZERO {
+                    c1 = DONE;
+                } else {
+                    c1 = DONE / c1;
+                }
+                dscale[n] = c1;
+                for v in &mut a[i0..i1] {
+                    *v *= c1;
+                }
+            }
+            // then each column
+            dscale2[..neq].fill(DZERO);
+            for n in 0..neq {
+                for i in (ia[n] - 1) as usize..(ia[n + 1] - 1) as usize {
+                    let jc = (ja[i] - 1) as usize;
+                    let c2 = a[i];
+                    dscale2[jc] += c2 * c2;
+                }
+            }
+            for c2 in &mut dscale2[..neq] {
+                *c2 = if *c2 == DZERO { DONE } else { DONE / c2.sqrt() };
+            }
+            for n in 0..neq {
+                for i in (ia[n] - 1) as usize..(ia[n + 1] - 1) as usize {
+                    let c2 = dscale2[(ja[i] - 1) as usize];
+                    a[i] *= c2;
+                }
+            }
+        }
+        _ => {}
+    }
+    for n in 0..neq {
+        x[n] /= dscale2[n];
+        b[n] *= dscale[n];
+    }
+}
+
+/// Undo `scale` (ims_base_scale with IOPT 1).
+#[allow(clippy::too_many_arguments)]
+pub fn unscale(
+    ia: &[i32],
+    ja: &[i32],
+    a: &mut [f64],
+    x: &mut [f64],
+    b: &mut [f64],
+    dscale: &[f64],
+    dscale2: &[f64],
+) {
+    for n in 0..x.len() {
+        let c1 = dscale[n];
+        for i in (ia[n] - 1) as usize..(ia[n + 1] - 1) as usize {
+            let c2 = dscale2[(ja[i] - 1) as usize];
+            a[i] = (DONE / c1) * a[i] * (DONE / c2);
+        }
+        x[n] *= dscale2[n];
+        b[n] /= c1;
+    }
+}
+
+/// Factors that return the residual and head change to model units, in the
+/// order of the reordered system (ims_base_cnvg_scale).
+pub fn cnvg_scale(
+    iord: i32,
+    dscale: &[f64],
+    dscale2: &[f64],
+    lorder: &[i32],
+    rscale: &mut [f64],
+    hscale: &mut [f64],
+) {
+    for n in 0..rscale.len() {
+        rscale[n] = DONE / dscale[n];
+        hscale[n] = dscale2[n];
+    }
+    if iord != 0 {
+        dvperm(rscale, lorder);
+        dvperm(hscale, lorder);
+    }
+}
+
+/// Move x(j) to x(perm(j)) (sparsekit dvperm).
+pub fn dvperm(x: &mut [f64], perm: &[i32]) {
+    let x0 = x.to_vec();
+    for j in 0..x.len() {
+        x[(perm[j] - 1) as usize] = x0[j];
+    }
+}
+
+/// Permute the rows and columns of `a` into `ao`, `jao`, and `iao`: row and
+/// column j of `a` become row and column perm(j) (sparsekit dperm with
+/// JOB 1). Entries keep their order within a row.
+pub fn dperm(a: &Csr, perm: &[i32], ao: &mut [f64], jao: &mut [i32], iao: &mut [i32]) {
+    let nrow = perm.len();
+    // rows (rperm)
+    for j in 0..nrow {
+        iao[perm[j] as usize] = a.ia[j + 1] - a.ia[j];
+    }
+    iao[0] = 1;
+    for j in 0..nrow {
+        iao[j + 1] += iao[j];
+    }
+    for ii in 0..nrow {
+        let k0 = (a.ia[ii] - 1) as usize;
+        let k1 = (a.ia[ii + 1] - 1) as usize;
+        let ko = (iao[(perm[ii] - 1) as usize] - 1) as usize;
+        jao[ko..ko + k1 - k0].copy_from_slice(&a.ja[k0..k1]);
+        ao[ko..ko + k1 - k0].copy_from_slice(&a.a[k0..k1]);
+    }
+    // columns (cperm)
+    for k in 0..(iao[nrow] - 1) as usize {
+        jao[k] = perm[(jao[k] - 1) as usize];
+    }
+}
+
+/// Reordering of the equations (ims_base_calc_order): `lorder` is the
+/// permutation and `iorder` its inverse. Returns the minimum degree error
+/// flag, 0 on success.
+pub fn calc_order(
+    iord: i32,
+    ia: &[i32],
+    ja: &[i32],
+    lorder: &mut [i32],
+    iorder: &mut [i32],
+) -> i32 {
+    let neq = lorder.len();
+    for n in 0..neq {
+        lorder[n] = 0;
+        iorder[n] = 0;
+    }
+    let mut iflag = 0;
+    match iord {
+        IORD_RCM => genrcm(ia, ja, lorder),
+        IORD_MD => iflag = odrv(ia, ja, lorder),
+        _ => {}
+    }
+    // a failed minimum degree order leaves zeros, which have no inverse
+    if iflag == 0 {
+        for n in 0..neq {
+            iorder[(lorder[n] - 1) as usize] = n as i32 + 1;
+        }
+    }
+    iflag
 }
 
 /// Whether a and b differ by no more than DSAME relative to the larger

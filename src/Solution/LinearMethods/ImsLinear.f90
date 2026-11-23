@@ -7,10 +7,8 @@ MODULE IMSLinearModule
                              DEM8, DEM6, DEM5, DEM4, DEM3, DEM2, DEM1, &
                              DHALF, DONE, DTWO, &
                              VDEBUG
-  use IMSLinearBaseModule, only: ims_base_pccrs, ims_base_calc_order, &
-                                 ims_base_scale, &
-                                 ims_base_residual, ims_base_epfact, &
-                                 ims_calc_pcdims, ims_base_cnvg_scale
+  use IMSLinearBaseModule, only: ims_base_pccrs, ims_base_residual, &
+                                 ims_base_epfact, ims_calc_pcdims
   use BlockParserModule, only: BlockParserType
   use MatrixBaseModule
   use ConvergenceSummaryModule
@@ -91,7 +89,48 @@ MODULE IMSLinearModule
     type(c_ptr) :: wlu
   end type PcuArgsType
 
+  !> @brief System, scaling, and reordering arrays passed to the Rust
+  !! scaling and reordering
+  !<
+  type, bind(C) :: ScaleArgsType
+    integer(c_int) :: neq
+    integer(c_int) :: nja
+    integer(c_int) :: iscl
+    integer(c_int) :: iord
+    type(c_ptr) :: ia
+    type(c_ptr) :: ja
+    type(c_ptr) :: amat
+    type(c_ptr) :: x
+    type(c_ptr) :: rhs
+    type(c_ptr) :: dscale
+    type(c_ptr) :: dscale2
+    type(c_ptr) :: rscale
+    type(c_ptr) :: hscale
+    type(c_ptr) :: lorder
+    type(c_ptr) :: iorder
+    type(c_ptr) :: iaro
+    type(c_ptr) :: jaro
+    type(c_ptr) :: aro
+  end type ScaleArgsType
+
   interface
+    function ims_rs_calc_order(iord, neq, nja, ia, ja, lorder, iorder) &
+      result(iflag) bind(C, name='ims_rs_calc_order')
+      import :: c_int
+      integer(c_int), value, intent(in) :: iord, neq, nja
+      integer(c_int), dimension(*), intent(in) :: ia, ja
+      integer(c_int), dimension(*), intent(inout) :: lorder, iorder
+      integer(c_int) :: iflag
+    end function ims_rs_calc_order
+    subroutine ims_rs_scale_permute(args) bind(C, name='ims_rs_scale_permute')
+      import :: ScaleArgsType
+      type(ScaleArgsType), intent(in) :: args
+    end subroutine ims_rs_scale_permute
+    subroutine ims_rs_unpermute_unscale(args) &
+      bind(C, name='ims_rs_unpermute_unscale')
+      import :: ScaleArgsType
+      type(ScaleArgsType), intent(in) :: args
+    end subroutine ims_rs_unpermute_unscale
     function ims_rs_pcu(args, ierr) result(icount) bind(C, name='ims_rs_pcu')
       import :: PcuArgsType, c_int
       type(PcuArgsType), intent(in) :: args
@@ -206,6 +245,7 @@ MODULE IMSLinearModule
     PROCEDURE, PRIVATE :: SET_IMSLINEAR_INPUT => imslinear_set_input
     procedure, private :: rs_solve
     procedure, private :: rs_pcu
+    procedure, private :: scale_args
   END TYPE ImsLinearDataType
 
 CONTAINS
@@ -238,6 +278,7 @@ CONTAINS
     integer(I4B) :: n
     integer(I4B) :: i0
     integer(I4B) :: iscllen, iolen
+    integer(I4B) :: iflag
 
     !
     ! -- DEFINE NAME
@@ -411,8 +452,14 @@ CONTAINS
     !
     ! -- REVERSE CUTHILL MCKEE AND MINIMUM DEGREE ORDERING
     IF (this%IORD .NE. 0) THEN
-      CALL ims_base_calc_order(this%IORD, this%NEQ, this%NJA, this%IA, &
-                               this%JA, this%LORDER, this%IORDER)
+      iflag = ims_rs_calc_order(this%IORD, this%NEQ, this%NJA, this%IA, &
+                                this%JA, this%LORDER, this%IORDER)
+      IF (iflag /= 0) THEN
+        write (errmsg, '(A,1X,A)') &
+          'IMSLINEARSUB_CALC_ORDER error creating minimum degree ', &
+          'order permutation '
+        call store_error(errmsg, terminate=.TRUE.)
+      END IF
     END IF
     !
     ! -- ALLOCATE MEMORY FOR STORING ITERATION CONVERGENCE DATA
@@ -736,6 +783,32 @@ CONTAINS
     end if
   end subroutine rs_pcu
 
+  !> @brief Arguments of the Rust scaling and reordering
+  !<
+  subroutine scale_args(this, args)
+    class(ImsLinearDataType), intent(inout) :: this !< ImsLinearDataType instance
+    type(ScaleArgsType), intent(inout) :: args !< arguments
+
+    args%neq = this%NEQ
+    args%nja = this%NJA
+    args%iscl = this%ISCL
+    args%iord = this%IORD
+    args%ia = c_loc(this%IA)
+    args%ja = c_loc(this%JA)
+    args%amat = c_loc(this%AMAT)
+    args%x = c_loc(this%X)
+    args%rhs = c_loc(this%RHS)
+    args%dscale = c_loc(this%DSCALE)
+    args%dscale2 = c_loc(this%DSCALE2)
+    args%rscale = c_loc(this%RSCALE)
+    args%hscale = c_loc(this%HSCALE)
+    args%lorder = c_loc(this%LORDER)
+    args%iorder = c_loc(this%IORDER)
+    args%iaro = c_loc(this%IARO)
+    args%jaro = c_loc(this%JARO)
+    args%aro = c_loc(this%ARO)
+  end subroutine scale_args
+
   subroutine imslinear_da(this)
     ! -- modules
     use MemoryManagerModule, only: mem_deallocate
@@ -960,25 +1033,16 @@ CONTAINS
     integer(I4B) :: irc
     integer(I4B) :: itmax
     real(DP) :: dnrm2
+    type(ScaleArgsType) :: sargs
     !
     ! -- set epfact based on timestep
     this%EPFACT = ims_base_epfact(this%ICNVGOPT, KSTP)
     !
-    ! -- SCALE PROBLEM
-    IF (this%ISCL .NE. 0) THEN
-      CALL ims_base_scale(0, this%ISCL, &
-                          this%NEQ, this%NJA, this%IA, this%JA, &
-                          this%AMAT, this%X, this%RHS, &
-                          this%DSCALE, this%DSCALE2)
-    END IF
-    !
-    ! -- PERMUTE ROWS, COLUMNS, AND RHS
+    ! -- SCALE THE PROBLEM, PERMUTE ROWS, COLUMNS, AND RHS, AND SET THE
+    !    FACTORS RETURNING THE RESIDUAL AND HEAD CHANGE TO MODEL UNITS
+    call this%scale_args(sargs)
+    call ims_rs_scale_permute(sargs)
     IF (this%IORD /= 0) THEN
-      CALL dperm(this%NEQ, this%AMAT, this%JA, this%IA, &
-                 this%ARO, this%JARO, this%IARO, &
-                 this%LORDER, this%ID, 1)
-      CALL dvperm(this%NEQ, this%X, this%LORDER)
-      CALL dvperm(this%NEQ, this%RHS, this%LORDER)
       this%IA0 => this%IARO
       this%JA0 => this%JARO
       this%A0 => this%ARO
@@ -986,13 +1050,6 @@ CONTAINS
       this%IA0 => this%IA
       this%JA0 => this%JA
       this%A0 => this%AMAT
-    END IF
-    !
-    ! -- FACTORS RETURNING THE RESIDUAL AND HEAD CHANGE TO MODEL UNITS
-    IF (this%ISCL /= 0) THEN
-      CALL ims_base_cnvg_scale(this%NEQ, this%IORD, this%DSCALE, &
-                               this%DSCALE2, this%LORDER, &
-                               this%RSCALE, this%HSCALE)
     END IF
     !
     ! -- UPDATE PRECONDITIONER
@@ -1037,22 +1094,8 @@ CONTAINS
     call this%rs_solve(ICNVG, itmax, innerit, NCONV, CONVNMOD, &
                        CONVMODSTART, CACCEL, summary)
     !
-    ! -- BACK PERMUTE AMAT, SOLUTION, AND RHS
-    IF (this%IORD /= 0) THEN
-      CALL dperm(this%NEQ, this%A0, this%JA0, this%IA0, &
-                 this%AMAT, this%JA, this%IA, &
-                 this%IORDER, this%ID, 1)
-      CALL dvperm(this%NEQ, this%X, this%IORDER)
-      CALL dvperm(this%NEQ, this%RHS, this%IORDER)
-    END IF
-    !
-    ! -- UNSCALE PROBLEM
-    IF (this%ISCL .NE. 0) THEN
-      CALL ims_base_scale(1, this%ISCL, &
-                          this%NEQ, this%NJA, this%IA, this%JA, &
-                          this%AMAT, this%X, this%RHS, &
-                          this%DSCALE, this%DSCALE2)
-    END IF
+    ! -- BACK PERMUTE AMAT, SOLUTION, AND RHS, AND UNSCALE THE PROBLEM
+    call ims_rs_unpermute_unscale(sargs)
     !
     ! -- SET IMS INNER ITERATION NUMBER (IN_ITER) TO NUMBER OF
     !       IMSLINEAR INNER ITERATIONS (innerit)

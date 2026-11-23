@@ -9,6 +9,7 @@ src/Model/ModelUtilities/GwfConductanceUtils.f90      5b0e2b5b47a6c7a3e0826ffb4e
 src/Model/ModelUtilities/GwfStorageUtils.f90          46625e721da6d25a684d2b5906131b24b71b1adc  rust/src/model/model_utilities/gwf_storage_utils.rs
 src/Solution/LinearMethods/ImsLinear.f90              1216ff3f98fd377226334a08af3179d06024c197  src/Solution/LinearMethods/ImsLinear.f90
 src/Solution/LinearMethods/ImsLinearBase.f90          e5f53a9e509d1bde805fc09b22d6035597da4b79  rust/src/solution/linear_methods/ims_linear_base.rs
+src/Solution/LinearMethods/ImsReordering.f90          81b5bfa6bba9de6c9b329b3543c64d7541193494  rust/src/solution/linear_methods/ims_reordering.rs
 src/Utilities/ArrayRead/ArrayReaderBase.f90           fbac684d7ac4d624cb5dfe8fc196c8320d79f34f  rust/src/utilities/array_read/array_reader_base.rs
 src/Utilities/BlockParser.f90                         9a4571a9c506f9478ac360e1578f321a29b03d6f  rust/src/utilities/block_parser.rs
 src/Utilities/HGeoUtil.f90                            780d498d8df54e63f1656ccc0b222db77f2346d4  rust/src/utilities/h_geo_util.rs
@@ -26,6 +27,7 @@ src/Utilities/Idm/mf6blockfile/Mf6FileStoInput.f90    a712cbfec396edca5616662ed5
 src/Utilities/Idm/mf6blockfile/StructArray.f90        b36b77080f54962306608d29e4b922a9442e80cd  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/Idm/mf6blockfile/StructVector.f90       e4f382c8cb5afb116d20d00c35afd84c304eec2b  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/Libraries/blas/blas1_d.f90              8b0037a2122f7774bf440547961e745b060ae4d4  rust/src/solution/linear_methods/ims_linear_base.rs
+src/Utilities/Libraries/rcm/rcm.f90                   ef7ebc8881621dfc3f2bd51b966f1a6417ac20c3  rust/src/solution/linear_methods/ims_linear_base/rcm.rs
 src/Utilities/Libraries/sparsekit/sparsekit.f90       8171f75b3076824702bae671ca6a5a41feb79897  rust/src/solution/linear_methods/ims_linear_base.rs
 src/Utilities/Libraries/sparskit2/ilut.f90            649cefce7ce0556e61e6d70a83fc24bce39b9672  rust/src/solution/linear_methods/ims_linear_base/ilut.rs
 src/Utilities/MathUtil.f90                            45862b7f83718f37a190e9b8fd3dfd054c328148  rust/src/solution/linear_methods/ims_linear_base.rs

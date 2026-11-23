@@ -1,5 +1,5 @@
-//! C entry points for the IMS conjugate gradient and BiCGSTAB solvers and
-//! the preconditioner factorization.
+//! C entry points for the IMS conjugate gradient and BiCGSTAB solvers, the
+//! preconditioner factorization, and the scaling and reordering.
 //!
 //! # Safety
 //! Vectors hold `neq` values; `ia` `neq + 1`, `ja` and `a` `nja`. The
@@ -14,7 +14,7 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use super::{
     BcgsWork, CgWork, Closure, Csr, IPC_ILU0, IPC_ILUT, IPC_MILU0, IPC_MILUT, PcFactors,
-    Preconditioner, Summary, bcgs, cg, pcu,
+    Preconditioner, Summary, bcgs, calc_order, cg, cnvg_scale, dperm, dvperm, pcu, scale, unscale,
 };
 
 /// Sizes, options, matrices, and convergence summary, as the Fortran passes
@@ -291,5 +291,147 @@ pub unsafe extern "C" fn ims_rs_pcu(args: *const PcuArgs, ierr: *mut i32) -> i32
         let (icount, e) = pcu(g.ipc, g.relax, g.level, g.droptol, &a, f);
         *ierr = e;
         icount
+    }
+}
+
+/// Reorder the equations; return the minimum degree error flag, 0 on
+/// success. `lorder` and `iorder` hold `neq` values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ims_rs_calc_order(
+    iord: i32,
+    neq: i32,
+    nja: i32,
+    ia: *const i32,
+    ja: *const i32,
+    lorder: *mut i32,
+    iorder: *mut i32,
+) -> i32 {
+    let neq = neq.max(0) as usize;
+    let nja = nja.max(0) as usize;
+    unsafe {
+        calc_order(
+            iord,
+            from_raw_parts(ia, neq + 1),
+            from_raw_parts(ja, nja),
+            from_raw_parts_mut(lorder, neq),
+            from_raw_parts_mut(iorder, neq),
+        )
+    }
+}
+
+/// System, scaling, and reordering arrays, as the Fortran passes them. The
+/// scaling arrays hold `neq` values when `iscl` is set, and the reordering
+/// arrays `neq` (`neq + 1` for `iaro`) and `nja` when `iord` is set.
+#[repr(C)]
+pub struct ScaleArgs {
+    neq: i32,
+    nja: i32,
+    iscl: i32,
+    iord: i32,
+    ia: *mut i32,
+    ja: *mut i32,
+    amat: *mut f64,
+    x: *mut f64,
+    rhs: *mut f64,
+    dscale: *mut f64,
+    dscale2: *mut f64,
+    rscale: *mut f64,
+    hscale: *mut f64,
+    lorder: *const i32,
+    iorder: *const i32,
+    iaro: *mut i32,
+    jaro: *mut i32,
+    aro: *mut f64,
+}
+
+/// Scale the system, permute it into `aro`, `jaro`, and `iaro`, and set
+/// the factors that return the residual and head change to model units.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ims_rs_scale_permute(args: *const ScaleArgs) {
+    unsafe {
+        let g = &*args;
+        let neq = g.neq.max(0) as usize;
+        let nja = g.nja.max(0) as usize;
+        let ia = from_raw_parts(g.ia, neq + 1);
+        let ja = from_raw_parts(g.ja, nja);
+        let amat = from_raw_parts_mut(g.amat, nja);
+        let x = from_raw_parts_mut(g.x, neq);
+        let rhs = from_raw_parts_mut(g.rhs, neq);
+        if g.iscl != 0 {
+            scale(
+                g.iscl,
+                ia,
+                ja,
+                amat,
+                x,
+                rhs,
+                from_raw_parts_mut(g.dscale, neq),
+                from_raw_parts_mut(g.dscale2, neq),
+            );
+        }
+        if g.iord != 0 {
+            let lorder = from_raw_parts(g.lorder, neq);
+            let a = Csr { ia, ja, a: &*amat };
+            dperm(
+                &a,
+                lorder,
+                from_raw_parts_mut(g.aro, nja),
+                from_raw_parts_mut(g.jaro, nja),
+                from_raw_parts_mut(g.iaro, neq + 1),
+            );
+            dvperm(x, lorder);
+            dvperm(rhs, lorder);
+        }
+        if g.iscl != 0 {
+            cnvg_scale(
+                g.iord,
+                from_raw_parts(g.dscale, neq),
+                from_raw_parts(g.dscale2, neq),
+                values(g.lorder, neq),
+                from_raw_parts_mut(g.rscale, neq),
+                from_raw_parts_mut(g.hscale, neq),
+            );
+        }
+    }
+}
+
+/// Permute the system back from `aro`, `jaro`, and `iaro` into `amat`,
+/// `ja`, and `ia`, and unscale it.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ims_rs_unpermute_unscale(args: *const ScaleArgs) {
+    unsafe {
+        let g = &*args;
+        let neq = g.neq.max(0) as usize;
+        let nja = g.nja.max(0) as usize;
+        let x = from_raw_parts_mut(g.x, neq);
+        let rhs = from_raw_parts_mut(g.rhs, neq);
+        if g.iord != 0 {
+            let iorder = from_raw_parts(g.iorder, neq);
+            let a = Csr {
+                ia: from_raw_parts(g.iaro, neq + 1),
+                ja: from_raw_parts(g.jaro, nja),
+                a: from_raw_parts(g.aro, nja),
+            };
+            dperm(
+                &a,
+                iorder,
+                from_raw_parts_mut(g.amat, nja),
+                from_raw_parts_mut(g.ja, nja),
+                from_raw_parts_mut(g.ia, neq + 1),
+            );
+            dvperm(x, iorder);
+            dvperm(rhs, iorder);
+        }
+        if g.iscl != 0 {
+            unscale(
+                from_raw_parts(g.ia, neq + 1),
+                from_raw_parts(g.ja, nja),
+                from_raw_parts_mut(g.amat, nja),
+                x,
+                rhs,
+                from_raw_parts(g.dscale, neq),
+                from_raw_parts(g.dscale2, neq),
+            );
+        }
     }
 }
