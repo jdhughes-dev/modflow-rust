@@ -34,6 +34,9 @@ pub const DNODATA: f64 = 3.0e30;
 pub const DLNLOW: f64 = 0.995;
 pub const DLNHIGH: f64 = 1.005;
 
+/// cell status of a cell under a wet lake
+pub const IWETLAKE: i32 = 10000;
+
 /// connection types (ihc)
 pub const C3D_VERTICAL: i32 = 0;
 pub const C3D_HORIZONTAL: i32 = 1;

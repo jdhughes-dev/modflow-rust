@@ -124,8 +124,8 @@ against `bin/`.
    Fortran-allocated components.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
    boundary packages, OC and budget output, then the advanced packages.
-   Done: the STO default storage and the NPF default flow formulation
-   (see below).
+   Done: the STO default storage, the NPF default flow formulation, and
+   the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -308,6 +308,18 @@ value that leave it unchanged are dropped. The flows (`default_flow_cq`)
 use the same conductance and write `flowja` directly; they include masked
 connections, as the Fortran does, so the normals are computed for those too.
 XT3D, the specific discharge, and the other NPF routines are still Fortran.
+
+Boundary packages: `boundary_package.rs` computes the flow between each
+boundary and its cell (`bnd_cq_simrate`) and the part sent to the mover
+(`bnd_cq_simtomvr`) for every stress package of every model. The GWF
+packages compute their diagonal and right-hand side terms in Rust (`gwf_ghb.rs`,
+`gwf_riv.rs`, `gwf_drn.rs`, `gwf_wel.rs`, `gwf_rch.rs`, `gwf_evt.rs`), and
+the drain and well Newton-Raphson terms, which the Fortran adds to the
+matrix. CHD sets the constant heads and computes their flows from the
+connection flows in `gwf_chd.rs`. RCH and EVT still move each boundary to
+the highest active cell in Fortran, since that walks the grid. A well whose
+flow reduction comes from another formulation is still computed in Fortran.
+Input, output, observations, and the mover stay in Fortran.
 
 ## IMS
 

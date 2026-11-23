@@ -1,0 +1,123 @@
+//! C entry points for the boundary flows of BndModule, and the boundary
+//! arguments the stress packages share.
+//!
+//! # Safety
+//! Boundary arrays hold `nbound` values (`auxvar` `naux` for each), cell
+//! arrays `nodes` values (`ia` one more), and `flowja` `nja` values. An
+//! array that is not allocated is passed as null.
+
+// the safety contract is the module's, not each function's
+#![allow(clippy::missing_safety_doc)]
+
+use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+use super::{Boundaries, cq_simrate, cq_simtomvr};
+
+/// Boundaries of a package, as the Fortran passes them.
+#[repr(C)]
+pub struct BoundaryArgs {
+    pub nbound: i32,
+    pub nodes: i32,
+    pub naux: i32,
+    pub iauxmultcol: i32,
+    pub nodelist: *const i32,
+    pub ibound: *const i32,
+    pub xnew: *const f64,
+    pub auxvar: *const f64,
+    pub viscratio: *const f64,
+}
+
+/// `n` values at `p`, or none when `p` is null or `n` is zero.
+pub unsafe fn values<'a, T>(p: *const T, n: usize) -> &'a [T] {
+    if p.is_null() || n == 0 {
+        &[]
+    } else {
+        unsafe { from_raw_parts(p, n) }
+    }
+}
+
+/// `n` values at `p` to update, or none when `p` is null or `n` is zero.
+pub unsafe fn values_mut<'a, T>(p: *mut T, n: usize) -> &'a mut [T] {
+    if p.is_null() || n == 0 {
+        &mut []
+    } else {
+        unsafe { from_raw_parts_mut(p, n) }
+    }
+}
+
+/// Number of boundaries and of cells.
+pub fn sizes(a: &BoundaryArgs) -> (usize, usize) {
+    (a.nbound.max(0) as usize, a.nodes.max(0) as usize)
+}
+
+/// Boundary arguments as slices.
+pub unsafe fn boundaries(a: &BoundaryArgs) -> Boundaries<'_> {
+    let (nb, n) = sizes(a);
+    let naux = a.naux.max(0) as usize;
+    unsafe {
+        Boundaries {
+            nodelist: values(a.nodelist, nb),
+            ibound: values(a.ibound, n),
+            xnew: values(a.xnew, n),
+            naux,
+            iauxmultcol: a.iauxmultcol,
+            auxvar: values(a.auxvar, naux * nb),
+            viscratio: values(a.viscratio, nb),
+        }
+    }
+}
+
+/// Flow from each boundary into its cell (bnd_cq_simrate).
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn bnd_rs_cq_simrate(
+    nbound: i32,
+    nodes: i32,
+    nja: i32,
+    nodelist: *const i32,
+    ibound: *const i32,
+    ia: *const i32,
+    hcof: *const f64,
+    rhs: *const f64,
+    hnew: *const f64,
+    flowja: *mut f64,
+    simvals: *mut f64,
+) {
+    let nb = nbound.max(0) as usize;
+    let n = nodes.max(0) as usize;
+    unsafe {
+        cq_simrate(
+            values(nodelist, nb),
+            values(ibound, n),
+            values(ia, n + 1),
+            values(hcof, nb),
+            values(rhs, nb),
+            values(hnew, n),
+            values_mut(flowja, nja.max(0) as usize),
+            values_mut(simvals, nb),
+        );
+    }
+}
+
+/// Flow from each boundary sent to the mover (bnd_cq_simtomvr).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bnd_rs_cq_simtomvr(
+    nbound: i32,
+    nodes: i32,
+    nodelist: *const i32,
+    ibound: *const i32,
+    qtomvr: *const f64,
+    simvals: *mut f64,
+    simtomvr: *mut f64,
+) {
+    let nb = nbound.max(0) as usize;
+    unsafe {
+        cq_simtomvr(
+            values(nodelist, nb),
+            values(ibound, nodes.max(0) as usize),
+            values(qtomvr, nb),
+            values_mut(simvals, nb),
+            values_mut(simtomvr, nb),
+        );
+    }
+}
