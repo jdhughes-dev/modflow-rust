@@ -1,9 +1,10 @@
-//! C entry point for the IMS conjugate gradient solver.
+//! C entry points for the IMS conjugate gradient and BiCGSTAB solvers.
 //!
 //! # Safety
 //! Vectors hold `neq` values; `ia` `neq + 1`, `ja` and `a` `nja`. The
 //! preconditioner arrays are those of IMS for `ipc`. Scaling arrays are null
-//! unless `iscl` is set, and the history arrays null unless `nconv` > 1.
+//! unless `iscl` is set, and the history arrays null unless `nconv` > 1;
+//! `omega` is null for the conjugate gradient solve.
 
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
@@ -11,13 +12,14 @@
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use super::{
-    CgWork, Closure, Csr, IPC_ILU0, IPC_ILUT, IPC_MILU0, IPC_MILUT, Preconditioner, Summary, cg,
+    BcgsWork, CgWork, Closure, Csr, IPC_ILU0, IPC_ILUT, IPC_MILU0, IPC_MILUT, Preconditioner,
+    Summary, bcgs, cg,
 };
 
 /// Sizes, options, matrices, and convergence summary, as the Fortran passes
 /// them.
 #[repr(C)]
-pub struct CgArgs {
+pub struct LinearArgs {
     neq: i32,
     nja: i32,
     niapc: i32,
@@ -55,6 +57,7 @@ pub struct CgArgs {
     convlocr: *mut i32,
     convrmax: *mut f64,
     alpha: *mut f64,
+    omega: *mut f64,
 }
 
 /// `n` values at `p`, or none when `p` is null.
@@ -75,33 +78,23 @@ unsafe fn values_mut<'a, T>(p: *mut T, n: usize) -> &'a mut [T] {
     }
 }
 
-/// Conjugate gradient solve; return the number of inner iterations.
-#[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
-pub unsafe extern "C" fn ims_rs_cg(
-    args: *const CgArgs,
-    icnvg: *mut i32,
-    iter_cnt: *mut i32,
-    x: *mut f64,
-    b: *const f64,
-    d: *mut f64,
-    p: *mut f64,
-    q: *mut f64,
-    z: *mut f64,
-) -> i32 {
+/// Matrix, preconditioner, closure, and summary of a solve.
+struct Problem<'a> {
+    a: Csr<'a>,
+    pc: Preconditioner<'a>,
+    cl: Closure<'a>,
+    s: Summary<'a>,
+}
+
+unsafe fn problem(g: &LinearArgs, iter_cnt: i32) -> Problem<'_> {
+    let neq = g.neq.max(0) as usize;
+    let nja = g.nja.max(0) as usize;
+    let niapc = g.niapc.max(0) as usize;
+    let njapc = g.njapc.max(0) as usize;
+    let nconv = g.nconv.max(0) as usize;
+    let nmod = g.convnmod.max(0) as usize;
+    let nhist = nmod * nconv;
     unsafe {
-        let g = &*args;
-        let neq = g.neq.max(0) as usize;
-        let nja = g.nja.max(0) as usize;
-        let niapc = g.niapc.max(0) as usize;
-        let njapc = g.njapc.max(0) as usize;
-        let nmod = g.convnmod.max(0) as usize;
-        let nhist = nmod * g.nconv.max(0) as usize;
-        let a = Csr {
-            ia: from_raw_parts(g.ia, neq + 1),
-            ja: from_raw_parts(g.ja, nja),
-            a: from_raw_parts(g.a, nja),
-        };
         let pc = match g.ipc {
             IPC_ILU0 | IPC_MILU0 => Preconditioner::Ilu0(Csr {
                 ia: from_raw_parts(g.iapc, niapc + 1),
@@ -115,33 +108,63 @@ pub unsafe extern "C" fn ims_rs_cg(
             },
             _ => Preconditioner::None,
         };
-        let cl = Closure {
-            icnvgopt: g.icnvgopt,
-            north: g.north,
-            iscl: g.iscl,
-            rscale: values(g.rscale, neq),
-            hscale: values(g.hscale, neq),
-            dvclose: g.dvclose,
-            rclose: g.rclose,
-            l2norm0: g.l2norm0,
-            epfact: g.epfact,
-        };
-        let mut s = Summary {
-            iter_cnt: *iter_cnt,
-            nconv: g.nconv,
-            convmodstart: from_raw_parts(g.convmodstart, nmod + 1),
-            locdv: from_raw_parts_mut(g.locdv, nmod),
-            dvmax: from_raw_parts_mut(g.dvmax, nmod),
-            locr: from_raw_parts_mut(g.locr, nmod),
-            rmax: from_raw_parts_mut(g.rmax, nmod),
-            itinner: values_mut(g.itinner, g.nconv.max(0) as usize),
-            ldconv: nmod,
-            convlocdv: values_mut(g.convlocdv, nhist),
-            convdvmax: values_mut(g.convdvmax, nhist),
-            convlocr: values_mut(g.convlocr, nhist),
-            convrmax: values_mut(g.convrmax, nhist),
-            alpha: values_mut(g.alpha, g.nconv.max(0) as usize),
-        };
+        Problem {
+            a: Csr {
+                ia: from_raw_parts(g.ia, neq + 1),
+                ja: from_raw_parts(g.ja, nja),
+                a: from_raw_parts(g.a, nja),
+            },
+            pc,
+            cl: Closure {
+                icnvgopt: g.icnvgopt,
+                north: g.north,
+                iscl: g.iscl,
+                rscale: values(g.rscale, neq),
+                hscale: values(g.hscale, neq),
+                dvclose: g.dvclose,
+                rclose: g.rclose,
+                l2norm0: g.l2norm0,
+                epfact: g.epfact,
+            },
+            s: Summary {
+                iter_cnt,
+                nconv: g.nconv,
+                convmodstart: from_raw_parts(g.convmodstart, nmod + 1),
+                locdv: from_raw_parts_mut(g.locdv, nmod),
+                dvmax: from_raw_parts_mut(g.dvmax, nmod),
+                locr: from_raw_parts_mut(g.locr, nmod),
+                rmax: from_raw_parts_mut(g.rmax, nmod),
+                itinner: values_mut(g.itinner, nconv),
+                ldconv: nmod,
+                convlocdv: values_mut(g.convlocdv, nhist),
+                convdvmax: values_mut(g.convdvmax, nhist),
+                convlocr: values_mut(g.convlocr, nhist),
+                convrmax: values_mut(g.convrmax, nhist),
+                alpha: values_mut(g.alpha, nconv),
+                omega: values_mut(g.omega, nconv),
+            },
+        }
+    }
+}
+
+/// Conjugate gradient solve; return the number of inner iterations.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn ims_rs_cg(
+    args: *const LinearArgs,
+    icnvg: *mut i32,
+    iter_cnt: *mut i32,
+    x: *mut f64,
+    b: *const f64,
+    d: *mut f64,
+    p: *mut f64,
+    q: *mut f64,
+    z: *mut f64,
+) -> i32 {
+    unsafe {
+        let g = &*args;
+        let neq = g.neq.max(0) as usize;
+        let mut pb = problem(g, *iter_cnt);
         let w = CgWork {
             d: from_raw_parts_mut(d, neq),
             p: from_raw_parts_mut(p, neq),
@@ -151,15 +174,63 @@ pub unsafe extern "C" fn ims_rs_cg(
         let innerit = cg(
             &mut *icnvg,
             g.itmax,
-            &a,
-            &pc,
-            &cl,
+            &pb.a,
+            &pb.pc,
+            &pb.cl,
             from_raw_parts_mut(x, neq),
             from_raw_parts(b, neq),
             w,
-            &mut s,
+            &mut pb.s,
         );
-        *iter_cnt = s.iter_cnt;
+        *iter_cnt = pb.s.iter_cnt;
+        innerit
+    }
+}
+
+/// BiCGSTAB solve; return the number of inner iterations.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn ims_rs_bcgs(
+    args: *const LinearArgs,
+    icnvg: *mut i32,
+    iter_cnt: *mut i32,
+    x: *mut f64,
+    b: *const f64,
+    d: *mut f64,
+    p: *mut f64,
+    q: *mut f64,
+    t: *mut f64,
+    v: *mut f64,
+    dhat: *mut f64,
+    phat: *mut f64,
+    qhat: *mut f64,
+) -> i32 {
+    unsafe {
+        let g = &*args;
+        let neq = g.neq.max(0) as usize;
+        let mut pb = problem(g, *iter_cnt);
+        let w = BcgsWork {
+            d: from_raw_parts_mut(d, neq),
+            p: from_raw_parts_mut(p, neq),
+            q: from_raw_parts_mut(q, neq),
+            t: from_raw_parts_mut(t, neq),
+            v: from_raw_parts_mut(v, neq),
+            dhat: from_raw_parts_mut(dhat, neq),
+            phat: from_raw_parts_mut(phat, neq),
+            qhat: from_raw_parts_mut(qhat, neq),
+        };
+        let innerit = bcgs(
+            &mut *icnvg,
+            g.itmax,
+            &pb.a,
+            &pb.pc,
+            &pb.cl,
+            from_raw_parts_mut(x, neq),
+            from_raw_parts(b, neq),
+            w,
+            &mut pb.s,
+        );
+        *iter_cnt = pb.s.iter_cnt;
         innerit
     }
 }

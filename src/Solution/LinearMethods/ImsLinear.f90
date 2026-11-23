@@ -7,8 +7,7 @@ MODULE IMSLinearModule
                              DEM8, DEM6, DEM5, DEM4, DEM3, DEM2, DEM1, &
                              DHALF, DONE, DTWO, &
                              VDEBUG
-  use IMSLinearBaseModule, only: ims_base_cg, ims_base_bcgs, &
-                                 ims_base_pccrs, ims_base_calc_order, &
+  use IMSLinearBaseModule, only: ims_base_pccrs, ims_base_calc_order, &
                                  ims_base_scale, ims_base_pcu, &
                                  ims_base_residual, ims_base_epfact, &
                                  ims_calc_pcdims, ims_base_cnvg_scale
@@ -21,9 +20,9 @@ MODULE IMSLinearModule
   private
 
   !> @brief Sizes, options, matrices, and convergence summary passed to the
-  !! Rust conjugate gradient solver
+  !! Rust linear solvers
   !<
-  type, bind(C) :: CgArgsType
+  type, bind(C) :: LinearArgsType
     integer(c_int) :: neq
     integer(c_int) :: nja
     integer(c_int) :: niapc
@@ -61,18 +60,29 @@ MODULE IMSLinearModule
     type(c_ptr) :: convlocr
     type(c_ptr) :: convrmax
     type(c_ptr) :: alpha
-  end type CgArgsType
+    type(c_ptr) :: omega
+  end type LinearArgsType
 
   interface
     function ims_rs_cg(args, icnvg, iter_cnt, x, b, d, p, q, z) &
       result(innerit) bind(C, name='ims_rs_cg')
-      import :: CgArgsType, c_int, c_double
-      type(CgArgsType), intent(in) :: args
+      import :: LinearArgsType, c_int, c_double
+      type(LinearArgsType), intent(in) :: args
       integer(c_int), intent(inout) :: icnvg, iter_cnt
       real(c_double), dimension(*), intent(inout) :: x, d, p, q, z
       real(c_double), dimension(*), intent(in) :: b
       integer(c_int) :: innerit
     end function ims_rs_cg
+    function ims_rs_bcgs(args, icnvg, iter_cnt, x, b, d, p, q, t, v, dhat, &
+                         phat, qhat) result(innerit) bind(C, name='ims_rs_bcgs')
+      import :: LinearArgsType, c_int, c_double
+      type(LinearArgsType), intent(in) :: args
+      integer(c_int), intent(inout) :: icnvg, iter_cnt
+      real(c_double), dimension(*), intent(inout) :: x, d, p, q, t, v, dhat, &
+                                                     phat, qhat
+      real(c_double), dimension(*), intent(in) :: b
+      integer(c_int) :: innerit
+    end function ims_rs_bcgs
   end interface
 
   TYPE, PUBLIC :: ImsLinearDataType
@@ -149,6 +159,7 @@ MODULE IMSLinearModule
     integer(I4B), POINTER, DIMENSION(:), CONTIGUOUS :: JW => NULL() !< ilut integer working array
     real(DP), POINTER, DIMENSION(:), CONTIGUOUS :: WLU => NULL() !< ilut real working array
     real(DP), pointer, dimension(:), contiguous :: alpha => null() !< alpha of each inner iteration in a time step
+    real(DP), pointer, dimension(:), contiguous :: omega => null() !< BiCGSTAB omega of each inner iteration in a time step
 
     ! PROCEDURES (METHODS)
   CONTAINS
@@ -159,7 +170,7 @@ MODULE IMSLinearModule
     procedure, private :: allocate_scalars
     ! -- PRIVATE PROCEDURES
     PROCEDURE, PRIVATE :: SET_IMSLINEAR_INPUT => imslinear_set_input
-    procedure, private :: rs_cg
+    procedure, private :: rs_solve
   END TYPE ImsLinearDataType
 
 CONTAINS
@@ -526,13 +537,13 @@ CONTAINS
     !!  Deallocate linear accelerator memory.
     !!
   !<
-  !> @brief Solve by the conjugate gradient method in Rust
+  !> @brief Solve by the conjugate gradient or BiCGSTAB method in Rust
   !!
-  !! The alpha of each inner iteration comes back as a number and is written
-  !! to the convergence string here.
+  !! The alpha and omega of each inner iteration come back as numbers and are
+  !! written to the convergence string here.
   !<
-  subroutine rs_cg(this, icnvg, itmax, innerit, nconv, convnmod, &
-                   convmodstart, caccel, summary)
+  subroutine rs_solve(this, icnvg, itmax, innerit, nconv, convnmod, &
+                      convmodstart, caccel, summary)
     class(ImsLinearDataType), intent(inout) :: this !< ImsLinearDataType instance
     integer(I4B), intent(inout) :: icnvg !< convergence flag (1) non-convergence (0)
     integer(I4B), intent(in) :: itmax !< maximum number of inner iterations
@@ -542,8 +553,9 @@ CONTAINS
     integer(I4B), dimension(convnmod + 1), target, intent(inout) :: convmodstart !< start of each model
     character(len=31), dimension(nconv), intent(inout) :: caccel !< convergence string
     type(ConvergenceSummaryType), pointer, intent(in) :: summary !< convergence summary
-    type(CgArgsType) :: args
+    type(LinearArgsType) :: args
     character(len=31) :: cval
+    character(len=15) :: cval1, cval2
     integer(I4B) :: n, iter0
 
     args%neq = this%NEQ
@@ -587,11 +599,19 @@ CONTAINS
     args%convlocr = c_null_ptr
     args%convrmax = c_null_ptr
     args%alpha = c_null_ptr
+    args%omega = c_null_ptr
     if (nconv > 1) then
       if (associated(this%alpha)) then
         if (size(this%alpha) < nconv) deallocate (this%alpha)
       end if
       if (.not. associated(this%alpha)) allocate (this%alpha(nconv))
+      if (this%ILINMETH == 2) then
+        if (associated(this%omega)) then
+          if (size(this%omega) < nconv) deallocate (this%omega)
+        end if
+        if (.not. associated(this%omega)) allocate (this%omega(nconv))
+        args%omega = c_loc(this%omega)
+      end if
       args%itinner = c_loc(summary%itinner)
       args%convlocdv = c_loc(summary%convlocdv)
       args%convdvmax = c_loc(summary%convdvmax)
@@ -601,16 +621,28 @@ CONTAINS
     end if
 
     iter0 = summary%iter_cnt
-    innerit = ims_rs_cg(args, icnvg, summary%iter_cnt, this%X, this%RHS, &
-                        this%D, this%P, this%Q, this%Z)
+    if (this%ILINMETH == 1) then
+      innerit = ims_rs_cg(args, icnvg, summary%iter_cnt, this%X, this%RHS, &
+                          this%D, this%P, this%Q, this%Z)
+    else
+      innerit = ims_rs_bcgs(args, icnvg, summary%iter_cnt, this%X, this%RHS, &
+                            this%D, this%P, this%Q, this%T, this%V, &
+                            this%DHAT, this%PHAT, this%QHAT)
+    end if
 
     if (nconv > 1) then
       do n = iter0 + 1, summary%iter_cnt
-        write (cval, '(g15.7)') this%alpha(n)
-        caccel(n) = cval
+        if (this%ILINMETH == 1) then
+          write (cval, '(g15.7)') this%alpha(n)
+          caccel(n) = cval
+        else
+          write (cval1, '(g15.7)') this%alpha(n)
+          write (cval2, '(g15.7)') this%omega(n)
+          caccel(n) = trim(adjustl(cval1))//','//trim(adjustl(cval2))
+        end if
       end do
     end if
-  end subroutine rs_cg
+  end subroutine rs_solve
 
   subroutine imslinear_da(this)
     ! -- modules
@@ -620,6 +652,7 @@ CONTAINS
     !
     ! -- arrays
     if (associated(this%alpha)) deallocate (this%alpha)
+    if (associated(this%omega)) deallocate (this%omega)
     call mem_deallocate(this%dscale)
     call mem_deallocate(this%dscale2)
     call mem_deallocate(this%rscale)
@@ -911,26 +944,10 @@ CONTAINS
       ICNVG = 1
     END IF
     !
-    ! -- SOLUTION BY THE CONJUGATE GRADIENT METHOD
-    IF (this%ILINMETH == 1) THEN
-      call this%rs_cg(ICNVG, itmax, innerit, NCONV, CONVNMOD, &
-                      CONVMODSTART, CACCEL, summary)
-      !
-      ! -- SOLUTION BY THE BICONJUGATE GRADIENT STABILIZED METHOD
-    ELSE IF (this%ILINMETH == 2) THEN
-      CALL ims_base_bcgs(ICNVG, itmax, innerit, &
-                         this%NEQ, this%NJA, this%NIAPC, this%NJAPC, &
-                         this%IPC, this%ICNVGOPT, this%NORTH, &
-                         this%ISCL, this%RSCALE, this%HSCALE, &
-                         this%DVCLOSE, this%RCLOSE, this%L2NORM0, &
-                         this%EPFACT, this%IA0, this%JA0, this%A0, &
-                         this%IAPC, this%JAPC, this%APC, &
-                         this%X, this%RHS, this%D, this%P, this%Q, &
-                         this%T, this%V, this%DHAT, this%PHAT, this%QHAT, &
-                         this%NJLU, this%IW, this%JLU, &
-                         NCONV, CONVNMOD, CONVMODSTART, &
-                         CACCEL, summary)
-    END IF
+    ! -- SOLUTION BY THE CONJUGATE GRADIENT OR BICONJUGATE GRADIENT
+    !    STABILIZED METHOD
+    call this%rs_solve(ICNVG, itmax, innerit, NCONV, CONVNMOD, &
+                       CONVMODSTART, CACCEL, summary)
     !
     ! -- BACK PERMUTE AMAT, SOLUTION, AND RHS
     IF (this%IORD /= 0) THEN
