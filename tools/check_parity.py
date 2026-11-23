@@ -3,7 +3,8 @@ Compare simulation outputs with a reference build byte for byte.
 
 Each simulation workspace kept by an autotest run (pytest --keep DIR) is
 copied, rerun with the reference mf6, and every file the reference run writes
-is compared with the file the tested build wrote.
+is compared with the file the tested build wrote. Listing files (.lst, and
+any named by LIST in a model name file) are skipped.
 
 Usage: python tools/check_parity.py KEEP_DIR [REFERENCE_MF6]
 
@@ -33,6 +34,36 @@ def workspaces(keep: Path) -> list[Path]:
     return out
 
 
+def block_lines(path: Path, name: str) -> list[list[str]]:
+    """Words of each line in a block of an input file, comments removed."""
+    lines, inside = [], False
+    for line in path.read_text(errors="ignore").splitlines():
+        words = line.split("#")[0].split("!")[0].replace("'", " ").split()
+        if not words:
+            continue
+        key = words[0].upper()
+        if key == "BEGIN" and len(words) > 1 and words[1].upper() == name:
+            inside = True
+        elif key == "END":
+            inside = False
+        elif inside:
+            lines.append(words)
+    return lines
+
+
+def listing_files(ws: Path) -> set[str]:
+    """Names of the model listing files set by LIST in the model name files."""
+    names = set()
+    for words in block_lines(ws / "mfsim.nam", "MODELS"):
+        nam = ws / words[1] if len(words) > 1 else None
+        if nam is None or not nam.is_file():
+            continue
+        for opt in block_lines(nam, "OPTIONS"):
+            if opt[0].upper() == "LIST" and len(opt) > 1:
+                names.add(Path(opt[1]).name)
+    return names
+
+
 def compare(ws: Path, ref: Path) -> list[str]:
     """Names of files that differ, or a failure message."""
     rws = ws.with_name(ws.name + "_ref")
@@ -42,9 +73,11 @@ def compare(ws: Path, ref: Path) -> list[str]:
     r = subprocess.run([str(ref)], cwd=rws, capture_output=True, check=False)
     if r.returncode != 0 and not (rws / "mfsim.lst").exists():
         return ["reference run failed"]
+    # listing files hold the version, build, paths, and run times
+    skip = listing_files(ws)
     diffs = []
     for p in sorted(rws.iterdir()):
-        if not p.is_file() or p.suffix in (".lst", ".stdout"):
+        if not p.is_file() or p.suffix in (".lst", ".stdout") or p.name in skip:
             continue
         if p in before and p.stat().st_mtime_ns == before[p]:
             continue
