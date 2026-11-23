@@ -41,7 +41,15 @@ pub fn hcond(
     } else if ictn == 0 && ictm == 0 {
         condsat
     } else if iupstream == 1 {
-        let sat_up = if hn > hm { satn } else { satm };
+        // equal heads have no upstream cell; use the larger saturation so the
+        // result does not depend on cell order
+        let sat_up = if hn > hm {
+            satn
+        } else if hm > hn {
+            satm
+        } else {
+            satn.max(satm)
+        };
         sat_up * condsat
     } else {
         let (thksatn, thksatm) = if ihc == C3D_STAGGERED {

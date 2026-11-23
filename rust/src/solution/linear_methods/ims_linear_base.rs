@@ -54,8 +54,9 @@ pub fn residual(m: &Csr, x: &[f64], b: &[f64], d: &mut [f64]) {
 }
 
 /// Apply the ILU0 or MILU0 preconditioner: d = M^-1 r (ims_base_ilu0a).
-/// The diagonal of `apc` holds the inverse of the U diagonal, and `japc`
-/// holds, for each row, the position of its first upper entry.
+/// The diagonal of `apc` holds the inverse of the U diagonal, the upper
+/// entries are scaled by it, and `japc` holds, for each row, the position of
+/// its first upper entry.
 pub fn ilu0a(pc: &Csr, r: &[f64], d: &mut [f64]) {
     let neq = r.len();
     for n in 0..neq {
@@ -67,14 +68,15 @@ pub fn ilu0a(pc: &Csr, r: &[f64], d: &mut [f64]) {
         }
         d[n] = tv;
     }
+    // the nearest column is subtracted last to shorten the dependency chain
     for n in (0..neq).rev() {
         let ic1 = (pc.ia[n + 1] - 1) as usize;
         let iu = (pc.ja[n] - 1) as usize;
-        let mut tv = d[n];
-        for j in iu..ic1 {
+        let mut tv = d[n] * pc.a[n];
+        for j in (iu..ic1).rev() {
             tv -= pc.a[j] * d[(pc.ja[j] - 1) as usize];
         }
-        d[n] = tv * pc.a[n];
+        d[n] = tv;
     }
 }
 
@@ -82,7 +84,8 @@ pub fn ilu0a(pc: &Csr, r: &[f64], d: &mut [f64]) {
 /// (ims_base_pcilu0). `iapc` and `japc` hold the preconditioner structure in
 /// modified sparse row format. `ipcflag` is set to 1 when a pivot changes
 /// sign or is zero, unless it is above 1, when the pivot is replaced by a
-/// small value; otherwise it is reset to 0.
+/// small value; otherwise the upper entries are scaled by the inverse of the
+/// diagonal and it is reset to 0.
 #[allow(clippy::too_many_arguments)]
 pub fn pcilu0(
     a: &Csr,
@@ -147,6 +150,12 @@ pub fn pcilu0(
             apc[j - 1] = w[jcol - 1];
             iw[jcol - 1] = 0;
             w[jcol - 1] = DZERO;
+        }
+    }
+    // scale the upper entries by the inverse of the diagonal
+    for n in 1..=neq {
+        for j in japc[n - 1] as usize..iapc[n] as usize {
+            apc[j - 1] *= apc[n - 1];
         }
     }
     *ipcflag = 0;
