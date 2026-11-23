@@ -129,8 +129,8 @@ against `bin/`.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
-   initial residual (see below). Next: the nonlinear solver (outer
-   iterations, backtracking, and under-relaxation).
+   initial residual, and the nonlinear iteration kernels (see below). The
+   outer iteration loop calls the models and stays Fortran until step 6.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
    API. NetCDF input and export through the `netcdf` crate (libnetcdf).
@@ -329,6 +329,18 @@ its norm (`initial_residual`, with the scaled BLAS `dnrm2`), the
 preconditioner array sizes (`pcdims`), and the ILU0 structure (`pccrs`) are
 Rust as well. The PETSc preconditioner still calls the Fortran structure,
 factorization, and application.
+
+Nonlinear iteration: `rust/src/solution/numerical_solution.rs` holds the
+array kernels of `NumericalSolution.f90` that each outer iteration runs:
+simple, Cooley, and delta-bar-delta under-relaxation, the backtracking flag
+and update, the largest dependent-variable change and its node, the
+dependent-variable change, the value of largest magnitude, and the
+dependent-variable scaling of `ImsLinearMisc.f90`. The replacement
+`NumericalSolution.f90` calls them from the base routines, so a parallel
+solution still combines their results across processes in Fortran. The
+outer loop, backtracking driver, pseudo-transient continuation, and
+residual norms (which use the matrix and vector classes PETSc also
+implements) are still Fortran.
 
 ## Notes
 

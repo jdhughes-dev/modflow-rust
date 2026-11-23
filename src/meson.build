@@ -346,7 +346,7 @@ modflow_sources = files(
     upstream_src / 'Solution' / 'ExplicitSolution.f90',
     upstream_src / 'Solution' / 'LinearSolverBase.f90',
     upstream_src / 'Solution' / 'LinearSolverFactory.F90',
-    upstream_src / 'Solution' / 'NumericalSolution.f90',
+    'Solution' / 'NumericalSolution.f90',
     upstream_src / 'Solution' / 'SolutionFactory.F90',
     upstream_src / 'Solution' / 'SolutionGroup.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Domain' / 'Domain.f90',

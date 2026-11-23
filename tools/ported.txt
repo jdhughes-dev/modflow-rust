@@ -9,7 +9,9 @@ src/Model/ModelUtilities/GwfConductanceUtils.f90      5b0e2b5b47a6c7a3e0826ffb4e
 src/Model/ModelUtilities/GwfStorageUtils.f90          46625e721da6d25a684d2b5906131b24b71b1adc  rust/src/model/model_utilities/gwf_storage_utils.rs
 src/Solution/LinearMethods/ImsLinear.f90              1216ff3f98fd377226334a08af3179d06024c197  src/Solution/LinearMethods/ImsLinear.f90
 src/Solution/LinearMethods/ImsLinearBase.f90          e5f53a9e509d1bde805fc09b22d6035597da4b79  rust/src/solution/linear_methods/ims_linear_base.rs
+src/Solution/LinearMethods/ImsLinearMisc.f90          742bcb797ae5b337a5a1069e5091ccb1a0b27157  rust/src/solution/numerical_solution.rs
 src/Solution/LinearMethods/ImsReordering.f90          81b5bfa6bba9de6c9b329b3543c64d7541193494  rust/src/solution/linear_methods/ims_reordering.rs
+src/Solution/NumericalSolution.f90                    5a1583d6598969097450f4c38143c1f87ed56f9f  src/Solution/NumericalSolution.f90
 src/Utilities/ArrayRead/ArrayReaderBase.f90           fbac684d7ac4d624cb5dfe8fc196c8320d79f34f  rust/src/utilities/array_read/array_reader_base.rs
 src/Utilities/BlockParser.f90                         9a4571a9c506f9478ac360e1578f321a29b03d6f  rust/src/utilities/block_parser.rs
 src/Utilities/HGeoUtil.f90                            780d498d8df54e63f1656ccc0b222db77f2346d4  rust/src/utilities/h_geo_util.rs

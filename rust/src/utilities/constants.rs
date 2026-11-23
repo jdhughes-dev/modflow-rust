@@ -13,6 +13,8 @@ pub const DEM5: f64 = 1.0e-5;
 pub const DEM6: f64 = 1.0e-6;
 pub const DEM8: f64 = 1.0e-8;
 pub const DEM14: f64 = 1.0e-14;
+pub const DEM20: f64 = 1.0e-20;
+pub const DEM30: f64 = 1.0e-30;
 /// machine precision, EPSILON(1.0_DP)
 pub const DPREC: f64 = f64::EPSILON;
 /// values closer than this, relative to their size, are the same
