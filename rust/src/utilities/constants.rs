@@ -7,6 +7,14 @@ pub const DTWO: f64 = 2.0;
 pub const DTHREE: f64 = 3.0;
 pub const DFOUR: f64 = 4.0;
 pub const DSIX: f64 = 6.0;
+pub const DSIXTY: f64 = 60.0;
+/// seconds per hour, hours per day, days per year, seconds per day, and
+/// seconds per year (tdis)
+pub const DSECPERHR: f64 = 3.6e3;
+pub const DHRPERDAY: f64 = 2.4e1;
+pub const DDYPERYR: f64 = 3.6525e2;
+pub const DSECPERDY: f64 = 8.64e4;
+pub const DSECPERYR: f64 = 3.1557600e7;
 pub const DEM2: f64 = 1.0e-2;
 pub const DEM3: f64 = 1.0e-3;
 pub const DEM5: f64 = 1.0e-5;

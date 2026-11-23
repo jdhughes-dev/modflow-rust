@@ -132,6 +132,9 @@ against `bin/`.
    initial residual, and the nonlinear iteration kernels (see below). The
    outer iteration loop calls the models and stays Fortran until step 6.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
+   Done: the time discretization and adaptive time stepping (see below).
+   The run loop calls the models, exchanges, and solutions, so it moves
+   once they do.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
    API. NetCDF input and export through the `netcdf` crate (libnetcdf).
 
@@ -341,6 +344,19 @@ solution still combines their results across processes in Fortran. The
 outer loop, backtracking driver, pseudo-transient continuation, and
 residual norms (which use the matrix and vector classes PETSc also
 implements) are still Fortran.
+
+Timing: `rust/src/timing/tdis.rs` advances the period and step counters,
+sets the length of each time step (the geometric series of a period, with
+the last step ending the period exactly), advances the period and
+simulation times, retries a failed step, checks the period data, and
+converts the time summary to each time unit. `rust/src/timing/ats.rs` sets
+the length of an adaptive step from its first length, the stable step the
+models submit, and its limits, and shortens a failed step. The module
+variables of `tdis.f90` and the ATS arrays stay in Fortran, which other
+modules read, and are copied to and from Rust on each call; the ATS input,
+its checks, and the listing messages are also still Fortran. A parallel
+simulation still takes the smallest step across processes in
+`ParallelAts.f90` before the Rust is called.
 
 ## Notes
 

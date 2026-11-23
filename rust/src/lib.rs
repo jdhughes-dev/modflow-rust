@@ -1,8 +1,9 @@
 //! MODFLOW 6 in Rust.
 //!
 //! Modules follow the layout of `modflow6/src`: `idm` holds the generated
-//! input definitions (`src/Idm`), and `model`, `solution`, and `utilities`
-//! the code under `src/Model`, `src/Solution`, and `src/Utilities`. `ffi`
+//! input definitions (`src/Idm`), and `model`, `solution`, `timing`, and
+//! `utilities` the code under `src/Model`, `src/Solution`, `src/Timing`, and
+//! `src/Utilities`. `ffi`
 //! has helpers for entry points called from Fortran.
 
 pub mod ffi;
@@ -11,4 +12,5 @@ pub mod ffi;
 pub mod idm;
 pub mod model;
 pub mod solution;
+pub mod timing;
 pub mod utilities;
