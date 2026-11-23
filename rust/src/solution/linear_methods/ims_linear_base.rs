@@ -56,6 +56,114 @@ pub fn residual(m: &Csr, x: &[f64], b: &[f64], d: &mut [f64]) {
     }
 }
 
+/// Euclidean norm, scaled to avoid overflow (BLAS dnrm2).
+pub fn dnrm2(x: &[f64]) -> f64 {
+    let n = x.len();
+    if n < 1 {
+        return DZERO;
+    }
+    if n == 1 {
+        return x[0].abs();
+    }
+    let mut scale = DZERO;
+    let mut ssq = DONE;
+    for &xi in x {
+        if xi != DZERO {
+            let absxi = xi.abs();
+            if scale < absxi {
+                let r = scale / absxi;
+                ssq = DONE + ssq * (r * r);
+                scale = absxi;
+            } else {
+                let r = absxi / scale;
+                ssq += r * r;
+            }
+        }
+    }
+    scale * ssq.sqrt()
+}
+
+/// Residual d = b - A x and its L2 norm, in model units when the system is
+/// scaled (`rscale` holds the factors), as at the start of a solve.
+pub fn initial_residual(
+    m: &Csr,
+    x: &[f64],
+    b: &[f64],
+    d: &mut [f64],
+    iscl: i32,
+    rscale: &[f64],
+) -> f64 {
+    residual(m, x, b, d);
+    if iscl != 0 {
+        let mut l2norm = DZERO;
+        for n in 0..d.len() {
+            let r = d[n] * rscale[n];
+            l2norm += r * r;
+        }
+        l2norm.sqrt()
+    } else {
+        dnrm2(d)
+    }
+}
+
+/// Sizes of the preconditioner arrays (ims_calc_pcdims): niapc, njapc,
+/// njlu, njw, and nwlu.
+pub fn pcdims(ia: &[i32], level: i32, ipc: i32) -> (i32, i32, i32, i32, i32) {
+    let neq = ia.len() as i32 - 1;
+    let nja = ia[neq as usize] - 1;
+    if ipc == IPC_ILUT || ipc == IPC_MILUT {
+        let iwk = if level > 0 {
+            neq * (level * 2 + 1)
+        } else {
+            // the longest row
+            let mut iwk = 0;
+            for row in ia.windows(2) {
+                iwk = iwk.max(row[1] - row[0]);
+            }
+            neq * iwk
+        };
+        (neq, iwk, iwk, 2 * neq, neq + 1)
+    } else {
+        (neq, nja, 1, 1, 1)
+    }
+}
+
+/// Structure of the ILU0 and MILU0 preconditioner in modified sparse row
+/// format (ims_base_pccrs): `iapc` points to the off-diagonal columns of
+/// each row, sorted, in `japc` after its first `neq` entries, which hold the
+/// position of the first upper entry of each row.
+pub fn pccrs(ia: &[i32], ja: &[i32], iapc: &mut [i32], japc: &mut [i32]) {
+    let neq = ia.len() - 1;
+    let mut ip = neq + 1;
+    let mut cols = Vec::new();
+    for n in 0..neq {
+        cols.clear();
+        for &jcol in &ja[(ia[n] - 1) as usize..(ia[n + 1] - 1) as usize] {
+            if jcol != n as i32 + 1 {
+                cols.push(jcol);
+            }
+        }
+        cols.sort_unstable();
+        iapc[n] = ip as i32;
+        for &jcol in &cols {
+            japc[ip - 1] = jcol;
+            ip += 1;
+        }
+    }
+    iapc[neq] = ja.len() as i32 + 1;
+    for n in 0..neq {
+        let i0 = (iapc[n] - 1) as usize;
+        let i1 = (iapc[n + 1] - 1) as usize;
+        japc[n] = iapc[n + 1];
+        for j in i0..i1 {
+            if japc[j] > n as i32 + 1 {
+                japc[n] = j as i32 + 1;
+                break;
+            }
+        }
+    }
+}
+
 /// Apply the ILU0 or MILU0 preconditioner: d = M^-1 r (ims_base_ilu0a).
 /// The diagonal of `apc` holds the inverse of the U diagonal, the upper
 /// entries are scaled by it, and `japc` holds, for each row, the position of
@@ -880,6 +988,25 @@ mod tests {
         let mut d = [0.0; 2];
         residual(&m, &[1.0, 2.0], &[6.0, 8.0], &mut d);
         assert_eq!(d, [0.0, 1.0]);
+    }
+
+    #[test]
+    fn ilu0_structure_holds_sorted_off_diagonals() {
+        let (ia, ja, _) = matrix();
+        let (mut iapc, mut japc) = ([0; 3], [0; 4]);
+        pccrs(&ia, &ja, &mut iapc, &mut japc);
+        // row 1 has an upper entry at 3; row 2 none, so it points past its row
+        assert_eq!(iapc, [3, 4, 5]);
+        assert_eq!(japc, [3, 5, 2, 1]);
+        assert_eq!(pcdims(&ia, 0, IPC_ILU0), (2, 4, 1, 1, 1));
+        assert_eq!(pcdims(&ia, 0, IPC_ILUT), (2, 4, 4, 4, 3));
+    }
+
+    #[test]
+    fn scaled_norm() {
+        assert_eq!(dnrm2(&[3.0, 4.0]), 5.0);
+        assert_eq!(dnrm2(&[-2.0]), 2.0);
+        assert_eq!(dnrm2(&[]), 0.0);
     }
 
     #[test]

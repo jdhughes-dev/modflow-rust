@@ -1,5 +1,6 @@
 //! C entry points for the IMS conjugate gradient and BiCGSTAB solvers, the
-//! preconditioner factorization, and the scaling and reordering.
+//! preconditioner structure and factorization, the scaling and reordering,
+//! and the initial residual.
 //!
 //! # Safety
 //! Vectors hold `neq` values; `ia` `neq + 1`, `ja` and `a` `nja`. The
@@ -14,7 +15,8 @@ use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use super::{
     BcgsWork, CgWork, Closure, Csr, IPC_ILU0, IPC_ILUT, IPC_MILU0, IPC_MILUT, PcFactors,
-    Preconditioner, Summary, bcgs, calc_order, cg, cnvg_scale, dperm, dvperm, pcu, scale, unscale,
+    Preconditioner, Summary, bcgs, calc_order, cg, cnvg_scale, dperm, dvperm, initial_residual,
+    pccrs, pcdims, pcu, scale, unscale,
 };
 
 /// Sizes, options, matrices, and convergence summary, as the Fortran passes
@@ -433,5 +435,88 @@ pub unsafe extern "C" fn ims_rs_unpermute_unscale(args: *const ScaleArgs) {
                 from_raw_parts(g.dscale2, neq),
             );
         }
+    }
+}
+
+/// Sizes of the preconditioner arrays for `ipc`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn ims_rs_pcdims(
+    neq: i32,
+    ia: *const i32,
+    level: i32,
+    ipc: i32,
+    niapc: *mut i32,
+    njapc: *mut i32,
+    njlu: *mut i32,
+    njw: *mut i32,
+    nwlu: *mut i32,
+) {
+    unsafe {
+        let ia = from_raw_parts(ia, neq.max(0) as usize + 1);
+        (*niapc, *njapc, *njlu, *njw, *nwlu) = pcdims(ia, level, ipc);
+    }
+}
+
+/// Structure of the ILU0 and MILU0 preconditioner; `iapc` holds `neq + 1`
+/// values and `japc` `nja`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ims_rs_pccrs(
+    neq: i32,
+    nja: i32,
+    ia: *const i32,
+    ja: *const i32,
+    iapc: *mut i32,
+    japc: *mut i32,
+) {
+    let neq = neq.max(0) as usize;
+    let nja = nja.max(0) as usize;
+    unsafe {
+        pccrs(
+            from_raw_parts(ia, neq + 1),
+            from_raw_parts(ja, nja),
+            from_raw_parts_mut(iapc, neq + 1),
+            from_raw_parts_mut(japc, nja),
+        );
+    }
+}
+
+/// Residual d = b - A x at the start of a solve; return its L2 norm, in
+/// model units when `iscl` is set (`rscale` is then `neq` values).
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn ims_rs_initial_residual(
+    neq: i32,
+    nja: i32,
+    ia: *const i32,
+    ja: *const i32,
+    a: *const f64,
+    x: *const f64,
+    b: *const f64,
+    d: *mut f64,
+    iscl: i32,
+    rscale: *const f64,
+) -> f64 {
+    let neq = neq.max(0) as usize;
+    let nja = nja.max(0) as usize;
+    unsafe {
+        let m = Csr {
+            ia: from_raw_parts(ia, neq + 1),
+            ja: from_raw_parts(ja, nja),
+            a: from_raw_parts(a, nja),
+        };
+        let rscale = if iscl != 0 {
+            from_raw_parts(rscale, neq)
+        } else {
+            &[]
+        };
+        initial_residual(
+            &m,
+            from_raw_parts(x, neq),
+            from_raw_parts(b, neq),
+            from_raw_parts_mut(d, neq),
+            iscl,
+            rscale,
+        )
     }
 }

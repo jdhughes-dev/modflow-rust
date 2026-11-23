@@ -127,8 +127,10 @@ against `bin/`.
    Done: the STO default storage and the NPF default flow formulation
    (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
-   and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners,
-   and the scaling and reordering of the system (see below).
+   and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
+   their structure, the scaling and reordering of the system, and the
+   initial residual (see below). Next: the nonlinear solver (outer
+   iterations, backtracking, and under-relaxation).
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
    API. NetCDF input and export through the `netcdf` crate (libnetcdf).
@@ -322,9 +324,11 @@ that return the residual and head change to model units (`cnvg_scale`), and
 permutes the system with the sparskit `dperm` and `dvperm`. The order is
 computed once, by reverse Cuthill-McKee (`rcm.rs`, from `rcm.f90`) or
 minimum degree (`ims_reordering.rs`, from `ImsReordering.f90`, whose `mark`
-array shares storage with `v` as in the Fortran). The initial residual, the
-preconditioner structure (`ims_base_pccrs`), and the PETSc preconditioner,
-which calls the Fortran factorization and application, are still Fortran.
+array shares storage with `v` as in the Fortran). The initial residual and
+its norm (`initial_residual`, with the scaled BLAS `dnrm2`), the
+preconditioner array sizes (`pcdims`), and the ILU0 structure (`pccrs`) are
+Rust as well. The PETSc preconditioner still calls the Fortran structure,
+factorization, and application.
 
 ## Notes
 

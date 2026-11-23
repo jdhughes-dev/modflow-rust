@@ -7,8 +7,7 @@ MODULE IMSLinearModule
                              DEM8, DEM6, DEM5, DEM4, DEM3, DEM2, DEM1, &
                              DHALF, DONE, DTWO, &
                              VDEBUG
-  use IMSLinearBaseModule, only: ims_base_pccrs, ims_base_residual, &
-                                 ims_base_epfact, ims_calc_pcdims
+  use IMSLinearBaseModule, only: ims_base_epfact
   use BlockParserModule, only: BlockParserType
   use MatrixBaseModule
   use ConvergenceSummaryModule
@@ -122,6 +121,30 @@ MODULE IMSLinearModule
       integer(c_int), dimension(*), intent(inout) :: lorder, iorder
       integer(c_int) :: iflag
     end function ims_rs_calc_order
+    subroutine ims_rs_pcdims(neq, ia, level, ipc, niapc, njapc, njlu, njw, &
+                             nwlu) bind(C, name='ims_rs_pcdims')
+      import :: c_int
+      integer(c_int), value, intent(in) :: neq, level, ipc
+      integer(c_int), dimension(*), intent(in) :: ia
+      integer(c_int), intent(inout) :: niapc, njapc, njlu, njw, nwlu
+    end subroutine ims_rs_pcdims
+    subroutine ims_rs_pccrs(neq, nja, ia, ja, iapc, japc) &
+      bind(C, name='ims_rs_pccrs')
+      import :: c_int
+      integer(c_int), value, intent(in) :: neq, nja
+      integer(c_int), dimension(*), intent(in) :: ia, ja
+      integer(c_int), dimension(*), intent(inout) :: iapc, japc
+    end subroutine ims_rs_pccrs
+    function ims_rs_initial_residual(neq, nja, ia, ja, a, x, b, d, iscl, &
+                                     rscale) result(l2norm) &
+      bind(C, name='ims_rs_initial_residual')
+      import :: c_int, c_double
+      integer(c_int), value, intent(in) :: neq, nja, iscl
+      integer(c_int), dimension(*), intent(in) :: ia, ja
+      real(c_double), dimension(*), intent(in) :: a, x, b, rscale
+      real(c_double), dimension(*), intent(inout) :: d
+      real(c_double) :: l2norm
+    end function ims_rs_initial_residual
     subroutine ims_rs_scale_permute(args) bind(C, name='ims_rs_scale_permute')
       import :: ScaleArgsType
       type(ScaleArgsType), intent(in) :: args
@@ -885,8 +908,8 @@ CONTAINS
     if (associated(this%IAPC)) call precond_destroy(this)
     !
     ! -- determine dimensions for preconditioning arrays
-    call ims_calc_pcdims(this%NEQ, this%NJA, this%IA, this%LEVEL, this%IPC, &
-                         this%NIAPC, this%NJAPC, this%NJLU, this%NJW, this%NWLU)
+    call ims_rs_pcdims(this%NEQ, this%IA, this%LEVEL, this%IPC, this%NIAPC, &
+                       this%NJAPC, this%NJLU, this%NJW, this%NWLU)
     !
     ! -- allocate base preconditioner vectors
     call mem_allocate(this%IAPC, this%NIAPC + 1, 'IAPC', trim(this%memoryPath))
@@ -904,8 +927,8 @@ CONTAINS
     !
     ! -- generate IAPC and JAPC for ILU0 and MILU0
     if (this%IPC == IPC_ILU0 .or. this%IPC == IPC_MILU0) then
-      call ims_base_pccrs(this%NEQ, this%NJA, this%IA, this%JA, &
-                          this%IAPC, this%JAPC)
+      call ims_rs_pccrs(this%NEQ, this%NJA, this%IA, this%JA, this%IAPC, &
+                        this%JAPC)
     end if
     !
     ! -- initialize preconditioner values
@@ -1032,7 +1055,6 @@ CONTAINS
     integer(I4B) :: innerit
     integer(I4B) :: irc
     integer(I4B) :: itmax
-    real(DP) :: dnrm2
     type(ScaleArgsType) :: sargs
     !
     ! -- set epfact based on timestep
@@ -1070,17 +1092,10 @@ CONTAINS
     END DO
     !
     ! -- CALCULATE INITIAL RESIDUAL
-    call ims_base_residual(this%NEQ, this%NJA, this%X, this%RHS, this%D, &
-                           this%A0, this%IA0, this%JA0)
-    IF (this%ISCL /= 0) THEN
-      this%L2NORM0 = DZERO
-      DO n = 1, this%NEQ
-        this%L2NORM0 = this%L2NORM0 + (this%D(n) * this%RSCALE(n))**2
-      END DO
-      this%L2NORM0 = sqrt(this%L2NORM0)
-    ELSE
-      this%L2NORM0 = dnrm2(this%NEQ, this%D, 1)
-    END IF
+    this%L2NORM0 = ims_rs_initial_residual(this%NEQ, this%NJA, this%IA0, &
+                                           this%JA0, this%A0, this%X, &
+                                           this%RHS, this%D, this%ISCL, &
+                                           this%RSCALE)
     !
     ! -- CHECK FOR EXACT SOLUTION
     itmax = this%ITER1
