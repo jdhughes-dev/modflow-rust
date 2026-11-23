@@ -1,4 +1,5 @@
-//! C entry points for the IMS conjugate gradient and BiCGSTAB solvers.
+//! C entry points for the IMS conjugate gradient and BiCGSTAB solvers and
+//! the preconditioner factorization.
 //!
 //! # Safety
 //! Vectors hold `neq` values; `ia` `neq + 1`, `ja` and `a` `nja`. The
@@ -12,8 +13,8 @@
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use super::{
-    BcgsWork, CgWork, Closure, Csr, IPC_ILU0, IPC_ILUT, IPC_MILU0, IPC_MILUT, Preconditioner,
-    Summary, bcgs, cg,
+    BcgsWork, CgWork, Closure, Csr, IPC_ILU0, IPC_ILUT, IPC_MILU0, IPC_MILUT, PcFactors,
+    Preconditioner, Summary, bcgs, cg, pcu,
 };
 
 /// Sizes, options, matrices, and convergence summary, as the Fortran passes
@@ -232,5 +233,63 @@ pub unsafe extern "C" fn ims_rs_bcgs(
         );
         *iter_cnt = pb.s.iter_cnt;
         innerit
+    }
+}
+
+/// Preconditioner sizes, options, and arrays, as the Fortran passes them.
+#[repr(C)]
+pub struct PcuArgs {
+    neq: i32,
+    nja: i32,
+    niapc: i32,
+    njapc: i32,
+    ipc: i32,
+    level: i32,
+    njlu: i32,
+    njw: i32,
+    nwlu: i32,
+    relax: f64,
+    droptol: f64,
+    ia: *const i32,
+    ja: *const i32,
+    a: *const f64,
+    apc: *mut f64,
+    iapc: *const i32,
+    japc: *const i32,
+    iw: *mut i32,
+    w: *mut f64,
+    jlu: *mut i32,
+    jw: *mut i32,
+    wlu: *mut f64,
+}
+
+/// Factor the preconditioner; return the number of retries with a larger
+/// diagonal, and the first ILUT error code in `ierr`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ims_rs_pcu(args: *const PcuArgs, ierr: *mut i32) -> i32 {
+    unsafe {
+        let g = &*args;
+        let neq = g.neq.max(0) as usize;
+        let nja = g.nja.max(0) as usize;
+        let niapc = g.niapc.max(0) as usize;
+        let njapc = g.njapc.max(0) as usize;
+        let a = Csr {
+            ia: from_raw_parts(g.ia, neq + 1),
+            ja: from_raw_parts(g.ja, nja),
+            a: from_raw_parts(g.a, nja),
+        };
+        let f = PcFactors {
+            apc: from_raw_parts_mut(g.apc, njapc),
+            iapc: from_raw_parts(g.iapc, niapc + 1),
+            japc: from_raw_parts(g.japc, njapc),
+            iw: from_raw_parts_mut(g.iw, niapc),
+            w: from_raw_parts_mut(g.w, niapc),
+            jlu: from_raw_parts_mut(g.jlu, g.njlu.max(0) as usize),
+            jw: from_raw_parts_mut(g.jw, g.njw.max(0) as usize),
+            wlu: from_raw_parts_mut(g.wlu, g.nwlu.max(0) as usize),
+        };
+        let (icount, e) = pcu(g.ipc, g.relax, g.level, g.droptol, &a, f);
+        *ierr = e;
+        icount
     }
 }

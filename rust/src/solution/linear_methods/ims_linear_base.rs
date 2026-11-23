@@ -1,12 +1,16 @@
-//! Conjugate gradient and BiCGSTAB solvers of IMS (ImsLinearBase.f90).
+//! Conjugate gradient and BiCGSTAB solvers of IMS and their
+//! preconditioners (ImsLinearBase.f90).
 //!
 //! Matrices are in compressed row storage with 1-based row pointers and
 //! column indices, as the Fortran stores them. Sums are taken in the
 //! Fortran order so results match bit for bit.
 
 pub mod ffi;
+pub mod ilut;
 
-use crate::utilities::constants::{DPREC, DSAME, DZERO};
+use crate::utilities::constants::{DEM3, DEM6, DHALF, DONE, DPREC, DSAME, DZERO};
+
+use ilut::{ilut, lusol};
 
 /// Preconditioners (IPC_*).
 pub const IPC_ILU0: i32 = 1;
@@ -74,24 +78,152 @@ pub fn ilu0a(pc: &Csr, r: &[f64], d: &mut [f64]) {
     }
 }
 
-/// Apply the ILUT or MILUT preconditioner: x = (LU)^-1 y (sparskit2
-/// lusol), with the factors in modified sparse row format.
-pub fn lusol(y: &[f64], x: &mut [f64], alu: &[f64], jlu: &[i32], ju: &[i32]) {
-    let n = y.len();
-    for i in 0..n {
-        let mut t = y[i];
-        for k in (jlu[i] - 1) as usize..(ju[i] - 1) as usize {
-            t -= alu[k] * x[(jlu[k] - 1) as usize];
-        }
-        x[i] = t;
+/// Factor the ILU0 or MILU0 preconditioner of `a` into `apc`
+/// (ims_base_pcilu0). `iapc` and `japc` hold the preconditioner structure in
+/// modified sparse row format. `ipcflag` is set to 1 when a pivot changes
+/// sign or is zero, unless it is above 1, when the pivot is replaced by a
+/// small value; otherwise it is reset to 0.
+#[allow(clippy::too_many_arguments)]
+pub fn pcilu0(
+    a: &Csr,
+    iapc: &[i32],
+    japc: &[i32],
+    apc: &mut [f64],
+    iw: &mut [i32],
+    w: &mut [f64],
+    relax: f64,
+    ipcflag: &mut i32,
+    delta: f64,
+) {
+    let neq = a.ia.len() - 1;
+    for n in 0..neq {
+        iw[n] = 0;
+        w[n] = DZERO;
     }
-    for i in (0..n).rev() {
-        let mut t = x[i];
-        for k in (ju[i] - 1) as usize..(jlu[i + 1] - 1) as usize {
-            t -= alu[k] * x[(jlu[k] - 1) as usize];
+    // indices below are 1-based, as in the structure arrays
+    for n in 1..=neq {
+        for j in a.ia[n - 1] as usize..a.ia[n] as usize {
+            let jcol = a.ja[j - 1] as usize;
+            iw[jcol - 1] = 1;
+            w[jcol - 1] += a.a[j - 1];
         }
-        x[i] = alu[i] * t;
+        let ic0 = iapc[n - 1] as usize;
+        let ic1 = iapc[n] as usize - 1;
+        let iu = japc[n - 1] as usize;
+        let mut rs = DZERO;
+        for j in ic0..iu {
+            let jcol = japc[j - 1] as usize;
+            let iic1 = iapc[jcol] as usize - 1;
+            let iiu = japc[jcol - 1] as usize;
+            let tl = w[jcol - 1] * apc[jcol - 1];
+            w[jcol - 1] = tl;
+            for jj in iiu..=iic1 {
+                let jjcol = japc[jj - 1] as usize;
+                if iw[jjcol - 1] != 0 {
+                    w[jjcol - 1] -= tl * apc[jj - 1];
+                } else {
+                    rs += tl * apc[jj - 1];
+                }
+            }
+        }
+
+        // inverse of the diagonal; a pivot that changes sign or is zero
+        let d = w[n - 1];
+        let mut tl = (DONE + delta) * d - (relax * rs);
+        if d.copysign(tl) != d || tl.abs() == DZERO {
+            if *ipcflag > 1 {
+                tl = DEM6.copysign(d);
+            } else {
+                *ipcflag = 1;
+                return;
+            }
+        }
+        apc[n - 1] = DONE / tl;
+
+        iw[n - 1] = 0;
+        w[n - 1] = DZERO;
+        for j in ic0..=ic1 {
+            let jcol = japc[j - 1] as usize;
+            apc[j - 1] = w[jcol - 1];
+            iw[jcol - 1] = 0;
+            w[jcol - 1] = DZERO;
+        }
     }
+    *ipcflag = 0;
+}
+
+/// Preconditioner arrays of IMS.
+pub struct PcFactors<'a> {
+    pub apc: &'a mut [f64],
+    pub iapc: &'a [i32],
+    pub japc: &'a [i32],
+    pub iw: &'a mut [i32],
+    pub w: &'a mut [f64],
+    pub jlu: &'a mut [i32],
+    pub jw: &'a mut [i32],
+    pub wlu: &'a mut [f64],
+}
+
+/// Factor the preconditioner `ipc` of `a` (ims_base_pcu). A factorization
+/// with a bad pivot is retried with a larger diagonal, up to 10 times.
+/// Return the number of retries and the first ILUT error code (0 if none).
+pub fn pcu(ipc: i32, relax: f64, level: i32, droptol: f64, a: &Csr, f: PcFactors) -> (i32, i32) {
+    let mut ipcflag = 0;
+    let mut icount = 0;
+    let mut delta = DZERO;
+    let mut ierr = 0;
+    loop {
+        match ipc {
+            IPC_ILU0 | IPC_MILU0 => pcilu0(
+                a,
+                f.iapc,
+                f.japc,
+                f.apc,
+                f.iw,
+                f.w,
+                relax,
+                &mut ipcflag,
+                delta,
+            ),
+            IPC_ILUT | IPC_MILUT => {
+                let e = ilut(
+                    a,
+                    level,
+                    droptol,
+                    f.apc,
+                    f.jlu,
+                    f.iw,
+                    f.wlu,
+                    f.jw,
+                    relax,
+                    &mut ipcflag,
+                    delta,
+                );
+                if ierr == 0 {
+                    ierr = e;
+                }
+            }
+            _ => ipcflag = 0,
+        }
+        if ipcflag < 1 {
+            break;
+        }
+        delta = 1.5 * delta + DEM3;
+        ipcflag = 0;
+        if delta > DHALF {
+            delta = DHALF;
+            ipcflag = 2;
+        }
+        icount += 1;
+        // replace bad pivots on the last attempt so it completes
+        if icount == 10 {
+            ipcflag = 2;
+        }
+        if icount > 10 {
+            break;
+        }
+    }
+    (icount, ierr)
 }
 
 /// Whether a and b differ by no more than DSAME relative to the larger

@@ -8,6 +8,7 @@ pub const DTHREE: f64 = 3.0;
 pub const DFOUR: f64 = 4.0;
 pub const DSIX: f64 = 6.0;
 pub const DEM2: f64 = 1.0e-2;
+pub const DEM3: f64 = 1.0e-3;
 pub const DEM5: f64 = 1.0e-5;
 pub const DEM6: f64 = 1.0e-6;
 pub const DEM8: f64 = 1.0e-8;

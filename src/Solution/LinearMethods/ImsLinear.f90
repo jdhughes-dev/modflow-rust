@@ -8,7 +8,7 @@ MODULE IMSLinearModule
                              DHALF, DONE, DTWO, &
                              VDEBUG
   use IMSLinearBaseModule, only: ims_base_pccrs, ims_base_calc_order, &
-                                 ims_base_scale, ims_base_pcu, &
+                                 ims_base_scale, &
                                  ims_base_residual, ims_base_epfact, &
                                  ims_calc_pcdims, ims_base_cnvg_scale
   use BlockParserModule, only: BlockParserType
@@ -63,7 +63,41 @@ MODULE IMSLinearModule
     type(c_ptr) :: omega
   end type LinearArgsType
 
+  !> @brief Sizes, options, and arrays passed to the Rust preconditioner
+  !! factorization
+  !<
+  type, bind(C) :: PcuArgsType
+    integer(c_int) :: neq
+    integer(c_int) :: nja
+    integer(c_int) :: niapc
+    integer(c_int) :: njapc
+    integer(c_int) :: ipc
+    integer(c_int) :: level
+    integer(c_int) :: njlu
+    integer(c_int) :: njw
+    integer(c_int) :: nwlu
+    real(c_double) :: relax
+    real(c_double) :: droptol
+    type(c_ptr) :: ia
+    type(c_ptr) :: ja
+    type(c_ptr) :: a
+    type(c_ptr) :: apc
+    type(c_ptr) :: iapc
+    type(c_ptr) :: japc
+    type(c_ptr) :: iw
+    type(c_ptr) :: w
+    type(c_ptr) :: jlu
+    type(c_ptr) :: jw
+    type(c_ptr) :: wlu
+  end type PcuArgsType
+
   interface
+    function ims_rs_pcu(args, ierr) result(icount) bind(C, name='ims_rs_pcu')
+      import :: PcuArgsType, c_int
+      type(PcuArgsType), intent(in) :: args
+      integer(c_int), intent(inout) :: ierr
+      integer(c_int) :: icount
+    end function ims_rs_pcu
     function ims_rs_cg(args, icnvg, iter_cnt, x, b, d, p, q, z) &
       result(innerit) bind(C, name='ims_rs_cg')
       import :: LinearArgsType, c_int, c_double
@@ -171,6 +205,7 @@ MODULE IMSLinearModule
     ! -- PRIVATE PROCEDURES
     PROCEDURE, PRIVATE :: SET_IMSLINEAR_INPUT => imslinear_set_input
     procedure, private :: rs_solve
+    procedure, private :: rs_pcu
   END TYPE ImsLinearDataType
 
 CONTAINS
@@ -644,6 +679,63 @@ CONTAINS
     end if
   end subroutine rs_solve
 
+  !> @brief Factor the preconditioner in Rust
+  !<
+  subroutine rs_pcu(this)
+    use SimModule, only: store_error
+    class(ImsLinearDataType), intent(inout) :: this !< ImsLinearDataType instance
+    type(PcuArgsType) :: args
+    character(len=LINELENGTH) :: errmsg
+    character(len=100), dimension(5), parameter :: cerr = &
+      ["Elimination process has generated a row in L or U whose length is > n.", &
+      &"The matrix L overflows the array al.                                  ", &
+      &"The matrix U overflows the array alu.                                 ", &
+      &"Illegal value for lfil.                                               ", &
+      &"Zero row encountered.                                                 "]
+    integer(I4B) :: icount, ierr
+2000 FORMAT(/, ' MATRIX IS SEVERELY NON-DIAGONALLY DOMINANT.', &
+            /, ' ADDED SMALL VALUE TO PIVOT ', i0, ' TIMES IN', &
+            ' IMSLINEARSUB_PCU.')
+
+    args%neq = this%NEQ
+    args%nja = this%NJA
+    args%niapc = this%NIAPC
+    args%njapc = this%NJAPC
+    args%ipc = this%IPC
+    args%level = this%LEVEL
+    args%njlu = this%NJLU
+    args%njw = this%NJW
+    args%nwlu = this%NWLU
+    args%relax = this%RELAX
+    args%droptol = this%DROPTOL
+    args%ia = c_loc(this%IA0)
+    args%ja = c_loc(this%JA0)
+    args%a = c_loc(this%A0)
+    args%apc = c_loc(this%APC)
+    args%iapc = c_loc(this%IAPC)
+    args%japc = c_loc(this%JAPC)
+    args%iw = c_loc(this%IW)
+    args%w = c_loc(this%W)
+    args%jlu = c_loc(this%JLU)
+    args%jw = c_loc(this%JW)
+    args%wlu = c_loc(this%WLU)
+
+    ierr = 0
+    icount = ims_rs_pcu(args, ierr)
+    if (ierr /= 0) then
+      if (ierr > 0) then
+        write (errmsg, '(a,1x,i0,1x,a)') &
+          'ILUT: zero pivot encountered at step number', ierr, '.'
+      else
+        write (errmsg, '(a,1x,a)') 'ILUT:', cerr(-ierr)
+      end if
+      call store_error(errmsg)
+    end if
+    if (icount > 0) then
+      write (this%iout, 2000) icount
+    end if
+  end subroutine rs_pcu
+
   subroutine imslinear_da(this)
     ! -- modules
     use MemoryManagerModule, only: mem_deallocate
@@ -904,11 +996,7 @@ CONTAINS
     END IF
     !
     ! -- UPDATE PRECONDITIONER
-    CALL ims_base_pcu(this%iout, this%NJA, this%NEQ, this%NIAPC, this%NJAPC, &
-                      this%IPC, this%RELAX, this%A0, this%IA0, this%JA0, &
-                      this%APC, this%IAPC, this%JAPC, this%IW, this%W, &
-                      this%LEVEL, this%DROPTOL, this%NJLU, this%NJW, &
-                      this%NWLU, this%JLU, this%JW, this%WLU)
+    call this%rs_pcu()
     !
     ! -- INITIALIZE SOLUTION VARIABLE AND ARRAYS
     IF (KITER == 1) then

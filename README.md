@@ -127,8 +127,8 @@ against `bin/`.
    Done: the STO default storage and the NPF default flow formulation
    (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
-   and BiCGSTAB solves with their ILU0 and ILUT preconditioner applications
-   (see below). Next: the preconditioner factorizations and scaling.
+   and BiCGSTAB solves, and the ILU0, MILU0, ILUT, and MILUT preconditioners
+   (see below). Next: scaling and reordering.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
    API. NetCDF input and export through the `netcdf` crate (libnetcdf).
@@ -308,13 +308,16 @@ XT3D, the specific discharge, and the other NPF routines are still Fortran.
 
 `rust/src/solution/linear_methods/ims_linear_base.rs` holds the conjugate
 gradient (`ims_base_cg`) and BiCGSTAB (`ims_base_bcgs`) solves with the
-routines they call: the ILU0 and ILUT preconditioner applications, the
+routines they call: the preconditioner factorization (`ims_base_pcu`, with
+its retries for bad pivots, and `ims_base_pcilu0`) and application, the
 sparse matrix-vector product, the dot product, the residual, and the
-convergence test. Sums run in the Fortran order. The solves fill the
+convergence test. The sparskit ILUT routines are in its child module
+`ilut.rs`. Sums run in the Fortran order. The solves fill the
 convergence summary arrays; the alpha (and, for BiCGSTAB, omega) of each
 inner iteration comes back as a number and the Fortran writes it to the
-convergence string, as before. The preconditioner factorizations, scaling,
-and reordering are still Fortran.
+convergence string, as before. Scaling, reordering, and the preconditioner
+structure (`ims_base_pccrs`) are still Fortran, as is the PETSc
+preconditioner, which calls the Fortran factorization and application.
 
 ## Notes
 
