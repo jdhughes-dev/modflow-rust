@@ -126,7 +126,9 @@ against `bin/`.
    boundary packages, OC and budget output, then the advanced packages.
    Done: the STO default storage and the NPF default flow formulation
    (see below).
-5. IMS linear and nonlinear solver in Rust.
+5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
+   solve with its ILU0 and ILUT preconditioner applications (see below).
+   Next: BiCGSTAB, then the preconditioner factorizations and scaling.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
    API. NetCDF input and export through the `netcdf` crate (libnetcdf).
@@ -301,6 +303,17 @@ value that leave it unchanged are dropped. The flows (`default_flow_cq`)
 use the same conductance and write `flowja` directly; they include masked
 connections, as the Fortran does, so the normals are computed for those too.
 XT3D, the specific discharge, and the other NPF routines are still Fortran.
+
+## IMS
+
+`rust/src/solution/linear_methods/ims_linear_base.rs` holds the conjugate
+gradient solve (`ims_base_cg`) with the routines it calls: the ILU0 and
+ILUT preconditioner applications, the sparse matrix-vector product, the dot
+product, the residual, and the convergence test. Sums run in the Fortran
+order. The solve fills the convergence summary arrays; the alpha of each
+inner iteration comes back as a number and the Fortran writes it to the
+convergence string, as before. The preconditioner factorizations, scaling,
+reordering, and BiCGSTAB are still Fortran.
 
 ## Notes
 

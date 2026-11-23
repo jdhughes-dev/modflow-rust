@@ -338,7 +338,7 @@ modflow_sources = files(
     upstream_src / 'Solution' / 'ConvergenceSummary.f90',
     upstream_src / 'Solution' / 'LinearMethods' / 'ImsLinearSettings.f90',
     upstream_src / 'Solution' / 'LinearMethods' / 'ImsLinearBase.f90',
-    upstream_src / 'Solution' / 'LinearMethods' / 'ImsLinear.f90',
+    'Solution' / 'LinearMethods' / 'ImsLinear.f90',
     upstream_src / 'Solution' / 'LinearMethods' / 'ImsReordering.f90',
     upstream_src / 'Solution' / 'LinearMethods' / 'ImsLinearMisc.f90',
     upstream_src / 'Solution' / 'LinearMethods' / 'ImsLinearSolver.f90',

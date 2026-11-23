@@ -1,0 +1,436 @@
+//! Conjugate gradient solver of IMS (ImsLinearBase.f90).
+//!
+//! Matrices are in compressed row storage with 1-based row pointers and
+//! column indices, as the Fortran stores them. Sums are taken in the
+//! Fortran order so results match bit for bit.
+
+pub mod ffi;
+
+use crate::utilities::constants::{DPREC, DSAME, DZERO};
+
+/// Preconditioners (IPC_*).
+pub const IPC_ILU0: i32 = 1;
+pub const IPC_MILU0: i32 = 2;
+pub const IPC_ILUT: i32 = 3;
+pub const IPC_MILUT: i32 = 4;
+
+/// Coefficient matrix in compressed row storage, 1-based.
+pub struct Csr<'a> {
+    pub ia: &'a [i32],
+    pub ja: &'a [i32],
+    pub a: &'a [f64],
+}
+
+/// y = A x (sparsekit amux).
+pub fn amux(m: &Csr, x: &[f64], y: &mut [f64]) {
+    for i in 0..y.len() {
+        let mut t = 0.0;
+        for k in (m.ia[i] - 1) as usize..(m.ia[i + 1] - 1) as usize {
+            t += m.a[k] * x[(m.ja[k] - 1) as usize];
+        }
+        y[i] = t;
+    }
+}
+
+/// Dot product, summed in order (BLAS ddot).
+pub fn ddot(x: &[f64], y: &[f64]) -> f64 {
+    let mut s = 0.0;
+    for i in 0..x.len() {
+        s += x[i] * y[i];
+    }
+    s
+}
+
+/// d = b - A x (ims_base_residual).
+pub fn residual(m: &Csr, x: &[f64], b: &[f64], d: &mut [f64]) {
+    amux(m, x, d);
+    for n in 0..d.len() {
+        d[n] = b[n] - d[n];
+    }
+}
+
+/// Apply the ILU0 or MILU0 preconditioner: d = M^-1 r (ims_base_ilu0a).
+/// The diagonal of `apc` holds the inverse of the U diagonal, and `japc`
+/// holds, for each row, the position of its first upper entry.
+pub fn ilu0a(pc: &Csr, r: &[f64], d: &mut [f64]) {
+    let neq = r.len();
+    for n in 0..neq {
+        let mut tv = r[n];
+        let ic0 = (pc.ia[n] - 1) as usize;
+        let iu = (pc.ja[n] - 1) as usize;
+        for j in ic0..iu {
+            tv -= pc.a[j] * d[(pc.ja[j] - 1) as usize];
+        }
+        d[n] = tv;
+    }
+    for n in (0..neq).rev() {
+        let ic1 = (pc.ia[n + 1] - 1) as usize;
+        let iu = (pc.ja[n] - 1) as usize;
+        let mut tv = d[n];
+        for j in iu..ic1 {
+            tv -= pc.a[j] * d[(pc.ja[j] - 1) as usize];
+        }
+        d[n] = tv * pc.a[n];
+    }
+}
+
+/// Apply the ILUT or MILUT preconditioner: x = (LU)^-1 y (sparskit2
+/// lusol), with the factors in modified sparse row format.
+pub fn lusol(y: &[f64], x: &mut [f64], alu: &[f64], jlu: &[i32], ju: &[i32]) {
+    let n = y.len();
+    for i in 0..n {
+        let mut t = y[i];
+        for k in (jlu[i] - 1) as usize..(ju[i] - 1) as usize {
+            t -= alu[k] * x[(jlu[k] - 1) as usize];
+        }
+        x[i] = t;
+    }
+    for i in (0..n).rev() {
+        let mut t = x[i];
+        for k in (ju[i] - 1) as usize..(jlu[i + 1] - 1) as usize {
+            t -= alu[k] * x[(jlu[k] - 1) as usize];
+        }
+        x[i] = alu[i] * t;
+    }
+}
+
+/// Whether a and b differ by no more than DSAME relative to the larger
+/// (MathUtil is_close with its defaults).
+pub fn is_close(a: f64, b: f64) -> bool {
+    a == b || (a - b).abs() <= (DSAME * a.abs().max(b.abs())).max(DZERO)
+}
+
+/// Convergence test of an inner iteration (ims_base_testcnvg): `icnvg` is
+/// set to 1 when converged, or -1 when converged for this outer iteration
+/// only.
+#[allow(clippy::too_many_arguments)]
+pub fn testcnvg(
+    icnvgopt: i32,
+    icnvg: &mut i32,
+    iiter: i32,
+    dvmax: f64,
+    rmax: f64,
+    rmax0: f64,
+    epfact: f64,
+    dvclose: f64,
+    rclose: f64,
+) {
+    match icnvgopt {
+        0 => {
+            if dvmax.abs() <= dvclose && rmax.abs() <= rclose {
+                *icnvg = 1;
+            }
+        }
+        1 => {
+            if dvmax.abs() <= dvclose && rmax.abs() <= rclose {
+                *icnvg = if iiter == 1 { 1 } else { -1 };
+            }
+        }
+        2 => {
+            if dvmax.abs() <= dvclose || rmax <= rclose {
+                *icnvg = 1;
+            } else if rmax <= rmax0 * epfact {
+                *icnvg = -1;
+            }
+        }
+        3 => {
+            if dvmax.abs() <= dvclose {
+                *icnvg = 1;
+            } else if rmax <= rmax0 * rclose {
+                *icnvg = -1;
+            }
+        }
+        4 => {
+            if dvmax.abs() <= dvclose && rmax <= rclose {
+                *icnvg = 1;
+            } else if rmax <= rmax0 * epfact {
+                *icnvg = -1;
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Preconditioner of a solve.
+pub enum Preconditioner<'a> {
+    /// ILU0 or MILU0 factors
+    Ilu0(Csr<'a>),
+    /// ILUT or MILUT factors in modified sparse row format
+    Ilut {
+        alu: &'a [f64],
+        jlu: &'a [i32],
+        ju: &'a [i32],
+    },
+    /// none: z is left as it is, as in the Fortran
+    None,
+}
+
+/// Convergence options of a solve.
+pub struct Closure<'a> {
+    pub icnvgopt: i32,
+    pub north: i32,
+    pub iscl: i32,
+    pub rscale: &'a [f64],
+    pub hscale: &'a [f64],
+    pub dvclose: f64,
+    pub rclose: f64,
+    pub l2norm0: f64,
+    pub epfact: f64,
+}
+
+/// Convergence summary of the solution (ConvergenceSummaryType): the
+/// largest change and residual in each model, and, when `nconv` > 1, their
+/// history per inner iteration. History arrays are model by iteration,
+/// column first, with `ldconv` rows.
+pub struct Summary<'a> {
+    pub iter_cnt: i32,
+    pub nconv: i32,
+    pub convmodstart: &'a [i32],
+    pub locdv: &'a mut [i32],
+    pub dvmax: &'a mut [f64],
+    pub locr: &'a mut [i32],
+    pub rmax: &'a mut [f64],
+    pub itinner: &'a mut [i32],
+    pub ldconv: usize,
+    pub convlocdv: &'a mut [i32],
+    pub convdvmax: &'a mut [f64],
+    pub convlocr: &'a mut [i32],
+    pub convrmax: &'a mut [f64],
+    /// alpha of each inner iteration, for the Fortran to write as text
+    pub alpha: &'a mut [f64],
+}
+
+/// Work vectors of the conjugate gradient solve.
+pub struct CgWork<'a> {
+    pub d: &'a mut [f64],
+    pub p: &'a mut [f64],
+    pub q: &'a mut [f64],
+    pub z: &'a mut [f64],
+}
+
+/// Preconditioned conjugate gradient solve of A x = b (ims_base_cg).
+/// `d` holds the residual on entry. Returns the number of inner iterations;
+/// `icnvg` is 1 when converged.
+#[allow(clippy::too_many_arguments)]
+pub fn cg(
+    icnvg: &mut i32,
+    itmax: i32,
+    a: &Csr,
+    pc: &Preconditioner,
+    cl: &Closure,
+    x: &mut [f64],
+    b: &[f64],
+    w: CgWork,
+    s: &mut Summary,
+) -> i32 {
+    let neq = x.len();
+    let nmod = s.locdv.len();
+    let mut rho0 = DZERO;
+    let mut innerit = 0;
+    for iiter in 1..=itmax {
+        innerit += 1;
+        s.iter_cnt += 1;
+        match pc {
+            Preconditioner::Ilu0(m) => ilu0a(m, w.d, w.z),
+            Preconditioner::Ilut { alu, jlu, ju } => lusol(w.d, w.z, alu, jlu, ju),
+            Preconditioner::None => {}
+        }
+        let rho = ddot(w.d, w.z);
+        if iiter == 1 {
+            w.p.copy_from_slice(w.z);
+        } else {
+            let beta = rho / rho0;
+            for n in 0..neq {
+                w.p[n] = w.z[n] + beta * w.p[n];
+            }
+        }
+        amux(a, w.p, w.q);
+        let mut denominator = ddot(w.p, w.q);
+        denominator += DPREC.copysign(denominator);
+        let alpha = rho / denominator;
+
+        // update x and the residual; find the largest change and residual
+        let mut deltax = DZERO;
+        let mut rmax = DZERO;
+        let mut l2norm = DZERO;
+        for im in 0..nmod {
+            s.locdv[im] = 0;
+            s.dvmax[im] = DZERO;
+            s.locr[im] = 0;
+            s.rmax[im] = DZERO;
+        }
+        let mut im = 0;
+        let mut im1 = s.convmodstart[1];
+        for n in 0..neq {
+            // convmodstart holds the 1-based first equation of each model
+            if (n + 1) as i32 == im1 {
+                im += 1;
+                im1 = s.convmodstart[im + 1];
+            }
+            let mut tv = alpha * w.p[n];
+            x[n] += tv;
+            if cl.iscl != 0 {
+                tv *= cl.hscale[n];
+            }
+            if tv.abs() > deltax.abs() {
+                deltax = tv;
+            }
+            if tv.abs() > s.dvmax[im].abs() {
+                s.dvmax[im] = tv;
+                s.locdv[im] = (n + 1) as i32;
+            }
+            let mut tv = w.d[n];
+            tv -= alpha * w.q[n];
+            w.d[n] = tv;
+            if cl.iscl != 0 {
+                tv *= cl.rscale[n];
+            }
+            if tv.abs() > rmax.abs() {
+                rmax = tv;
+            }
+            if tv.abs() > s.rmax[im].abs() {
+                s.rmax[im] = tv;
+                s.locr[im] = (n + 1) as i32;
+            }
+            l2norm += tv * tv;
+        }
+        l2norm = l2norm.sqrt();
+
+        // history of this inner iteration
+        if s.nconv > 1 {
+            let k = (s.iter_cnt - 1) as usize;
+            s.alpha[k] = alpha;
+            s.itinner[k] = iiter;
+            for im in 0..nmod {
+                let at = im + k * s.ldconv;
+                s.convlocdv[at] = s.locdv[im];
+                s.convlocr[at] = s.locr[im];
+                s.convdvmax[at] = s.dvmax[im];
+                s.convrmax[at] = s.rmax[im];
+            }
+        }
+
+        let rcnvg = if matches!(cl.icnvgopt, 2..=4) {
+            l2norm
+        } else {
+            rmax
+        };
+        testcnvg(
+            cl.icnvgopt,
+            icnvg,
+            innerit,
+            deltax,
+            rcnvg,
+            cl.l2norm0,
+            cl.epfact,
+            cl.dvclose,
+            cl.rclose,
+        );
+        if rcnvg == DZERO {
+            *icnvg = 1;
+        }
+        if *icnvg != 0 || is_close(rho, rho0) {
+            break;
+        }
+        // recompute the residual every north iterations
+        if cl.north > 0 && (iiter + 1) % cl.north == 0 {
+            residual(a, x, b, w.d);
+        }
+        if rho == DZERO {
+            break;
+        }
+        rho0 = rho;
+    }
+    if *icnvg < 0 {
+        *icnvg = 0;
+    }
+    innerit
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The 2 x 2 system [[4, 1], [1, 3]].
+    fn matrix() -> (Vec<i32>, Vec<i32>, Vec<f64>) {
+        (vec![1, 3, 5], vec![1, 2, 2, 1], vec![4.0, 1.0, 3.0, 1.0])
+    }
+
+    #[test]
+    fn matrix_vector_product_and_residual() {
+        let (ia, ja, a) = matrix();
+        let m = Csr {
+            ia: &ia,
+            ja: &ja,
+            a: &a,
+        };
+        let mut y = [0.0; 2];
+        amux(&m, &[1.0, 2.0], &mut y);
+        assert_eq!(y, [6.0, 7.0]);
+        let mut d = [0.0; 2];
+        residual(&m, &[1.0, 2.0], &[6.0, 8.0], &mut d);
+        assert_eq!(d, [0.0, 1.0]);
+    }
+
+    #[test]
+    fn cg_solves_a_one_cell_system_in_one_iteration() {
+        // 2 x = 4; with no preconditioner z keeps the initial residual 4
+        let m = Csr {
+            ia: &[1, 2],
+            ja: &[1],
+            a: &[2.0],
+        };
+        let b = [4.0];
+        let mut x = [0.0];
+        let (mut d, mut p, mut q, mut z) = ([4.0], [0.0], [0.0], [4.0]);
+        let cl = Closure {
+            icnvgopt: 0,
+            north: 0,
+            iscl: 0,
+            rscale: &[],
+            hscale: &[],
+            dvclose: 1.0e-12,
+            rclose: 1.0e-12,
+            l2norm0: 4.0,
+            epfact: 1.0,
+        };
+        let (mut locdv, mut dvmax, mut locr, mut rmax) = ([0], [0.0], [0], [0.0]);
+        let mut s = Summary {
+            iter_cnt: 0,
+            nconv: 1,
+            convmodstart: &[1, 2],
+            locdv: &mut locdv,
+            dvmax: &mut dvmax,
+            locr: &mut locr,
+            rmax: &mut rmax,
+            itinner: &mut [],
+            ldconv: 1,
+            convlocdv: &mut [],
+            convdvmax: &mut [],
+            convlocr: &mut [],
+            convrmax: &mut [],
+            alpha: &mut [],
+        };
+        let w = CgWork {
+            d: &mut d,
+            p: &mut p,
+            q: &mut q,
+            z: &mut z,
+        };
+        let mut icnvg = 0;
+        let innerit = cg(
+            &mut icnvg,
+            10,
+            &m,
+            &Preconditioner::None,
+            &cl,
+            &mut x,
+            &b,
+            w,
+            &mut s,
+        );
+        assert_eq!((innerit, icnvg), (1, 1));
+        assert!((x[0] - 2.0).abs() < 1.0e-12);
+        assert_eq!((s.locdv[0], s.iter_cnt), (1, 1));
+    }
+}

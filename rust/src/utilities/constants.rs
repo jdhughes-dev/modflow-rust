@@ -14,6 +14,8 @@ pub const DEM8: f64 = 1.0e-8;
 pub const DEM14: f64 = 1.0e-14;
 /// machine precision, EPSILON(1.0_DP)
 pub const DPREC: f64 = f64::EPSILON;
+/// values closer than this, relative to their size, are the same
+pub const DSAME: f64 = 100.0 * DPREC;
 /// value stored where input was not given
 pub const DNODATA: f64 = 3.0e30;
 /// ratios of two conductivities between which their log mean is the
