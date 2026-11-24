@@ -29,8 +29,12 @@ src/Model/ModelUtilities/GwfStorageUtils.f90          46625e721da6d25a684d2b5906
 src/Model/ModelUtilities/Mover.f90                    6adc2cd2f8fb3b8b89e830cce265af5e6bae17ce  src/Model/ModelUtilities/Mover.f90
 src/Model/ModelUtilities/PackageMover.f90             ef0f8318fdcf69eb3dc9c29c4c48f33d31d872d8  src/Model/ModelUtilities/PackageMover.f90
 src/Model/ModelUtilities/TimeStepSelect.f90           8368b7b0e8a741388e4e629bc41a5455b3739690  src/Model/ModelUtilities/TimeStepSelect.f90
+src/Model/ModelUtilities/UzfCellGroup.f90             78ca8caafbfb4aa2dce1910f7f00ec18b8d62e76  src/Model/ModelUtilities/UzfCellGroup.f90
+src/Model/ModelUtilities/UzfEtUtil.f90                cb6cb868a6c0131c78ea25e0c68913f39d573732  rust/src/model/model_utilities/uzf_et_util.rs
 src/Model/ModelUtilities/Xt3dAlgorithm.f90            ffb55a2e651faec9701629437b1a196682fd9ce2  rust/src/model/model_utilities/xt3d_algorithm.rs
 src/Model/ModelUtilities/Xt3dInterface.f90            1e6fe407454f51b8ad70036a2ea2d552c0759edd  src/Model/ModelUtilities/Xt3dInterface.f90
+src/Model/ModelUtilities/submodules/uzf-et.f90        446178049845f82b0c39490a595c1825129efe9c  src/Model/ModelUtilities/submodules/uzf-et.f90
+src/Model/ModelUtilities/submodules/uzf-waves.f90     4e2c4a9431fb3ba1ffbe7f4bb0076fe77a83f660  src/Model/ModelUtilities/submodules/uzf-waves.f90
 src/Solution/LinearMethods/ImsLinear.f90              1216ff3f98fd377226334a08af3179d06024c197  src/Solution/LinearMethods/ImsLinear.f90
 src/Solution/LinearMethods/ImsLinearBase.f90          e5f53a9e509d1bde805fc09b22d6035597da4b79  rust/src/solution/linear_methods/ims_linear_base.rs
 src/Solution/LinearMethods/ImsLinearMisc.f90          742bcb797ae5b337a5a1069e5091ccb1a0b27157  rust/src/solution/numerical_solution.rs

@@ -127,8 +127,8 @@ against `bin/`.
    Done: the DIS, DISV, and DISU grids and their connections, IC, the STO
    default storage, NPF (with XT3D, which GWT dispersion and GWE conduction
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
-   the budget table and output control decisions, HFB, BUY, VSC, and the
-   water mover (see below).
+   the budget table and output control decisions, HFB, BUY, VSC, the
+   water mover, and the UZF unsaturated-zone cells (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -363,6 +363,18 @@ package provides and receives for the mover budget. The Fortran mover
 passes the elements of the provider and receiver arrays it points at, one
 mover at a time in its order, since movers that share a provider draw on
 it in turn. The exchange mover uses the same updates.
+
+UZF: `uzf_cell_group.rs` holds the unsaturated-zone cells of a UZF
+package and solves each cell for a time step: infiltration rejected near
+land surface, groundwater discharge to land, and the water passed to the
+water table or the cell below. The kinematic-wave routing is in
+`submodules/uzf_waves.rs` and the evapotranspiration from the unsaturated
+zone and the water table in `submodules/uzf_et.rs` and `uzf_et_util.rs`,
+as in the Fortran submodules. Waves keep their 1-based numbers, and the
+wave arrays the column-major layout of the Fortran. The Fortran cell group
+keeps its arrays in the memory manager and passes them on each call; the
+UZF package itself (input, the loop over cells, the convergence check, the
+budget, and observations) stays in Fortran.
 
 Budget and output control: `budget.rs` (in `rust/src/utilities/`) sums
 the inflows and outflows of each term, accumulates the volumes of a time

@@ -21,13 +21,19 @@ pub const DSECPERDY: f64 = 8.64e4;
 pub const DSECPERYR: f64 = 3.1557600e7;
 pub const DEM2: f64 = 1.0e-2;
 pub const DEM3: f64 = 1.0e-3;
+pub const DEM4: f64 = 1.0e-4;
 pub const DEM5: f64 = 1.0e-5;
 pub const DEM6: f64 = 1.0e-6;
+pub const DEM7: f64 = 1.0e-7;
 pub const DEM8: f64 = 1.0e-8;
+pub const DEM9: f64 = 1.0e-9;
 pub const DEM10: f64 = 1.0e-10;
+pub const DEM12: f64 = 1.0e-12;
 pub const DEM14: f64 = 1.0e-14;
+pub const DEM15: f64 = 1.0e-15;
 pub const DEM20: f64 = 1.0e-20;
 pub const DEM30: f64 = 1.0e-30;
+pub const DEP20: f64 = 1.0e20;
 /// machine precision, EPSILON(1.0_DP)
 pub const DPREC: f64 = f64::EPSILON;
 /// values closer than this, relative to their size, are the same
