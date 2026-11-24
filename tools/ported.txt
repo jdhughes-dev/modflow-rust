@@ -10,6 +10,7 @@ src/Model/GroundWaterFlow/gwf-chd.f90                 62d103b7224446eb8ee07a85dc
 src/Model/GroundWaterFlow/gwf-drn.f90                 b9ed8c65a98551ede235644cc109d7cbe085279a  src/Model/GroundWaterFlow/gwf-drn.f90
 src/Model/GroundWaterFlow/gwf-evt.f90                 aa3d033b1181433d0056b619ee1448e1175e0d3e  src/Model/GroundWaterFlow/gwf-evt.f90
 src/Model/GroundWaterFlow/gwf-ghb.f90                 48099df6ee2cb6836847f4e81833b6c8482e1156  src/Model/GroundWaterFlow/gwf-ghb.f90
+src/Model/GroundWaterFlow/gwf-hfb.f90                 2810ca66c8577d44798e9a34064813c3e8895d29  src/Model/GroundWaterFlow/gwf-hfb.f90
 src/Model/GroundWaterFlow/gwf-ic.f90                  efcff286620a6cdb653d1f9e4f90932400f3485e  src/Model/GroundWaterFlow/gwf-ic.f90
 src/Model/GroundWaterFlow/gwf-npf.f90                 1b2d01c4d13ce6a43cc2202a8cd4bb8d23cb81a8  src/Model/GroundWaterFlow/gwf-npf.f90
 src/Model/GroundWaterFlow/gwf-rch.f90                 a17dd7b80715efa4a8beaed3d9664c4b3c9dee61  src/Model/GroundWaterFlow/gwf-rch.f90

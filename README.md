@@ -127,7 +127,7 @@ against `bin/`.
    Done: the DIS, DISV, and DISU grids and their connections, IC, the STO
    default storage, NPF (with XT3D, which GWT dispersion and GWE conduction
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
-   and the budget table and output control decisions (see below).
+   the budget table and output control decisions, and HFB (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -329,6 +329,14 @@ and pass them in; they still read and check the input, report errors, and
 write the binary grid file. The connections of the DISV1D grid and the 2D
 grids of the surface water models are still built in Fortran. IC sets the
 starting values in `gwf_ic.rs`, for GWT and GWE too.
+
+HFB: `gwf_hfb.rs` combines the conductance of each connection with its
+barrier, in the saturated conductance for Newton-Raphson and confined
+cells and in the matrix for convertible cells, computes the barrier
+conductances the XT3D correction uses, recomputes the flow across each
+barrier, and finds the connection each barrier is on. The Fortran reads
+the barriers, reports errors, gets the viscosity ratios from VSC, and adds
+the terms to the matrix and the XT3D correction.
 
 Budget and output control: `budget.rs` (in `rust/src/utilities/`) sums
 the inflows and outflows of each term, accumulates the volumes of a time

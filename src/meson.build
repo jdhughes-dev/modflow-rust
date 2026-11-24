@@ -214,7 +214,7 @@ modflow_sources = files(
     'Model' / 'GroundWaterFlow' / 'gwf-drn.f90',
     'Model' / 'GroundWaterFlow' / 'gwf-evt.f90',
     'Model' / 'GroundWaterFlow' / 'gwf-ghb.f90',
-    upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-hfb.f90',
+    'Model' / 'GroundWaterFlow' / 'gwf-hfb.f90',
     'Model' / 'GroundWaterFlow' / 'gwf-ic.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-lak.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-maw.f90',
