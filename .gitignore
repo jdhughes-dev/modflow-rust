@@ -3,6 +3,7 @@
 /builddir*/
 /_builddir*/
 /.failed/
+/.parity-cache/
 *.mod
 
 # environments and caches
