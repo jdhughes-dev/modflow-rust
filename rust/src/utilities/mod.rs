@@ -7,4 +7,5 @@ pub mod guarded_div;
 pub mod h_geo_util;
 pub mod idm;
 pub mod memory;
+pub mod sin_cos;
 pub mod smoothing_functions;

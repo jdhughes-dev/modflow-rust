@@ -11,11 +11,12 @@ pub mod spdis;
 pub mod wetdry;
 
 use crate::model::model_utilities::gwf_conductance_utils::{hcond, vcond};
-use crate::utilities::constants::{C3D_STAGGERED, C3D_VERTICAL, DEM2, DZERO};
+use crate::utilities::constants::{C3D_STAGGERED, C3D_VERTICAL, DEM2, DONE, DZERO};
 use crate::utilities::h_geo_util::hyeff;
 use crate::utilities::smoothing_functions::{
     s_quadratic_saturation, s_quadratic_saturation_derivative,
 };
+use saturation::Cells;
 
 /// Upstream cell of a Newton-Raphson term: none (not formulated), n, or m.
 pub const UPSTREAM_NONE: i32 = 0;
@@ -319,6 +320,117 @@ impl Npf<'_> {
                     upstream[ipos] = UPSTREAM_M;
                 }
             }
+        }
+    }
+
+    /// Saturated conductance of each connection of `node` (calc_condsat):
+    /// full cells, or at the starting heads with THICKSTRT. With
+    /// `upper_only`, only the connections to higher-numbered cells.
+    pub fn calc_condsat(
+        &self,
+        node: usize,
+        upper_only: bool,
+        ithickstartflag: &[i32],
+        strt: &[f64],
+        condsat: &mut [f64],
+    ) {
+        let cells = Cells {
+            inewton: self.inewton,
+            satomega: self.satomega,
+            ibound: self.ibound,
+            icelltype: self.icelltype,
+            top: self.top,
+            bot: self.bot,
+        };
+        let satnode = cells.initial_sat(ithickstartflag, strt, node);
+        for ii in self.ia[node] as usize..(self.ia[node + 1] - 1) as usize {
+            let nbr = self.ja[ii] as usize - 1;
+            let jj = self.jas[ii] as usize - 1;
+            // n is the lower-numbered cell
+            let (n, m, satn, satm) = if nbr < node {
+                if upper_only {
+                    continue;
+                }
+                (
+                    nbr,
+                    node,
+                    cells.initial_sat(ithickstartflag, strt, nbr),
+                    satnode,
+                )
+            } else {
+                (
+                    node,
+                    nbr,
+                    satnode,
+                    cells.initial_sat(ithickstartflag, strt, nbr),
+                )
+            };
+            // the normals are kept at the position in the row of n
+            let ipos = if nbr < node {
+                self.isym[ii] as usize - 1
+            } else {
+                ii
+            };
+            let ihc = self.ihc[jj];
+            let hyn = self.hy_eff(n, ihc, self.normal_nm.get(ipos));
+            let hym = self.hy_eff(m, ihc, self.normal_mn.get(ipos));
+            let (topn, botn, topm, botm) = (self.top[n], self.bot[n], self.top[m], self.bot[m]);
+            let hn = if ithickstartflag[n] == 0 {
+                topn
+            } else {
+                strt[n]
+            };
+            let hm = if ithickstartflag[m] == 0 {
+                topm
+            } else {
+                strt[m]
+            };
+            condsat[jj] = if ihc == C3D_VERTICAL {
+                vcond(
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    1,
+                    DONE,
+                    botn,
+                    botm,
+                    hyn,
+                    hym,
+                    satn,
+                    satm,
+                    topn,
+                    topm,
+                    botn,
+                    botm,
+                    self.hwva[jj],
+                )
+            } else {
+                hcond(
+                    1,
+                    1,
+                    1,
+                    1,
+                    0,
+                    ihc,
+                    self.icellavg,
+                    DONE,
+                    hn,
+                    hm,
+                    satn,
+                    satm,
+                    hyn,
+                    hym,
+                    topn,
+                    topm,
+                    botn,
+                    botm,
+                    self.cl1[jj],
+                    self.cl2[jj],
+                    self.hwva[jj],
+                )
+            };
         }
     }
 }

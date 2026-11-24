@@ -2,6 +2,7 @@
 
 use crate::utilities::constants::{DONE, DZERO};
 use crate::utilities::guarded_div::guarded_div;
+use crate::utilities::sin_cos::sin_cos;
 
 /// Effective hydraulic conductivity in the direction of the unit vector
 /// (vg1, vg2, vg3), for a conductivity ellipsoid with principal values k11,
@@ -20,9 +21,9 @@ pub fn hyeff(
     vg3: f64,
     iavgmeth: i32,
 ) -> f64 {
-    let (s1, c1) = (ang1.sin(), ang1.cos());
-    let (s2, c2) = (ang2.sin(), ang2.cos());
-    let (s3, c3) = (ang3.sin(), ang3.cos());
+    let (s1, c1) = sin_cos(ang1);
+    let (s2, c2) = sin_cos(ang2);
+    let (s3, c3) = sin_cos(ang3);
     // rotation matrix, r[i][j] is the Fortran r(i+1, j+1)
     let r = [
         [c1 * c2, c1 * s2 * s3 - s1 * c3, -c1 * s2 * c3 - s1 * s3],

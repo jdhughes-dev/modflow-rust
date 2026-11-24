@@ -15,6 +15,8 @@ src/Model/GroundWaterFlow/gwf-wel.f90                 025e7327821a5f4601ed9cd39f
 src/Model/ModelUtilities/BoundaryPackage.f90          d0b1a15c8a7e3d63266940b2ed512615204ce4c5  src/Model/ModelUtilities/BoundaryPackage.f90
 src/Model/ModelUtilities/GwfConductanceUtils.f90      5b0e2b5b47a6c7a3e0826ffb4e5dae5c39a9ddcd  rust/src/model/model_utilities/gwf_conductance_utils.rs
 src/Model/ModelUtilities/GwfStorageUtils.f90          46625e721da6d25a684d2b5906131b24b71b1adc  rust/src/model/model_utilities/gwf_storage_utils.rs
+src/Model/ModelUtilities/Xt3dAlgorithm.f90            ffb55a2e651faec9701629437b1a196682fd9ce2  rust/src/model/model_utilities/xt3d_algorithm.rs
+src/Model/ModelUtilities/Xt3dInterface.f90            1e6fe407454f51b8ad70036a2ea2d552c0759edd  src/Model/ModelUtilities/Xt3dInterface.f90
 src/Solution/LinearMethods/ImsLinear.f90              1216ff3f98fd377226334a08af3179d06024c197  src/Solution/LinearMethods/ImsLinear.f90
 src/Solution/LinearMethods/ImsLinearBase.f90          e5f53a9e509d1bde805fc09b22d6035597da4b79  rust/src/solution/linear_methods/ims_linear_base.rs
 src/Solution/LinearMethods/ImsLinearMisc.f90          742bcb797ae5b337a5a1069e5091ccb1a0b27157  rust/src/solution/numerical_solution.rs

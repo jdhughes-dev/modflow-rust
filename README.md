@@ -124,9 +124,9 @@ against `bin/`.
    Fortran-allocated components.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
    boundary packages, OC and budget output, then the advanced packages.
-   Done: the STO default storage, NPF other than XT3D and the saturated
-   conductance, and the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and
-   flows (see below).
+   Done: the STO default storage, NPF (with XT3D, which GWT dispersion and
+   GWE conduction also use), and the CHD, WEL, DRN, RIV, GHB, RCH, and EVT
+   terms and flows (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -148,10 +148,20 @@ After the conversion is complete (the submodule is no longer needed):
    compatibility layer over a default instance for modflowapi and xmipy.
 9. Isolated memory: each simulation instance owns its memory manager store,
    with no process-wide state, so one `libmf6` can host several simulations.
+10. Idiomatic Rust: revisit the ported code for standard Rust approaches
+    that the line-by-line conversion did not use (iterators, enums for
+    option codes, `Result` for errors, ownership in place of index
+    bookkeeping), keeping it readable and abstracting only where it helps.
+    Each change must keep the outputs identical to the reference and pass
+    the checks.
+11. Plugins: evaluate letting users add packages or solvers without
+    rebuilding MODFLOW, by dynamically loaded libraries behind a C ABI or
+    by WebAssembly modules, and what interface a plugin package would need.
 
-Until then, Rust code keeps its state in structs passed explicitly rather than
-in globals, so steps 8 and 9 do not require reworking ported code. The
-Fortran-facing wrappers may hold the single instance the hybrid needs.
+Until steps 8 and 9, Rust code keeps its state in structs passed
+explicitly rather than in globals, so those steps do not require reworking
+ported code. The Fortran-facing wrappers may hold the single instance the
+hybrid needs.
 
 ## Verification
 
@@ -330,8 +340,23 @@ discharge (`spdis.rs`) are computed in Rust too. The Fortran reports the
 cells that wet and dry, in the order Rust returns them. The specific
 discharge needs the length and horizontal normal of each connection, which
 depend on the grid type, so the Fortran computes them on the first call and
-passes them in. XT3D and the saturated conductance (`calc_condsat`, run at
-setup and when K changes) are still Fortran.
+passes them in. The saturated conductance (`calc_condsat`, run at setup and
+when K changes) uses the same normals.
+
+XT3D: `xt3d_algorithm.rs` and `xt3d_interface.rs` compute the XT3D terms of
+NPF, of HFB barriers, and of GWT dispersion and GWE conduction. Each matrix
+term is recorded, in the Fortran order, in a buffer the Fortran adds to the
+solution matrix; the kernels stop when the buffer is full and the Fortran
+calls them again from the next cell. The unit vector to each neighbor and
+the face normal come from the grid, so the Fortran fills them for each
+position, the vectors before each call when they depend on the saturation.
+The library `matmul` gfortran calls in `tranvc` fuses its multiply-adds, so
+those sums use `mul_add`; the other products, including the rotation of the
+conductivity tensor, are not fused. Both were checked against the upstream
+Fortran on random cells. The rotation needs the sine and cosine of each
+angle, which gfortran on macOS computes with one call to `cexp`; its sine
+sometimes differs from `sin` in the last bit, so `sin_cos.rs` calls `cexp`
+too (and `hyeff` uses it).
 
 Boundary packages: `boundary_package.rs` computes the flow between each
 boundary and its cell (`bnd_cq_simrate`) and the part sent to the mover

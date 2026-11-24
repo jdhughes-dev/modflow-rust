@@ -3,3 +3,5 @@
 pub mod boundary_package;
 pub mod gwf_conductance_utils;
 pub mod gwf_storage_utils;
+pub mod xt3d_algorithm;
+pub mod xt3d_interface;

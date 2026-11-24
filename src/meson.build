@@ -306,7 +306,7 @@ modflow_sources = files(
     upstream_src / 'Model' / 'ModelUtilities' / 'UzfEtUtil.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'VectorInterpolation.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'Xt3dAlgorithm.f90',
-    upstream_src / 'Model' / 'ModelUtilities' / 'Xt3dInterface.f90',
+    'Model' / 'ModelUtilities' / 'Xt3dInterface.f90',
     upstream_src / 'Model' / 'TransportModel' / 'Gradient' / 'CachedGradient.f90',
     upstream_src / 'Model' / 'TransportModel' / 'Gradient' / 'IGradient.f90',
     upstream_src / 'Model' / 'TransportModel' / 'Gradient' / 'LeastSquaresGradient.f90',

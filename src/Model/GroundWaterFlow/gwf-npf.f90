@@ -159,7 +159,6 @@ module GwfNpfModule
     procedure, private :: cell_args
     procedure, private :: wetdry_args
     procedure, private :: calc_condsat
-    procedure, private :: calc_initial_sat
     procedure, private :: prepare_edge_lookup
     procedure :: highest_cell_saturation
   end type
@@ -374,6 +373,15 @@ module GwfNpfModule
       real(c_double), dimension(*), intent(in) :: hnew
       real(c_double), dimension(*), intent(inout) :: flowja
     end subroutine gwf_npf_cq
+    subroutine gwf_npf_condsat(args, node, upper_only, ithickstartflag, strt, &
+                               condsat) bind(C, name='gwf_npf_condsat')
+      import :: NpfArgsType, c_int, c_double
+      type(NpfArgsType), intent(in) :: args
+      integer(c_int), value :: node, upper_only
+      integer(c_int), dimension(*), intent(in) :: ithickstartflag
+      real(c_double), dimension(*), intent(in) :: strt
+      real(c_double), dimension(*), intent(inout) :: condsat
+    end subroutine gwf_npf_condsat
   end interface
 
   type, extends(GwfNpfFormulationType) :: DefaultFlowFormulationType
@@ -2315,108 +2323,26 @@ contains
     integer(I4B), intent(in) :: node
     logical, intent(in) :: upperOnly
     ! -- local variables
-    integer(I4B) :: ii, m, n, ihc, jj
-    real(DP) :: topm, topn, topnode, botm, botn, botnode, satm, satn, satnode
-    real(DP) :: hyn, hym, hn, hm, fawidth, csat
+    type(NpfArgsType) :: args
+    integer(c_int) :: iupper
     !
-    satnode = this%calc_initial_sat(node)
-    !
-    topnode = this%dis%top(node)
-    botnode = this%dis%bot(node)
-    !
-    ! -- Go through the connecting cells
-    do ii = this%dis%con%ia(node) + 1, this%dis%con%ia(node + 1) - 1
-      !
-      ! -- Set the m cell number and cycle if lower triangle connection and
-      ! -- we're not updating both upper and lower matrix parts for this node
-      m = this%dis%con%ja(ii)
-      jj = this%dis%con%jas(ii)
-      if (m < node) then
-        if (upperOnly) cycle
-        ! m => node, n => neighbour
-        n = m
-        m = node
-        topm = topnode
-        botm = botnode
-        satm = satnode
-        topn = this%dis%top(n)
-        botn = this%dis%bot(n)
-        satn = this%calc_initial_sat(n)
-      else
-        ! n => node, m => neighbour
-        n = node
-        topn = topnode
-        botn = botnode
-        satn = satnode
-        topm = this%dis%top(m)
-        botm = this%dis%bot(m)
-        satm = this%calc_initial_sat(m)
-      end if
-      !
-      ihc = this%dis%con%ihc(jj)
-      hyn = this%hy_eff(n, m, ihc, ipos=ii)
-      hym = this%hy_eff(m, n, ihc, ipos=ii)
-      if (this%ithickstartflag(n) == 0) then
-        hn = topn
-      else
-        hn = this%ic%strt(n)
-      end if
-      if (this%ithickstartflag(m) == 0) then
-        hm = topm
-      else
-        hm = this%ic%strt(m)
-      end if
-      !
-      ! -- Calculate conductance depending on whether connection is
-      !    vertical (0), horizontal (1), or staggered horizontal (2)
-      if (ihc == C3D_VERTICAL) then
-        !
-        ! -- Vertical conductance for fully saturated conditions
-        csat = vcond(1, 1, 1, 1, 0, 1, 1, DONE, &
-                     botn, botm, &
-                     hyn, hym, &
-                     satn, satm, &
-                     topn, topm, &
-                     botn, botm, &
-                     this%dis%con%hwva(jj))
-      else
-        !
-        ! -- Horizontal conductance for fully saturated conditions
-        fawidth = this%dis%con%hwva(jj)
-        csat = hcond(1, 1, 1, 1, 0, &
-                     ihc, &
-                     this%icellavg, &
-                     DONE, &
-                     hn, hm, satn, satm, hyn, hym, &
-                     topn, topm, &
-                     botn, botm, &
-                     this%dis%con%cl1(jj), &
-                     this%dis%con%cl2(jj), &
-                     fawidth)
-      end if
-      this%condsat(jj) = csat
-    end do
-  end subroutine calc_condsat
-
-  !> @brief Calculate initial saturation for the given node
-  !!
-  !! Calculate saturation as a fraction of thickness for the given node, used
-  !! for saturated conductance calculations: full thickness by default (1.0) or
-  !! saturation based on initial conditions if the THICKSTRT option is used.
-  !!
-  !<
-  function calc_initial_sat(this, n) result(satn)
-    ! -- dummy variables
-    class(GwfNpfType) :: this
-    integer(I4B), intent(in) :: n
-    ! -- Return
-    real(DP) :: satn
-    !
-    satn = DONE
-    if (this%ibound(n) /= 0 .and. this%ithickstartflag(n) /= 0) then
-      call this%thksat(n, this%ic%strt(n), satn)
+    iupper = 0
+    if (upperOnly) iupper = 1
+    select type (form => this%default_form)
+    type is (DefaultFlowFormulationType)
+      if (.not. allocated(form%cond)) call form%rs_setup()
+      args = form%rs_args()
+    end select
+    ! -- starting heads are read only for THICKSTRT cells; an interface
+    !    model has none and no initial conditions
+    if (associated(this%ic)) then
+      call gwf_npf_condsat(args, node, iupper, this%ithickstartflag, &
+                           this%ic%strt, this%condsat)
+    else
+      call gwf_npf_condsat(args, node, iupper, this%ithickstartflag, &
+                           this%dis%top, this%condsat)
     end if
-  end function calc_initial_sat
+  end subroutine calc_condsat
 
   !> @brief Perform wetting and drying
   !<

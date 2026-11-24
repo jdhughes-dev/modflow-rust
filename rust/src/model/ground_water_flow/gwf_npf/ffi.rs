@@ -105,7 +105,7 @@ unsafe fn npf(a: &NpfArgs) -> Npf<'_> {
             mask: from_raw_parts(a.mask, nja),
             iformulation: from_raw_parts(a.iformulation, nja),
             ihc: from_raw_parts(a.ihc, njas),
-            condsat: from_raw_parts(a.condsat, njas),
+            condsat: values(a.condsat, njas),
             cl1: from_raw_parts(a.cl1, njas),
             cl2: from_raw_parts(a.cl2, njas),
             hwva: from_raw_parts(a.hwva, njas),
@@ -169,6 +169,36 @@ pub unsafe extern "C" fn gwf_npf_cq(args: *const NpfArgs, hnew: *const f64, flow
         let nodes = a.nodes.max(0) as usize;
         let nja = a.nja.max(0) as usize;
         npf(a).cq(from_raw_parts(hnew, nodes), from_raw_parts_mut(flowja, nja));
+    }
+}
+
+/// Saturated conductance of each connection of cell `node` (1-based), or
+/// of those to higher cells when `upper_only` is set. The conductances of
+/// `args` are not read.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_npf_condsat(
+    args: *const NpfArgs,
+    node: i32,
+    upper_only: i32,
+    ithickstartflag: *const i32,
+    strt: *const f64,
+    condsat: *mut f64,
+) {
+    unsafe {
+        let a = &*args;
+        let nodes = a.nodes.max(0) as usize;
+        // condsat is written here, so it is not also read through args
+        let b = NpfArgs {
+            condsat: std::ptr::null(),
+            ..*a
+        };
+        npf(&b).calc_condsat(
+            (node - 1) as usize,
+            upper_only != 0,
+            from_raw_parts(ithickstartflag, nodes),
+            from_raw_parts(strt, nodes),
+            from_raw_parts_mut(condsat, a.njas.max(0) as usize),
+        );
     }
 }
 
