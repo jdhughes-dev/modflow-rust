@@ -1,6 +1,9 @@
 //! Utilities shared by the models (modflow6/src/Model/ModelUtilities).
 
 pub mod boundary_package;
+pub mod connections;
+pub mod discretization_base;
+pub mod disv_geom;
 pub mod gwf_conductance_utils;
 pub mod gwf_storage_utils;
 pub mod xt3d_algorithm;

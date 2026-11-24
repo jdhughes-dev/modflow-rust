@@ -9,6 +9,8 @@ pub const DTHREE: f64 = 3.0;
 pub const DFOUR: f64 = 4.0;
 pub const DSIX: f64 = 6.0;
 pub const DSIXTY: f64 = 60.0;
+/// 4 atan(1)
+pub const DPI: f64 = std::f64::consts::PI;
 /// seconds per hour, hours per day, days per year, seconds per day, and
 /// seconds per year (tdis)
 pub const DSECPERHR: f64 = 3.6e3;

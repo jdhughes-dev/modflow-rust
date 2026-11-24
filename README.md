@@ -124,9 +124,10 @@ against `bin/`.
    Fortran-allocated components.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
    boundary packages, OC and budget output, then the advanced packages.
-   Done: the STO default storage, NPF (with XT3D, which GWT dispersion and
-   GWE conduction also use), and the CHD, WEL, DRN, RIV, GHB, RCH, and EVT
-   terms and flows (see below).
+   Done: the DIS, DISV, and DISU grids and their connections, IC, the STO
+   default storage, NPF (with XT3D, which GWT dispersion and GWE conduction
+   also use), and the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows
+   (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -314,6 +315,20 @@ the right-hand side and flows itself, in the order the Fortran added to
 them, and returns the matrix terms for the Fortran to add to the solution
 matrix, so IMS and PETSc are unchanged. Additions to one value keep their
 Fortran order, since a different order changes the last bit.
+
+Discretization: `dis.rs`, `disv.rs`, and `disu.rs` (in
+`rust/src/model/discretization/`) fill the reduced and user node numbers
+from IDOMAIN and the top, bottom, area, and center of each cell, and
+compute the unit normal of the face between two connected cells and the
+vector between their centers. `connections.rs` builds the
+connections of each grid type and their symmetric arrays (for DISV, from
+the edges cells share, with `disv_geom.rs`), and `discretization_base.rs`
+finds the highest active or saturated cell below a cell and the volume of
+water in a cell. The Fortran types keep the arrays in the memory manager
+and pass them in; they still read and check the input, report errors, and
+write the binary grid file. The connections of the DISV1D grid and the 2D
+grids of the surface water models are still built in Fortran. IC sets the
+starting values in `gwf_ic.rs`, for GWT and GWE too.
 
 STO: `gwf_sto.rs` computes the default storage terms (formulate,
 Newton-Raphson, and flows) with the specific storage and specific yield
