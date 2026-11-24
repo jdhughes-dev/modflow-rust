@@ -13,7 +13,7 @@ module DisuModule
   use SimVariablesModule, only: errmsg, idm_context
   use MessageModule, only: write_message_counter
   use BaseDisModule, only: DisBaseType, GridArgsType, dis_rs_anglex_normal, &
-                           dis_rs_node_maps
+                           dis_rs_node_maps, dis_rs_to_user
   use MemoryManagerModule, only: mem_allocate, mem_deallocate, &
                                  mem_reallocate, mem_setptr
   use MemoryManagerExtModule, only: mem_set_value, memorystore_remove, &
@@ -1779,7 +1779,6 @@ contains
     integer(I4B) :: nrow
     integer(I4B) :: ncol
     integer(I4B) :: nval
-    integer(I4B) :: nodeu, noder
     integer(I4B) :: istart, istop
     real(DP), dimension(:), pointer, contiguous :: dtemp
     ! -- formats
@@ -1797,14 +1796,8 @@ contains
     if (this%nodes < this%nodesuser) then
       nval = this%nodes
       dtemp => this%dbuff
-      do nodeu = 1, this%nodesuser
-        noder = this%get_nodenumber(nodeu, 0)
-        if (noder <= 0) then
-          dtemp(nodeu) = dinact
-          cycle
-        end if
-        dtemp(nodeu) = darray(noder)
-      end do
+      call dis_rs_to_user(this%nodesuser, this%nodes, this%nodereduced, &
+                          darray, dinact, dtemp)
     else
       nval = this%nodes
       dtemp => darray

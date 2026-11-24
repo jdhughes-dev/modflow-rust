@@ -29,7 +29,7 @@ module BaseDisModule
   public :: dis_transform_xy
   public :: GridArgsType
   public :: rs_iptr, rs_dptr
-  public :: dis_rs_anglex_normal, dis_rs_node_maps
+  public :: dis_rs_anglex_normal, dis_rs_node_maps, dis_rs_to_user
 
   !> @brief Grid arrays passed to the Rust discretization kernels
   type, bind(C) :: GridArgsType
@@ -77,6 +77,15 @@ module BaseDisModule
       integer(c_int), dimension(*), intent(in) :: idomain
       integer(c_int), dimension(*), intent(inout) :: nodereduced, nodeuser
     end subroutine dis_rs_node_maps
+    subroutine dis_rs_to_user(nodesuser, nodes, nodereduced, darray, dinact, &
+                              dtemp) bind(C, name='dis_rs_to_user')
+      import :: c_int, c_double
+      integer(c_int), value :: nodesuser, nodes
+      integer(c_int), dimension(*), intent(in) :: nodereduced
+      real(c_double), dimension(*), intent(in) :: darray
+      real(c_double), value :: dinact
+      real(c_double), dimension(*), intent(inout) :: dtemp
+    end subroutine dis_rs_to_user
   end interface
 
   type :: DisBaseType

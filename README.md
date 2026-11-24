@@ -126,8 +126,8 @@ against `bin/`.
    boundary packages, OC and budget output, then the advanced packages.
    Done: the DIS, DISV, and DISU grids and their connections, IC, the STO
    default storage, NPF (with XT3D, which GWT dispersion and GWE conduction
-   also use), and the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows
-   (see below).
+   also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
+   and the budget table and output control decisions (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -329,6 +329,19 @@ and pass them in; they still read and check the input, report errors, and
 write the binary grid file. The connections of the DISV1D grid and the 2D
 grids of the surface water models are still built in Fortran. IC sets the
 starting values in `gwf_ic.rs`, for GWT and GWE too.
+
+Budget and output control: `budget.rs` (in `rust/src/utilities/`) sums
+the inflows and outflows of each term, accumulates the volumes of a time
+step, and writes the lines of the budget table and the budget CSV file,
+with the gfortran F, ES, G0, and I edit descriptors reproduced in
+`fortran_format.rs` (checked against gfortran on 300,000 values, ties and
+overflowing fields included). `time_step_select.rs` decides whether a time
+step is printed or saved, and `discretization_base.rs` expands a reduced
+grid to its user cells for saving. The Fortran writes the lines and the
+binary records to its units, and the unformatted binary writers of
+`InputOutput.f90`, which only write their arguments, stay Fortran until
+step 6 moves the units to Rust. Arrays printed with a user format are still
+written by the Fortran.
 
 STO: `gwf_sto.rs` computes the default storage terms (formulate,
 Newton-Raphson, and flows) with the specific storage and specific yield

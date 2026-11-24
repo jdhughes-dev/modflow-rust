@@ -10,7 +10,7 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{Grid, fill_node_maps};
+use super::{Grid, fill_node_maps, to_user};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 
 #[repr(C)]
@@ -150,6 +150,27 @@ pub unsafe extern "C" fn dis_rs_node_maps(
             values(idomain, size(nodesuser)),
             values_mut(nodereduced, size(nodesuser)),
             values_mut(nodeuser, size(nodes)),
+        );
+    }
+}
+
+/// Values of each user cell from the values of each of the `nodes` cells.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn dis_rs_to_user(
+    nodesuser: i32,
+    nodes: i32,
+    nodereduced: *const i32,
+    darray: *const f64,
+    dinact: f64,
+    dtemp: *mut f64,
+) {
+    let nodesuser = size(nodesuser);
+    unsafe {
+        to_user(
+            values(nodereduced, nodesuser),
+            values(darray, size(nodes)),
+            dinact,
+            values_mut(dtemp, nodesuser),
         );
     }
 }

@@ -136,6 +136,18 @@ pub fn fill_node_maps(idomain: &[i32], nodereduced: &mut [i32], nodeuser: &mut [
     }
 }
 
+/// Values of each user cell from the values of each cell: `dinact` for a
+/// cell that is not in the grid (record_array).
+pub fn to_user(nodereduced: &[i32], darray: &[f64], dinact: f64, dtemp: &mut [f64]) {
+    for (t, &nr) in dtemp.iter_mut().zip(nodereduced) {
+        *t = if nr <= 0 {
+            dinact
+        } else {
+            darray[nr as usize - 1]
+        };
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

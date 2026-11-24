@@ -6,7 +6,7 @@ module DisvModule
   use ConstantsModule, only: LINELENGTH, LENMEMPATH, LENVARNAME, &
                              DZERO, DONE, DHALF
   use BaseDisModule, only: DisBaseType, GridArgsType, dis_rs_anglex_normal, &
-                           dis_rs_node_maps
+                           dis_rs_node_maps, dis_rs_to_user
   use GeomUtilModule, only: get_node, get_ijk, get_jk
   use InputOutputModule, only: URWORD, ulasav, &
                                ulaprufw, ubdsv1, ubdsv06, getunit, openfile
@@ -1638,7 +1638,6 @@ contains
     integer(I4B) :: nrow
     integer(I4B) :: ncol
     integer(I4B) :: nval
-    integer(I4B) :: nodeu, noder
     integer(I4B) :: istart, istop
     real(DP), dimension(:), pointer, contiguous :: dtemp
     ! -- formats
@@ -1656,14 +1655,8 @@ contains
     if (this%nodes < this%nodesuser) then
       nval = this%nodes
       dtemp => this%dbuff
-      do nodeu = 1, this%nodesuser
-        noder = this%get_nodenumber(nodeu, 0)
-        if (noder <= 0) then
-          dtemp(nodeu) = dinact
-          cycle
-        end if
-        dtemp(nodeu) = darray(noder)
-      end do
+      call dis_rs_to_user(this%nodesuser, this%nodes, this%nodereduced, &
+                          darray, dinact, dtemp)
     else
       nval = this%nodes
       dtemp => darray

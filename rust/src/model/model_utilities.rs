@@ -6,5 +6,6 @@ pub mod discretization_base;
 pub mod disv_geom;
 pub mod gwf_conductance_utils;
 pub mod gwf_storage_utils;
+pub mod time_step_select;
 pub mod xt3d_algorithm;
 pub mod xt3d_interface;
