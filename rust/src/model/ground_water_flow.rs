@@ -1,5 +1,6 @@
 //! Groundwater flow model (modflow6/src/Model/GroundWaterFlow).
 
+pub mod gwf_buy;
 pub mod gwf_chd;
 pub mod gwf_drn;
 pub mod gwf_evt;
@@ -10,4 +11,5 @@ pub mod gwf_npf;
 pub mod gwf_rch;
 pub mod gwf_riv;
 pub mod gwf_sto;
+pub mod gwf_vsc;
 pub mod gwf_wel;

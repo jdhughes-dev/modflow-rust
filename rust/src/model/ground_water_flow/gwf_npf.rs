@@ -132,7 +132,7 @@ impl Npf<'_> {
 
     /// Saturations of n and m in the cell with the higher bottom, when the
     /// bottoms differ by at least 0.01 (highest_cell_saturation).
-    fn highest_cell_saturation(&self, n: usize, m: usize, hn: f64, hm: f64) -> (f64, f64) {
+    pub fn highest_cell_saturation(&self, n: usize, m: usize, hn: f64, hm: f64) -> (f64, f64) {
         let (botn, botm) = (self.bot[n], self.bot[m]);
         let ihdbot = if botm > botn { m } else { n };
         if (botm - botn).abs() >= DEM2 {
@@ -148,7 +148,7 @@ impl Npf<'_> {
     }
 
     /// Conductance between n and m at position ipos for heads hn and hm.
-    fn conductance(&self, n: usize, m: usize, ipos: usize, hn: f64, hm: f64) -> f64 {
+    pub fn conductance(&self, n: usize, m: usize, ipos: usize, hn: f64, hm: f64) -> f64 {
         let ijas = (self.jas[ipos] - 1) as usize;
         let ihc = self.ihc[ijas];
         let hyn = self.hy_eff(n, ihc, self.normal_nm.get(ipos));

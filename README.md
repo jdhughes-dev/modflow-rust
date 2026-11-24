@@ -127,7 +127,8 @@ against `bin/`.
    Done: the DIS, DISV, and DISU grids and their connections, IC, the STO
    default storage, NPF (with XT3D, which GWT dispersion and GWE conduction
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
-   the budget table and output control decisions, and HFB (see below).
+   the budget table and output control decisions, HFB, BUY, and VSC (see
+   below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -337,6 +338,23 @@ conductances the XT3D correction uses, recomputes the flow across each
 barrier, and finds the connection each barrier is on. The Fortran reads
 the barriers, reports errors, gets the viscosity ratios from VSC, and adds
 the terms to the matrix and the XT3D correction.
+
+BUY: `gwf_buy.rs` computes the density of each cell, the buoyancy terms
+of each connection for each formulation (with their Newton-Raphson terms
+and the correction to the NPF conductance when the upstream cell of the
+total flow differs from that of the head difference), the buoyancy flows,
+and the density terms of the GHB, RIV, DRN, LAK, SFR, and MAW boundaries.
+It uses the conductance of `gwf_npf.rs`; since NPF keeps the connection
+normals of the upper connections only, BUY computes those of every
+connection, in both directions, once. The matrix terms come back as a list
+of additions, in the order the Fortran made them, which the Fortran adds to
+the solution matrix.
+
+VSC: `gwf_vsc.rs` computes the viscosity of each cell and boundary, the
+viscosity ratios of the boundaries and of the flow between two cells, and
+the conductivities NPF uses with them. The Fortran of both packages reads
+the input, finds the auxiliary columns of each boundary package, and
+points at the concentrations of the transport models.
 
 Budget and output control: `budget.rs` (in `rust/src/utilities/`) sums
 the inflows and outflows of each term, accumulates the volumes of a time

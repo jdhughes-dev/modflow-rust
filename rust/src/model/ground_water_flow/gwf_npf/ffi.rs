@@ -69,7 +69,7 @@ unsafe fn values<'a, T>(p: *const T, n: usize) -> &'a [T] {
     }
 }
 
-unsafe fn npf(a: &NpfArgs) -> Npf<'_> {
+pub unsafe fn npf(a: &NpfArgs) -> Npf<'_> {
     let nodes = a.nodes.max(0) as usize;
     let nja = a.nja.max(0) as usize;
     let njas = a.njas.max(0) as usize;

@@ -1,0 +1,266 @@
+//! C entry points for GwfBuyModule.
+//!
+//! # Safety
+//! `npf` describes the NPF package (see NpfArgs); `dense`, `elev`, `hnew`,
+//! and `rhs` hold a value for each cell, `flowja` for each connection, and
+//! `pos` and `val` `cap` values. BndArgs describes the boundaries of a
+//! package: `nodelist` holds `nbound` values, `auxvar` `naux` for each,
+//! `locconc`, `drhodc`, and `crhoref` `nrhospecies`, and the boundary
+//! arrays passed with it `nbound` (`denseterms` three for each).
+
+// the safety contract is the module's, not each function's
+#![allow(clippy::missing_safety_doc)]
+#![allow(clippy::too_many_arguments)]
+
+use super::{Bounds, Buy, Eos, MatrixAdd, add_species, calcelev, cf_adv, cf_drn, cf_ghb, cf_riv};
+use crate::model::ground_water_flow::gwf_npf::ffi::{NpfArgs, npf};
+use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
+use crate::model::model_utilities::discretization_base::ffi::size;
+
+/// Add one species' change in density to the density of each cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn buy_rs_add_species(
+    nodes: i32,
+    drhodc: f64,
+    crhoref: f64,
+    conc: *const f64,
+    icbund: *const i32,
+    dense: *mut f64,
+) {
+    let n = size(nodes);
+    unsafe {
+        add_species(
+            drhodc,
+            crhoref,
+            values(conc, n),
+            values(icbund, n),
+            values_mut(dense, n),
+        );
+    }
+}
+
+/// Elevation of the middle of the saturated part of each cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn buy_rs_calcelev(
+    nodes: i32,
+    top: *const f64,
+    bot: *const f64,
+    sat: *const f64,
+    elev: *mut f64,
+) {
+    let n = size(nodes);
+    unsafe {
+        calcelev(
+            values(top, n),
+            values(bot, n),
+            values(sat, n),
+            values_mut(elev, n),
+        )
+    }
+}
+
+/// Copy the matrix additions to `pos` and `val` if they fit, and return
+/// their number.
+unsafe fn put(adds: &[MatrixAdd], cap: i32, pos: *mut i32, val: *mut f64) -> i32 {
+    if adds.len() <= size(cap) {
+        unsafe {
+            let p = values_mut(pos, adds.len());
+            let v = values_mut(val, adds.len());
+            for (k, &(i, x)) in adds.iter().enumerate() {
+                p[k] = i;
+                v[k] = x;
+            }
+        }
+    }
+    adds.len() as i32
+}
+
+/// Buoyancy terms of each connection: update `rhs` and return the matrix
+/// additions (Newton-Raphson terms if `newton` is 1).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn buy_rs_fc(
+    npfargs: *const NpfArgs,
+    newton: i32,
+    iform: i32,
+    ireadelev: i32,
+    denseref: f64,
+    dense: *const f64,
+    elev: *const f64,
+    hnew: *const f64,
+    rhs: *mut f64,
+    cap: i32,
+    pos: *mut i32,
+    val: *mut f64,
+) -> i32 {
+    unsafe {
+        let p = npf(&*npfargs);
+        let nodes = p.ibound.len();
+        let b = Buy {
+            iform,
+            ireadelev,
+            denseref,
+            dense: values(dense, nodes),
+            elev: values(elev, nodes),
+            npf: &p,
+        };
+        let mut adds = Vec::new();
+        let (h, r) = (values(hnew, nodes), values_mut(rhs, nodes));
+        if newton != 0 {
+            b.fn_(h, r, &mut adds);
+        } else {
+            b.fc(h, r, &mut adds);
+        }
+        put(&adds, cap, pos, val)
+    }
+}
+
+/// Add the buoyancy flow of each connection to the flows.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn buy_rs_cq(
+    npfargs: *const NpfArgs,
+    iform: i32,
+    ireadelev: i32,
+    denseref: f64,
+    dense: *const f64,
+    elev: *const f64,
+    hnew: *const f64,
+    flowja: *mut f64,
+) {
+    unsafe {
+        let p = npf(&*npfargs);
+        let nodes = p.ibound.len();
+        let b = Buy {
+            iform,
+            ireadelev,
+            denseref,
+            dense: values(dense, nodes),
+            elev: values(elev, nodes),
+            npf: &p,
+        };
+        b.cq(values(hnew, nodes), values_mut(flowja, p.ja.len()));
+    }
+}
+
+/// Boundaries of a package and the equation of state, as the Fortran
+/// passes them.
+#[repr(C)]
+pub struct BndArgs {
+    nodes: i32,
+    nbound: i32,
+    naux: i32,
+    nrhospecies: i32,
+    locdense: i32,
+    locelev: i32,
+    denseref: f64,
+    nodelist: *const i32,
+    ibound: *const i32,
+    auxvar: *const f64,
+    locconc: *const i32,
+    drhodc: *const f64,
+    crhoref: *const f64,
+    dense: *const f64,
+    elev: *const f64,
+}
+
+unsafe fn eos(a: &BndArgs) -> Eos<'_> {
+    let (nodes, ns) = (size(a.nodes), size(a.nrhospecies));
+    unsafe {
+        Eos {
+            denseref: a.denseref,
+            drhodc: values(a.drhodc, ns),
+            crhoref: values(a.crhoref, ns),
+            dense: values(a.dense, nodes),
+            elev: values(a.elev, nodes),
+        }
+    }
+}
+
+unsafe fn bounds(a: &BndArgs) -> Bounds<'_> {
+    let (nb, naux) = (size(a.nbound), size(a.naux));
+    unsafe {
+        Bounds {
+            nodelist: values(a.nodelist, nb),
+            ibound: values(a.ibound, size(a.nodes)),
+            auxvar: values(a.auxvar, naux * nb),
+            naux,
+            locdense: size(a.locdense),
+            locconc: values(a.locconc, size(a.nrhospecies)),
+        }
+    }
+}
+
+/// Correct the terms of each general-head boundary for density.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn buy_rs_cf_ghb(
+    args: *const BndArgs,
+    bhead: *const f64,
+    cond: *const f64,
+    hcof: *mut f64,
+    rhs: *mut f64,
+) {
+    unsafe {
+        let a = &*args;
+        let nb = size(a.nbound);
+        cf_ghb(
+            &eos(a),
+            &bounds(a),
+            size(a.locelev),
+            values(bhead, nb),
+            values(cond, nb),
+            values_mut(hcof, nb),
+            values_mut(rhs, nb),
+        );
+    }
+}
+
+/// Correct the terms of each river reach for density.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn buy_rs_cf_riv(
+    args: *const BndArgs,
+    hnew: *const f64,
+    stage: *const f64,
+    rbot: *const f64,
+    cond: *const f64,
+    hcof: *mut f64,
+    rhs: *mut f64,
+) {
+    unsafe {
+        let a = &*args;
+        let nb = size(a.nbound);
+        cf_riv(
+            &eos(a),
+            &bounds(a),
+            size(a.locelev),
+            values(hnew, size(a.nodes)),
+            values(stage, nb),
+            values(rbot, nb),
+            values(cond, nb),
+            values_mut(hcof, nb),
+            values_mut(rhs, nb),
+        );
+    }
+}
+
+/// Scale the terms of each drain by the relative density of its cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn buy_rs_cf_drn(args: *const BndArgs, hcof: *mut f64, rhs: *mut f64) {
+    unsafe {
+        let a = &*args;
+        let nb = size(a.nbound);
+        cf_drn(
+            &eos(a),
+            &bounds(a),
+            values_mut(hcof, nb),
+            values_mut(rhs, nb),
+        );
+    }
+}
+
+/// Density terms of each LAK, SFR, or MAW boundary.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn buy_rs_cf_adv(args: *const BndArgs, denseterms: *mut [f64; 3]) {
+    unsafe {
+        let a = &*args;
+        cf_adv(&eos(a), &bounds(a), values_mut(denseterms, size(a.nbound)));
+    }
+}

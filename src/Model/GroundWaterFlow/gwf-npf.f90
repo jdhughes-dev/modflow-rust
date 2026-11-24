@@ -35,6 +35,7 @@ module GwfNpfModule
   private
   public :: GwfNpfType
   public :: npf_cr
+  public :: NpfArgsType
 
   type, extends(NumericalPackageType) :: GwfNpfType
 
@@ -135,6 +136,7 @@ module GwfNpfModule
     procedure :: allocate_scalars
     procedure :: rewet_check
     procedure :: hy_eff
+    procedure :: rs_npf_args
     procedure :: calc_spdis
     procedure :: sav_spdis
     procedure :: sav_sat
@@ -2521,6 +2523,18 @@ contains
       ncnvrt = 0
     end if
   end subroutine sgwf_npf_wdmsg
+
+  !> @brief Options and arrays of the default formulation for Rust kernels
+  !<
+  function rs_npf_args(this) result(args)
+    class(GwfNpfType) :: this
+    type(NpfArgsType) :: args
+
+    select type (form => this%default_form)
+    type is (DefaultFlowFormulationType)
+      args = form%rs_args()
+    end select
+  end function rs_npf_args
 
   !> @brief Calculate the effective hydraulic conductivity for the n-m connection
   !!
