@@ -10,6 +10,7 @@ pub mod ilut;
 pub mod rcm;
 
 use crate::utilities::constants::{DEM3, DEM6, DHALF, DONE, DPREC, DSAME, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 
 use super::ims_reordering::odrv;
 use ilut::{ilut, lusol};
@@ -71,11 +72,11 @@ pub fn dnrm2(x: &[f64]) -> f64 {
         if xi != DZERO {
             let absxi = xi.abs();
             if scale < absxi {
-                let r = scale / absxi;
+                let r = guarded_div(scale, absxi, absxi != DZERO);
                 ssq = DONE + ssq * (r * r);
                 scale = absxi;
             } else {
-                let r = absxi / scale;
+                let r = guarded_div(absxi, scale, scale != DZERO);
                 ssq += r * r;
             }
         }
@@ -398,7 +399,7 @@ pub fn scale(
                 if c1 == DZERO {
                     c1 = DONE;
                 } else {
-                    c1 = DONE / c1;
+                    c1 = guarded_div(DONE, c1, c1 != DZERO);
                 }
                 dscale[n] = c1;
                 for v in &mut a[i0..i1] {
@@ -415,7 +416,11 @@ pub fn scale(
                 }
             }
             for c2 in &mut dscale2[..neq] {
-                *c2 = if *c2 == DZERO { DONE } else { DONE / c2.sqrt() };
+                *c2 = if *c2 == DZERO {
+                    DONE
+                } else {
+                    guarded_div(DONE, c2.sqrt(), *c2 != DZERO)
+                };
             }
             for n in 0..neq {
                 for i in (ia[n] - 1) as usize..(ia[n + 1] - 1) as usize {

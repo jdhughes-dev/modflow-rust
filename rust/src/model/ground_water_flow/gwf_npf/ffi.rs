@@ -3,7 +3,8 @@
 //! # Safety
 //! Cell arrays hold `nodes` values (`ia` one more), position arrays `nja`,
 //! and symmetric connection arrays `njas`. An angle or normal array that is
-//! not allocated is passed as null.
+//! not allocated is passed as null, as are the exchange edges when there
+//! are none and the wetting thresholds without wetting.
 
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
@@ -11,6 +12,9 @@
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use super::Npf;
+use super::saturation::{Cells, NurResult, nur};
+use super::spdis::{SpdisInput, calc_spdis};
+use super::wetdry::{WetDry, WetDryError};
 
 /// Options and arrays, as the Fortran passes them.
 #[repr(C)]
@@ -165,5 +169,300 @@ pub unsafe extern "C" fn gwf_npf_cq(args: *const NpfArgs, hnew: *const f64, flow
         let nodes = a.nodes.max(0) as usize;
         let nja = a.nja.max(0) as usize;
         npf(a).cq(from_raw_parts(hnew, nodes), from_raw_parts_mut(flowja, nja));
+    }
+}
+
+/// `n` values at `p` to update, or none when `p` is null.
+unsafe fn values_mut<'a, T>(p: *mut T, n: usize) -> &'a mut [T] {
+    if p.is_null() {
+        &mut []
+    } else {
+        unsafe { from_raw_parts_mut(p, n) }
+    }
+}
+
+/// Cell geometry and saturation options, as the Fortran passes them.
+#[repr(C)]
+pub struct CellArgs {
+    nodes: i32,
+    inewton: i32,
+    satomega: f64,
+    ibound: *const i32,
+    icelltype: *const i32,
+    top: *const f64,
+    bot: *const f64,
+}
+
+unsafe fn cells(a: &CellArgs) -> Cells<'_> {
+    let n = a.nodes.max(0) as usize;
+    unsafe {
+        Cells {
+            inewton: a.inewton,
+            satomega: a.satomega,
+            ibound: values(a.ibound, n),
+            icelltype: values(a.icelltype, n),
+            top: values(a.top, n),
+            bot: values(a.bot, n),
+        }
+    }
+}
+
+/// Saturated fraction of a cell with top `top` and bottom `bot` at head
+/// `hn`.
+#[unsafe(no_mangle)]
+pub extern "C" fn gwf_npf_thksat(inewton: i32, satomega: f64, top: f64, bot: f64, hn: f64) -> f64 {
+    let c = Cells {
+        inewton,
+        satomega,
+        ibound: &[],
+        icelltype: &[],
+        top: &[top],
+        bot: &[bot],
+    };
+    c.thksat(0, hn)
+}
+
+/// Saturation of each convertible cell of the default formulation.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_npf_saturation(
+    args: *const CellArgs,
+    ia: *const i32,
+    nja: i32,
+    iformulation: *const i32,
+    hnew: *const f64,
+    sat: *mut f64,
+) {
+    unsafe {
+        let a = &*args;
+        let n = a.nodes.max(0) as usize;
+        cells(a).cf(
+            values(ia, n + 1),
+            values(iformulation, nja.max(0) as usize),
+            values(hnew, n),
+            values_mut(sat, n),
+        );
+    }
+}
+
+/// Saturation of each cell at the starting heads.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_npf_initial_saturation(
+    args: *const CellArgs,
+    ithickstartflag: *const i32,
+    strt: *const f64,
+    sat: *mut f64,
+) {
+    unsafe {
+        let a = &*args;
+        let n = a.nodes.max(0) as usize;
+        cells(a).initial_saturation(
+            values(ithickstartflag, n),
+            values(strt, n),
+            values_mut(sat, n),
+        );
+    }
+}
+
+/// Newton-Raphson under-relaxation of heads below the bottom of a
+/// convertible stack.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn gwf_npf_nur(
+    nodes: i32,
+    ibound: *const i32,
+    icelltype: *const i32,
+    ibotnode: *const i32,
+    bot: *const f64,
+    x: *mut f64,
+    xtemp: *const f64,
+    dx: *mut f64,
+    inewtonur: *mut i32,
+    dxmax: *mut f64,
+    locmax: *mut i32,
+) {
+    let n = nodes.max(0) as usize;
+    unsafe {
+        let mut r = NurResult {
+            inewtonur: *inewtonur,
+            dxmax: *dxmax,
+            locmax: *locmax,
+        };
+        nur(
+            values(ibound, n),
+            values(icelltype, n),
+            values(ibotnode, n),
+            values(bot, n),
+            values_mut(x, n),
+            values(xtemp, n),
+            values_mut(dx, n),
+            &mut r,
+        );
+        *inewtonur = r.inewtonur;
+        *dxmax = r.dxmax;
+        *locmax = r.locmax;
+    }
+}
+
+/// Grid, cell state, flows, and exchange edges for the specific discharge,
+/// as the Fortran passes them.
+#[repr(C)]
+pub struct SpdisArgs {
+    nodes: i32,
+    nja: i32,
+    njas: i32,
+    nedges: i32,
+    inewton: i32,
+    ibound: *const i32,
+    icelltype: *const i32,
+    hnew: *const f64,
+    sat: *const f64,
+    top: *const f64,
+    bot: *const f64,
+    ia: *const i32,
+    ja: *const i32,
+    jas: *const i32,
+    ihc: *const i32,
+    hwva: *const f64,
+    cl1: *const f64,
+    cl2: *const f64,
+    conlen: *const f64,
+    xnormal: *const f64,
+    ynormal: *const f64,
+    flowja: *const f64,
+    iedge_ptr: *const i32,
+    edge_idxs: *const i32,
+    ihcedge: *const i32,
+    propsedge: *const [f64; 5],
+}
+
+/// Specific discharge (x, y, z) of each cell.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_npf_spdis(args: *const SpdisArgs, spdis: *mut [f64; 3]) {
+    unsafe {
+        let a = &*args;
+        let n = a.nodes.max(0) as usize;
+        let nja = a.nja.max(0) as usize;
+        let njas = a.njas.max(0) as usize;
+        let ne = a.nedges.max(0) as usize;
+        let s = SpdisInput {
+            inewton: a.inewton,
+            ibound: values(a.ibound, n),
+            icelltype: values(a.icelltype, n),
+            hnew: values(a.hnew, n),
+            sat: values(a.sat, n),
+            top: values(a.top, n),
+            bot: values(a.bot, n),
+            ia: values(a.ia, n + 1),
+            ja: values(a.ja, nja),
+            jas: values(a.jas, nja),
+            ihc: values(a.ihc, njas),
+            hwva: values(a.hwva, njas),
+            cl1: values(a.cl1, njas),
+            cl2: values(a.cl2, njas),
+            conlen: values(a.conlen, nja),
+            xnormal: values(a.xnormal, nja),
+            ynormal: values(a.ynormal, nja),
+            flowja: values(a.flowja, nja),
+            iedge_ptr: values(a.iedge_ptr, if ne > 0 { n + 1 } else { 0 }),
+            edge_idxs: values(a.edge_idxs, ne),
+            ihcedge: values(a.ihcedge, ne),
+            propsedge: values(a.propsedge, ne),
+        };
+        calc_spdis(&s, values_mut(spdis, n));
+    }
+}
+
+/// Wetting options and grid, as the Fortran passes them.
+#[repr(C)]
+pub struct WetDryArgs {
+    nodes: i32,
+    nja: i32,
+    njas: i32,
+    irewet: i32,
+    iwetit: i32,
+    ihdwet: i32,
+    wetfct: f64,
+    hdry: f64,
+    wetdry: *const f64,
+    icelltype: *const i32,
+    top: *const f64,
+    bot: *const f64,
+    ia: *const i32,
+    ja: *const i32,
+    jas: *const i32,
+    ihc: *const i32,
+}
+
+unsafe fn wetdry(a: &WetDryArgs) -> WetDry<'_> {
+    let n = a.nodes.max(0) as usize;
+    let nja = a.nja.max(0) as usize;
+    unsafe {
+        WetDry {
+            irewet: a.irewet,
+            iwetit: a.iwetit,
+            ihdwet: a.ihdwet,
+            wetfct: a.wetfct,
+            hdry: a.hdry,
+            wetdry: values(a.wetdry, n),
+            icelltype: values(a.icelltype, n),
+            top: values(a.top, n),
+            bot: values(a.bot, n),
+            ia: values(a.ia, n + 1),
+            ja: values(a.ja, nja),
+            jas: values(a.jas, nja),
+            ihc: values(a.ihc, a.njas.max(0) as usize),
+        }
+    }
+}
+
+/// Whether dry cell `node` (1-based) with status `ibd` is rewetted by a
+/// neighbor; if so, its new head is returned in `h`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn gwf_npf_rewet(
+    args: *const WetDryArgs,
+    kiter: i32,
+    node: i32,
+    ibd: i32,
+    hm: f64,
+    ibdm: i32,
+    ihc: i32,
+    h: *mut f64,
+) -> i32 {
+    unsafe {
+        match wetdry(&*args).rewet(kiter, node as usize - 1, ibd, hm, ibdm, ihc) {
+            Some(v) => {
+                *h = v;
+                1
+            }
+            None => 0,
+        }
+    }
+}
+
+/// Wet and dry cells; return the changes in `events` (code and cell, two
+/// per cell at most), their number in `nev`, and a problem that stopped
+/// the drying in `err` (code 0 for none).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_npf_wetdry(
+    args: *const WetDryArgs,
+    kiter: i32,
+    ibound: *mut i32,
+    hnew: *mut f64,
+    events: *mut [i32; 2],
+    nev: *mut i32,
+    err: *mut WetDryError,
+) {
+    unsafe {
+        let a = &*args;
+        let n = a.nodes.max(0) as usize;
+        let (count, e) = wetdry(a).wetdry(
+            kiter,
+            values_mut(ibound, n),
+            values_mut(hnew, n),
+            values_mut(events, 2 * n),
+        );
+        *nev = count as i32;
+        *err = e.unwrap_or_default();
     }
 }

@@ -9,6 +9,7 @@ use super::ats::{self, AtsRecord};
 use crate::utilities::constants::{
     DDYPERYR, DHRPERDAY, DONE, DSECPERDY, DSECPERHR, DSECPERYR, DSIXTY, DZERO,
 };
+use crate::utilities::guarded_div::guarded_div;
 
 /// Time step counters, flags (1 true, 0 false), and times of the
 /// simulation, as the TDIS module variables hold them.
@@ -53,7 +54,11 @@ pub fn powi(x: f64, m: i32) -> f64 {
             y *= x;
         }
     }
-    if m < 0 { DONE / y } else { y }
+    if m < 0 {
+        guarded_div(DONE, y, m < 0)
+    } else {
+        y
+    }
 }
 
 /// Length of the first time step of a period: the period length divided

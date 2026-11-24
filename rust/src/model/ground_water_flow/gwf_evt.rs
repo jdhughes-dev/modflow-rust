@@ -5,6 +5,7 @@ pub mod ffi;
 use super::gwf_rch::has_cell;
 use crate::model::model_utilities::boundary_package::Boundaries;
 use crate::utilities::constants::{DONE, DZERO, IWETLAKE};
+use crate::utilities::guarded_div::guarded_div;
 
 /// ET surface, maximum rate, and extinction depth of each boundary, and
 /// the segments of the rate-depth curve.
@@ -53,11 +54,15 @@ impl Evapotranspiration<'_> {
                 pxdp1 = pxdp2;
                 petm1 = petm2;
             }
-            let thcof = -(petm1 - petm2) * c / ((pxdp2 - pxdp1) * x);
+            // called only when the depth below the surface is less than x,
+            // so x is positive
+            let ok = s - h < x;
+            let thcof = guarded_div(-(petm1 - petm2) * c, (pxdp2 - pxdp1) * x, ok);
             let trhs = thcof * (s - pxdp1 * x) + petm1 * c;
             (thcof, trhs)
         } else {
-            (-c / x, c - c * s / x)
+            let ok = s - h < x;
+            (guarded_div(-c, x, ok), c - guarded_div(c * s, x, ok))
         }
     }
 }

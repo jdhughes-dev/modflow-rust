@@ -16,7 +16,6 @@ module GwfNpfModule
   use GwfIcModule, only: GwfIcType
   use GwfVscModule, only: GwfVscType
   use Xt3dModule, only: Xt3dType
-  use SpdisWorkArrayModule, only: SpdisWorkArrayType
   use TvkModule, only: TvkType, tvk_cr
   use MemoryManagerModule, only: mem_allocate, mem_reallocate, &
                                  mem_deallocate, mem_setptr, &
@@ -102,7 +101,9 @@ module GwfNpfModule
     real(DP), dimension(:, :), pointer, contiguous :: propsedge => null() !< edge properties (Q, area, nx, ny, distance)
     integer(I4B), dimension(:), pointer, contiguous :: iedge_ptr => null() !< csr pointer into edge index array
     integer(I4B), dimension(:), pointer, contiguous :: edge_idxs => null() !< sorted edge indexes for faster lookup
-    type(SpdisWorkArrayType), pointer :: spdis_wa => null() !< work arrays for spdis calculation
+    real(DP), dimension(:), pointer, contiguous :: spdis_conlen => null() !< connection length at each position
+    real(DP), dimension(:), pointer, contiguous :: spdis_xn => null() !< x component of the unit normal at each position
+    real(DP), dimension(:), pointer, contiguous :: spdis_yn => null() !< y component of the unit normal at each position
     !
     integer(I4B), pointer :: intvk => null() !< TVK (time-varying K) unit number (0 if unused)
     integer(I4B), pointer :: invsc => null() !< VSC (viscosity) unit number (0 if unused); viscosity leads to time-varying K's
@@ -155,10 +156,10 @@ module GwfNpfModule
     procedure, private :: check_options
     procedure, private :: prepcheck
     procedure, private :: preprocess_input
-    procedure, private :: cf_default_flow
+    procedure, private :: cell_args
+    procedure, private :: wetdry_args
     procedure, private :: calc_condsat
     procedure, private :: calc_initial_sat
-    procedure, private :: calc_max_conns
     procedure, private :: prepare_edge_lookup
     procedure :: highest_cell_saturation
   end type
@@ -213,7 +214,142 @@ module GwfNpfModule
     type(c_ptr) :: normal_mn
   end type NpfArgsType
 
+  !> @brief Cell geometry and saturation options passed to Rust
+  !<
+  type, bind(C) :: CellArgsType
+    integer(c_int) :: nodes
+    integer(c_int) :: inewton
+    real(c_double) :: satomega
+    type(c_ptr) :: ibound
+    type(c_ptr) :: icelltype
+    type(c_ptr) :: top
+    type(c_ptr) :: bot
+  end type CellArgsType
+
+  !> @brief Grid, flows, and exchange edges for the Rust specific discharge
+  !<
+  type, bind(C) :: SpdisArgsType
+    integer(c_int) :: nodes
+    integer(c_int) :: nja
+    integer(c_int) :: njas
+    integer(c_int) :: nedges
+    integer(c_int) :: inewton
+    type(c_ptr) :: ibound
+    type(c_ptr) :: icelltype
+    type(c_ptr) :: hnew
+    type(c_ptr) :: sat
+    type(c_ptr) :: top
+    type(c_ptr) :: bot
+    type(c_ptr) :: ia
+    type(c_ptr) :: ja
+    type(c_ptr) :: jas
+    type(c_ptr) :: ihc
+    type(c_ptr) :: hwva
+    type(c_ptr) :: cl1
+    type(c_ptr) :: cl2
+    type(c_ptr) :: conlen
+    type(c_ptr) :: xnormal
+    type(c_ptr) :: ynormal
+    type(c_ptr) :: flowja
+    type(c_ptr) :: iedge_ptr
+    type(c_ptr) :: edge_idxs
+    type(c_ptr) :: ihcedge
+    type(c_ptr) :: propsedge
+  end type SpdisArgsType
+
+  !> @brief Wetting options and grid passed to Rust
+  !<
+  type, bind(C) :: WetDryArgsType
+    integer(c_int) :: nodes
+    integer(c_int) :: nja
+    integer(c_int) :: njas
+    integer(c_int) :: irewet
+    integer(c_int) :: iwetit
+    integer(c_int) :: ihdwet
+    real(c_double) :: wetfct
+    real(c_double) :: hdry
+    type(c_ptr) :: wetdry
+    type(c_ptr) :: icelltype
+    type(c_ptr) :: top
+    type(c_ptr) :: bot
+    type(c_ptr) :: ia
+    type(c_ptr) :: ja
+    type(c_ptr) :: jas
+    type(c_ptr) :: ihc
+  end type WetDryArgsType
+
+  !> @brief Problem that stopped the drying: code, cell, top, bottom, and
+  !! thickness
+  !<
+  type, bind(C) :: WetDryErrorType
+    integer(c_int) :: code
+    integer(c_int) :: node
+    real(c_double) :: ttop
+    real(c_double) :: bbot
+    real(c_double) :: thick
+  end type WetDryErrorType
+
   interface
+    function gwf_npf_thksat(inewton, satomega, top, bot, hn) result(sat) &
+      bind(C, name='gwf_npf_thksat')
+      import :: c_int, c_double
+      integer(c_int), value :: inewton
+      real(c_double), value :: satomega, top, bot, hn
+      real(c_double) :: sat
+    end function gwf_npf_thksat
+    subroutine gwf_npf_saturation(args, ia, nja, iformulation, hnew, sat) &
+      bind(C, name='gwf_npf_saturation')
+      import :: CellArgsType, c_int, c_double
+      type(CellArgsType), intent(in) :: args
+      integer(c_int), dimension(*), intent(in) :: ia, iformulation
+      integer(c_int), value :: nja
+      real(c_double), dimension(*), intent(in) :: hnew
+      real(c_double), dimension(*), intent(inout) :: sat
+    end subroutine gwf_npf_saturation
+    subroutine gwf_npf_initial_saturation(args, ithickstartflag, strt, sat) &
+      bind(C, name='gwf_npf_initial_saturation')
+      import :: CellArgsType, c_int, c_double
+      type(CellArgsType), intent(in) :: args
+      integer(c_int), dimension(*), intent(in) :: ithickstartflag
+      real(c_double), dimension(*), intent(in) :: strt
+      real(c_double), dimension(*), intent(inout) :: sat
+    end subroutine gwf_npf_initial_saturation
+    subroutine gwf_npf_nur(nodes, ibound, icelltype, ibotnode, bot, x, xtemp, &
+                           dx, inewtonur, dxmax, locmax) &
+      bind(C, name='gwf_npf_nur')
+      import :: c_int, c_double
+      integer(c_int), value :: nodes
+      integer(c_int), dimension(*), intent(in) :: ibound, icelltype, ibotnode
+      real(c_double), dimension(*), intent(in) :: bot, xtemp
+      real(c_double), dimension(*), intent(inout) :: x, dx
+      integer(c_int), intent(inout) :: inewtonur, locmax
+      real(c_double), intent(inout) :: dxmax
+    end subroutine gwf_npf_nur
+    subroutine gwf_npf_spdis(args, spdis) bind(C, name='gwf_npf_spdis')
+      import :: SpdisArgsType, c_double
+      type(SpdisArgsType), intent(in) :: args
+      real(c_double), dimension(3, *), intent(inout) :: spdis
+    end subroutine gwf_npf_spdis
+    function gwf_npf_rewet(args, kiter, node, ibd, hm, ibdm, ihc, h) &
+      result(irewet) bind(C, name='gwf_npf_rewet')
+      import :: WetDryArgsType, c_int, c_double
+      type(WetDryArgsType), intent(in) :: args
+      integer(c_int), value :: kiter, node, ibd, ibdm, ihc
+      real(c_double), value :: hm
+      real(c_double), intent(out) :: h
+      integer(c_int) :: irewet
+    end function gwf_npf_rewet
+    subroutine gwf_npf_wetdry(args, kiter, ibound, hnew, events, nev, err) &
+      bind(C, name='gwf_npf_wetdry')
+      import :: WetDryArgsType, WetDryErrorType, c_int, c_double
+      type(WetDryArgsType), intent(in) :: args
+      integer(c_int), value :: kiter
+      integer(c_int), dimension(*), intent(inout) :: ibound
+      real(c_double), dimension(*), intent(inout) :: hnew
+      integer(c_int), dimension(2, *), intent(inout) :: events
+      integer(c_int), intent(out) :: nev
+      type(WetDryErrorType), intent(out) :: err
+    end subroutine gwf_npf_wetdry
     subroutine gwf_npf_fc(args, hnew, rhs, cond, perched) &
       bind(C, name='gwf_npf_fc')
       import :: NpfArgsType, c_double, c_int
@@ -296,9 +432,6 @@ contains
       ! -- Print a message identifying the node property flow package.
       write (iout, fmtheader) input_mempath
     end if
-
-    ! allocate spdis structure
-    allocate (npfobj%spdis_wa)
 
   end subroutine npf_cr
 
@@ -602,37 +735,15 @@ contains
     class(DefaultFlowFormulationType), intent(inout) :: this !< default formulation
     integer(I4B), intent(in) :: kiter !< outer iteration number
     ! local
-    integer(I4B) :: n, idiag
+    type(CellArgsType) :: args
+    class(GwfNpfType), pointer :: npf
 
-    do n = 1, this%npf%dis%nodes
-      ! skip cells claimed by an exclusive formulation
-      idiag = this%npf%dis%con%ia(n)
-      if (this%npf%iformulation(idiag) /= DEFAULT_FLOW) cycle
-      call this%npf%cf_default_flow(kiter, n)
-    end do
+    npf => this%npf
+    args = npf%cell_args()
+    call gwf_npf_saturation(args, npf%dis%con%ia, npf%dis%con%nja, &
+                            npf%iformulation, npf%hnew, npf%sat)
 
   end subroutine default_flow_cf
-
-  !> @brief Calculate coefficients using the
-  !< standard conductance formulation
-  subroutine cf_default_flow(this, kiter, n)
-    class(GwfNpfType) :: this
-    integer(I4B) :: kiter
-    integer(I4B) :: n
-    ! local
-    real(DP) :: satn
-
-    ! Calculate saturated fraction for convertible cells
-    if (this%icelltype(n) /= 0) then
-      if (this%ibound(n) == 0) then
-        satn = DZERO
-      else
-        call this%thksat(n, this%hnew(n), satn)
-      end if
-      this%sat(n) = satn
-    end if
-
-  end subroutine cf_default_flow
 
   !> @brief Saturation implied by the heads the simulation starts from
   !!
@@ -643,29 +754,29 @@ contains
     class(GwfNpfType) :: this !< GwfNpfType object
     real(DP), dimension(:), intent(inout) :: sat !< saturation from the initial heads
     ! -- local
-    integer(I4B) :: n
-    real(DP) :: satn
+    type(CellArgsType) :: args
     !
-    do n = 1, this%dis%nodes
-      if (this%icelltype(n) /= 0) then
-        !
-        ! -- a convertible cell that is inactive at the start, such as one
-        !    whose starting head is below its bottom, has no saturated
-        !    thickness
-        if (this%ibound(n) == 0) then
-          satn = DZERO
-        else
-          call this%thksat(n, this%ic%strt(n), satn)
-        end if
-      else
-        !
-        ! -- a confined cell is saturated, unless THICKSTRT sets its
-        !    saturated thickness from the starting head
-        satn = this%calc_initial_sat(n)
-      end if
-      sat(n) = satn
-    end do
+    args = this%cell_args()
+    call gwf_npf_initial_saturation(args, this%ithickstartflag, this%ic%strt, &
+                                    sat)
   end subroutine npf_initial_saturation
+
+  !> @brief Cell geometry and saturation options for the Rust kernels
+  !<
+  function cell_args(this) result(args)
+    ! -- dummy
+    class(GwfNpfType) :: this !< GwfNpfType object
+    ! -- return
+    type(CellArgsType) :: args
+    !
+    args%nodes = this%dis%nodes
+    args%inewton = this%inewton
+    args%satomega = this%satomega
+    args%ibound = c_loc(this%ibound)
+    args%icelltype = c_loc(this%icelltype)
+    args%top = c_loc(this%dis%top)
+    args%bot = c_loc(this%dis%bot)
+  end function cell_args
 
   !> @brief Formulate coefficients
   !<
@@ -982,36 +1093,11 @@ contains
     integer(I4B), intent(inout) :: inewtonur
     real(DP), intent(inout) :: dxmax
     integer(I4B), intent(inout) :: locmax
-    ! -- local
-    integer(I4B) :: n
-    integer(I4B) :: ibot
-    real(DP) :: botm
-    real(DP) :: xx
-    real(DP) :: dxx
     !
     ! -- Newton-Raphson under-relaxation
-    do n = 1, this%dis%nodes
-      if (this%ibound(n) < 1) cycle
-      ibot = this%ibotnode(n)
-      ! Newton-Raphson under-relaxation is only applied to convertible cells where
-      ! the bottom cell in a stack is convertible
-      if (this%icelltype(n) > 0 .and. this%icelltype(ibot) > 0) then
-        botm = this%dis%bot(ibot)
-        ! Newton-Raphson under-relaxation applied when solution head is
-        ! below the bottom of the model
-        if (x(n) < botm) then
-          inewtonur = 1
-          xx = xtemp(n) * (DONE - DP9) + botm * DP9
-          dxx = xx - xtemp(n)
-          if (abs(dxx) > abs(dxmax)) then
-            locmax = n
-            dxmax = dxx
-          end if
-          x(n) = xx
-          dx(n) = xtemp(n) - x(n)
-        end if
-      end if
-    end do
+    call gwf_npf_nur(this%dis%nodes, this%ibound, this%icelltype, &
+                     this%ibotnode, this%dis%bot, x, xtemp, dx, inewtonur, &
+                     dxmax, locmax)
   end subroutine npf_nur
 
   !> @brief Calculate flowja
@@ -1067,18 +1153,8 @@ contains
     real(DP), intent(in) :: hn
     real(DP), intent(inout) :: thksat
     !
-    ! -- Standard Formulation
-    if (hn >= this%dis%top(n)) then
-      thksat = DONE
-    else
-      thksat = (hn - this%dis%bot(n)) / (this%dis%top(n) - this%dis%bot(n))
-    end if
-    !
-    ! -- Newton-Raphson Formulation
-    if (this%inewton /= 0) then
-      thksat = sQuadraticSaturation(this%dis%top(n), this%dis%bot(n), hn, &
-                                    this%satomega)
-    end if
+    thksat = gwf_npf_thksat(this%inewton, this%satomega, this%dis%top(n), &
+                            this%dis%bot(n), hn)
   end subroutine sgwf_npf_thksat
 
   !> @brief Record flowja and calculate specific discharge if requested
@@ -1166,10 +1242,12 @@ contains
     ! -- dummy
     class(GwfNpftype) :: this
 
-    ! free spdis work structure
-    if (this%icalcspdis == 1 .and. this%spdis_wa%is_created()) &
-      call this%spdis_wa%destroy()
-    deallocate (this%spdis_wa)
+    ! free the connection geometry of the specific discharge
+    if (associated(this%spdis_conlen)) then
+      deallocate (this%spdis_conlen)
+      deallocate (this%spdis_xn)
+      deallocate (this%spdis_yn)
+    end if
     !
     ! -- Deallocate input memory
     call memorystore_remove(this%name_model, 'NPF', idm_context)
@@ -2352,14 +2430,15 @@ contains
     integer(I4B), intent(in) :: kiter
     real(DP), intent(inout), dimension(:) :: hnew
     ! -- local
-    integer(I4B) :: n, m, ii, ihc
-    real(DP) :: ttop, bbot, thick
+    type(WetDryArgsType) :: args
+    type(WetDryErrorType) :: err
+    integer(I4B), dimension(:, :), allocatable :: events
+    integer(I4B) :: i, n, nev
     integer(I4B) :: ncnvrt, ihdcnv
     character(len=30), dimension(5) :: nodcnvrt
     character(len=30) :: nodestr
     character(len=3), dimension(5) :: acnvrt
     character(len=LINELENGTH) :: errmsg
-    integer(I4B) :: irewet
     ! -- formats
     character(len=*), parameter :: fmtnct = &
       "(1X,/1X,'Negative cell thickness at (layer,row,col)', &
@@ -2368,8 +2447,6 @@ contains
       &"(1X,'Top elevation, bottom elevation:',1P,2G13.5)"
     character(len=*), parameter :: fmttopbotthk = &
       &"(1X,'Top elevation, bottom elevation, thickness:',1P,3G13.5)"
-    character(len=*), parameter :: fmtdrychd = &
-      &"(1X,/1X,'CONSTANT-HEAD CELL WENT DRY -- SIMULATION ABORTED')"
     character(len=*), parameter :: fmtni = &
       &"(1X,'CELLID=',a,' ITERATION=',I0,' TIME STEP=',I0,' STRESS PERIOD=',I0)"
     !
@@ -2377,69 +2454,69 @@ contains
     ncnvrt = 0
     ihdcnv = 0
     !
-    ! -- Convert dry cells to wet
-    do n = 1, this%dis%nodes
-      do ii = this%dis%con%ia(n) + 1, this%dis%con%ia(n + 1) - 1
-        m = this%dis%con%ja(ii)
-        ihc = this%dis%con%ihc(this%dis%con%jas(ii))
-        call this%rewet_check(kiter, n, hnew(m), this%ibound(m), ihc, hnew, &
-                              irewet)
-        if (irewet == 1) then
-          call this%wdmsg(2, ncnvrt, nodcnvrt, acnvrt, ihdcnv, kiter, n)
-        end if
-      end do
-    end do
+    ! -- Convert dry cells to wet, then wet cells to dry
+    allocate (events(2, 2 * this%dis%nodes))
+    args = this%wetdry_args()
+    call gwf_npf_wetdry(args, kiter, this%ibound, hnew, events, nev, err)
     !
-    ! -- Perform drying
-    do n = 1, this%dis%nodes
-      !
-      ! -- cycle if inactive or confined
-      if (this%ibound(n) == 0) cycle
-      if (this%icelltype(n) == 0) cycle
-      !
-      ! -- check for negative cell thickness
-      bbot = this%dis%bot(n)
-      ttop = this%dis%top(n)
-      if (bbot > ttop) then
-        write (errmsg, fmtnct) n
-        call store_error(errmsg)
-        write (errmsg, fmttopbot) ttop, bbot
-        call store_error(errmsg)
-        call store_error_filename(this%input_fname)
-      end if
-      !
-      ! -- Calculate saturated thickness
-      if (this%icelltype(n) /= 0) then
-        if (hnew(n) < ttop) ttop = hnew(n)
-      end if
-      thick = ttop - bbot
-      !
-      ! -- If thick<0 print message, set hnew, and ibound
-      if (thick <= DZERO) then
-        call this%wdmsg(1, ncnvrt, nodcnvrt, acnvrt, ihdcnv, kiter, n)
-        hnew(n) = this%hdry
-        if (this%ibound(n) < 0) then
-          errmsg = 'CONSTANT-HEAD CELL WENT DRY -- SIMULATION ABORTED'
-          call store_error(errmsg)
-          write (errmsg, fmttopbotthk) ttop, bbot, thick
-          call store_error(errmsg)
-          call this%dis%noder_to_string(n, nodestr)
-          write (errmsg, fmtni) trim(adjustl(nodestr)), kiter, kstp, kper
-          call store_error(errmsg)
-          call store_error_filename(this%input_fname)
-        end if
-        this%ibound(n) = 0
-      end if
+    ! -- Report the conversions in order
+    do i = 1, nev
+      call this%wdmsg(events(1, i), ncnvrt, nodcnvrt, acnvrt, ihdcnv, kiter, &
+                      events(2, i))
     end do
+    deallocate (events)
+    !
+    ! -- A negative cell thickness or a constant-head cell gone dry ends
+    !    the simulation
+    n = err%node
+    if (err%code == 1) then
+      write (errmsg, fmtnct) n
+      call store_error(errmsg)
+      write (errmsg, fmttopbot) err%ttop, err%bbot
+      call store_error(errmsg)
+      call store_error_filename(this%input_fname)
+    else if (err%code == 2) then
+      errmsg = 'CONSTANT-HEAD CELL WENT DRY -- SIMULATION ABORTED'
+      call store_error(errmsg)
+      write (errmsg, fmttopbotthk) err%ttop, err%bbot, err%thick
+      call store_error(errmsg)
+      call this%dis%noder_to_string(n, nodestr)
+      write (errmsg, fmtni) trim(adjustl(nodestr)), kiter, kstp, kper
+      call store_error(errmsg)
+      call store_error_filename(this%input_fname)
+    end if
     !
     ! -- Print remaining cell conversions
-    call this%wdmsg(0, ncnvrt, nodcnvrt, acnvrt, ihdcnv, kiter, n)
-    !
-    ! -- Change ibound from 30000 to 1
-    do n = 1, this%dis%nodes
-      if (this%ibound(n) == 30000) this%ibound(n) = 1
-    end do
+    call this%wdmsg(0, ncnvrt, nodcnvrt, acnvrt, ihdcnv, kiter, &
+                    this%dis%nodes + 1)
   end subroutine sgwf_npf_wetdry
+
+  !> @brief Wetting options and grid for the Rust kernels
+  !<
+  function wetdry_args(this) result(args)
+    ! -- dummy
+    class(GwfNpfType) :: this
+    ! -- return
+    type(WetDryArgsType) :: args
+    !
+    args%nodes = this%dis%nodes
+    args%nja = this%dis%con%nja
+    args%njas = this%dis%con%njas
+    args%irewet = this%irewet
+    args%iwetit = this%iwetit
+    args%ihdwet = this%ihdwet
+    args%wetfct = this%wetfct
+    args%hdry = this%hdry
+    args%wetdry = c_null_ptr
+    if (this%irewet > 0) args%wetdry = c_loc(this%wetdry)
+    args%icelltype = c_loc(this%icelltype)
+    args%top = c_loc(this%dis%top)
+    args%bot = c_loc(this%dis%bot)
+    args%ia = c_loc(this%dis%con%ia)
+    args%ja = c_loc(this%dis%con%ja)
+    args%jas = c_loc(this%dis%con%jas)
+    args%ihc = c_loc(this%dis%con%ihc)
+  end function wetdry_args
 
   !> @brief Determine if a cell should rewet
   !!
@@ -2459,49 +2536,17 @@ contains
     real(DP), intent(inout), dimension(:) :: hnew
     integer(I4B), intent(out) :: irewet
     ! -- local
-    integer(I4B) :: itflg
-    real(DP) :: wd, awd, turnon, bbot
+    type(WetDryArgsType) :: args
+    real(DP) :: h
     !
     irewet = 0
-    !
-    ! -- Convert a dry cell to wet if it meets the criteria
     if (this%irewet > 0) then
-      itflg = mod(kiter, this%iwetit)
-      if (itflg == 0) then
-        if (this%ibound(node) == 0 .and. this%wetdry(node) /= DZERO) then
-          !
-          ! -- Calculate wetting elevation
-          bbot = this%dis%bot(node)
-          wd = this%wetdry(node)
-          awd = wd
-          if (wd < 0) awd = -wd
-          turnon = bbot + awd
-          !
-          ! -- Check head in adjacent cells to see if wetting elevation has
-          !    been reached
-          if (ihc == C3D_VERTICAL) then
-            !
-            ! -- check cell below
-            if (ibdm > 0 .and. hm >= turnon) irewet = 1
-          else
-            if (wd > DZERO) then
-              !
-              ! -- check horizontally adjacent cells
-              if (ibdm > 0 .and. hm >= turnon) irewet = 1
-            end if
-          end if
-          !
-          if (irewet == 1) then
-            ! -- rewet cell; use equation 3a if ihdwet=0; use equation 3b if
-            !    ihdwet is not 0.
-            if (this%ihdwet == 0) then
-              hnew(node) = bbot + this%wetfct * (hm - bbot)
-            else
-              hnew(node) = bbot + this%wetfct * awd !(hm - bbot)
-            end if
-            this%ibound(node) = 30000
-          end if
-        end if
+      args = this%wetdry_args()
+      irewet = gwf_npf_rewet(args, kiter, node, this%ibound(node), hm, ibdm, &
+                             ihc, h)
+      if (irewet == 1) then
+        hnew(node) = h
+        this%ibound(node) = 30000
       end if
     end if
   end subroutine rewet_check
@@ -2645,42 +2690,12 @@ contains
     use SimModule, only: store_error
     ! -- dummy
     class(GwfNpfType) :: this
-    real(DP), intent(in), dimension(:) :: flowja
+    real(DP), intent(in), dimension(:), contiguous, target :: flowja
     ! -- local
-    integer(I4B) :: n
-    integer(I4B) :: m
-    integer(I4B) :: ipos
-    integer(I4B) :: iedge
-    integer(I4B) :: isympos
-    integer(I4B) :: ihc
-    integer(I4B) :: ic
-    integer(I4B) :: iz
-    integer(I4B) :: nc
-    integer(I4B) :: ncz
-    real(DP) :: qz
-    real(DP) :: vx
-    real(DP) :: vy
-    real(DP) :: vz
-    real(DP) :: xn
-    real(DP) :: yn
-    real(DP) :: zn
-    real(DP) :: xc
-    real(DP) :: yc
-    real(DP) :: zc
-    real(DP) :: cl1
-    real(DP) :: cl2
-    real(DP) :: dltot
-    real(DP) :: ooclsum
-    real(DP) :: dsumx
-    real(DP) :: dsumy
-    real(DP) :: dsumz
-    real(DP) :: denom
-    real(DP) :: area
-    real(DP) :: dz
-    real(DP) :: axy
-    real(DP) :: ayx
+    type(SpdisArgsType) :: args
+    integer(I4B) :: n, m, ipos, ihc, nja
+    real(DP) :: xn, yn, zn, xc, yc, zc, dltot
     logical :: nozee = .true.
-    type(SpdisWorkArrayType), pointer :: swa => null() !< pointer to spdis work arrays structure
     !
     ! -- Ensure dis has necessary information
     if (this%icalcspdis /= 0 .and. this%dis%con%ianglex == 0) then
@@ -2688,205 +2703,70 @@ contains
                        'discretization file.  ANGLDEGX required for '// &
                        'calculation of specific discharge.', terminate=.TRUE.)
     end if
-
-    swa => this%spdis_wa
-    if (.not. swa%is_created()) then
-      ! prepare work arrays
-      call this%spdis_wa%create(this%calc_max_conns())
-
-      ! prepare lookup table
+    !
+    ! -- connection lengths and horizontal normals, which depend on the
+    !    grid type and not on the heads
+    if (.not. associated(this%spdis_conlen)) then
+      nja = this%dis%con%nja
+      allocate (this%spdis_conlen(nja))
+      allocate (this%spdis_xn(nja))
+      allocate (this%spdis_yn(nja))
+      do ipos = 1, nja
+        this%spdis_conlen(ipos) = DZERO
+        this%spdis_xn(ipos) = DZERO
+        this%spdis_yn(ipos) = DZERO
+      end do
+      do n = 1, this%dis%nodes
+        do ipos = this%dis%con%ia(n) + 1, this%dis%con%ia(n + 1) - 1
+          m = this%dis%con%ja(ipos)
+          ihc = this%dis%con%ihc(this%dis%con%jas(ipos))
+          if (ihc /= C3D_VERTICAL) then
+            call this%dis%connection_normal(n, m, ihc, xn, yn, zn, ipos)
+            this%spdis_xn(ipos) = xn
+            this%spdis_yn(ipos) = yn
+          end if
+          call this%dis%connection_vector(n, m, nozee, this%sat(n), &
+                                          this%sat(m), ihc, xc, yc, zc, dltot)
+          this%spdis_conlen(ipos) = dltot
+        end do
+      end do
       if (this%nedges > 0) call this%prepare_edge_lookup()
     end if
     !
-    ! -- Go through each cell and calculate specific discharge
-    do n = 1, this%dis%nodes
-      !
-      ! -- first calculate geometric properties for x and y directions and
-      !    the specific discharge at a face (vi)
-      ic = 0
-      iz = 0
-
-      ! reset work arrays
-      call swa%reset()
-
-      do ipos = this%dis%con%ia(n) + 1, this%dis%con%ia(n + 1) - 1
-        m = this%dis%con%ja(ipos)
-        isympos = this%dis%con%jas(ipos)
-        ihc = this%dis%con%ihc(isympos)
-        area = this%dis%con%hwva(isympos)
-        if (ihc == C3D_VERTICAL) then
-          !
-          ! -- vertical connection
-          iz = iz + 1
-          !call this%dis%connection_normal(n, m, ihc, xn, yn, zn, ipos)
-          call this%dis%connection_vector(n, m, nozee, this%sat(n), this%sat(m), &
-                                          ihc, xc, yc, zc, dltot)
-          cl1 = this%dis%con%cl1(isympos)
-          cl2 = this%dis%con%cl2(isympos)
-          if (m < n) then
-            cl1 = this%dis%con%cl2(isympos)
-            cl2 = this%dis%con%cl1(isympos)
-          end if
-          ooclsum = DONE / (cl1 + cl2)
-          swa%diz(iz) = dltot * cl1 * ooclsum
-          qz = flowja(ipos)
-          if (n > m) qz = -qz
-          swa%viz(iz) = qz / area
-        else
-          !
-          ! -- horizontal connection
-          ic = ic + 1
-          dz = thksatnm(this%ibound(n), this%ibound(m), &
-                        this%icelltype(n), this%icelltype(m), &
-                        this%inewton, ihc, &
-                        this%hnew(n), this%hnew(m), this%sat(n), this%sat(m), &
-                        this%dis%top(n), this%dis%top(m), this%dis%bot(n), &
-                        this%dis%bot(m))
-          area = area * dz
-          call this%dis%connection_normal(n, m, ihc, xn, yn, zn, ipos)
-          call this%dis%connection_vector(n, m, nozee, this%sat(n), this%sat(m), &
-                                          ihc, xc, yc, zc, dltot)
-          cl1 = this%dis%con%cl1(isympos)
-          cl2 = this%dis%con%cl2(isympos)
-          if (m < n) then
-            cl1 = this%dis%con%cl2(isympos)
-            cl2 = this%dis%con%cl1(isympos)
-          end if
-          ooclsum = DONE / (cl1 + cl2)
-          swa%nix(ic) = -xn
-          swa%niy(ic) = -yn
-          swa%di(ic) = dltot * cl1 * ooclsum
-          if (area > DZERO) then
-            swa%vi(ic) = flowja(ipos) / area
-          else
-            swa%vi(ic) = DZERO
-          end if
-        end if
-      end do
-
-      ! add contribution from edge flows (i.e. from exchanges)
-      if (this%nedges > 0) then
-        do ipos = this%iedge_ptr(n), this%iedge_ptr(n + 1) - 1
-          iedge = this%edge_idxs(ipos)
-
-          ! propsedge: (Q, area, nx, ny, distance)
-          ihc = this%ihcedge(iedge)
-          area = this%propsedge(2, iedge)
-          if (ihc == C3D_VERTICAL) then
-            iz = iz + 1
-            swa%viz(iz) = this%propsedge(1, iedge) / area
-            swa%diz(iz) = this%propsedge(5, iedge)
-          else
-            ic = ic + 1
-            swa%nix(ic) = -this%propsedge(3, iedge)
-            swa%niy(ic) = -this%propsedge(4, iedge)
-            swa%di(ic) = this%propsedge(5, iedge)
-            if (area > DZERO) then
-              swa%vi(ic) = this%propsedge(1, iedge) / area
-            else
-              swa%vi(ic) = DZERO
-            end if
-          end if
-        end do
-      end if
-      !
-      ! -- Assign number of vertical and horizontal connections
-      ncz = iz
-      nc = ic
-      !
-      ! -- calculate z weight (wiz) and z velocity
-      if (ncz == 1) then
-        swa%wiz(1) = DONE
-      else
-        dsumz = DZERO
-        do iz = 1, ncz
-          dsumz = dsumz + swa%diz(iz)
-        end do
-        denom = (ncz - DONE)
-        if (denom < DZERO) denom = DZERO
-        dsumz = dsumz + DEM10 * dsumz
-        do iz = 1, ncz
-          if (dsumz > DZERO) swa%wiz(iz) = DONE - swa%diz(iz) / dsumz
-          if (denom > 0) then
-            swa%wiz(iz) = swa%wiz(iz) / denom
-          else
-            swa%wiz(iz) = DZERO
-          end if
-        end do
-      end if
-      vz = DZERO
-      do iz = 1, ncz
-        vz = vz + swa%wiz(iz) * swa%viz(iz)
-      end do
-      !
-      ! -- distance-based weighting
-      nc = ic
-      dsumx = DZERO
-      dsumy = DZERO
-      dsumz = DZERO
-      do ic = 1, nc
-        swa%wix(ic) = swa%di(ic) * abs(swa%nix(ic))
-        swa%wiy(ic) = swa%di(ic) * abs(swa%niy(ic))
-        dsumx = dsumx + swa%wix(ic)
-        dsumy = dsumy + swa%wiy(ic)
-      end do
-      !
-      ! -- Finish computing omega weights.  Add a tiny bit
-      !    to dsum so that the normalized omega weight later
-      !    evaluates to (essentially) 1 in the case of a single
-      !    relevant connection, avoiding 0/0.
-      dsumx = dsumx + DEM10 * dsumx
-      dsumy = dsumy + DEM10 * dsumy
-      do ic = 1, nc
-        swa%wix(ic) = (dsumx - swa%wix(ic)) * abs(swa%nix(ic))
-        swa%wiy(ic) = (dsumy - swa%wiy(ic)) * abs(swa%niy(ic))
-      end do
-      !
-      ! -- compute B weights
-      dsumx = DZERO
-      dsumy = DZERO
-      do ic = 1, nc
-        swa%bix(ic) = swa%wix(ic) * sign(DONE, swa%nix(ic))
-        swa%biy(ic) = swa%wiy(ic) * sign(DONE, swa%niy(ic))
-        dsumx = dsumx + swa%wix(ic) * abs(swa%nix(ic))
-        dsumy = dsumy + swa%wiy(ic) * abs(swa%niy(ic))
-      end do
-      if (dsumx > DZERO) dsumx = DONE / dsumx
-      if (dsumy > DZERO) dsumy = DONE / dsumy
-      axy = DZERO
-      ayx = DZERO
-      do ic = 1, nc
-        swa%bix(ic) = swa%bix(ic) * dsumx
-        swa%biy(ic) = swa%biy(ic) * dsumy
-        axy = axy + swa%bix(ic) * swa%niy(ic)
-        ayx = ayx + swa%biy(ic) * swa%nix(ic)
-      end do
-      !
-      ! -- Calculate specific discharge.  The divide by zero checking below
-      !    is problematic for cells with only one flow, such as can happen
-      !    with triangular cells in corners.  In this case, the resulting
-      !    cell velocity will be calculated as zero.  The method should be
-      !    improved so that edge flows of zero are included in these
-      !    calculations.  But this needs to be done with consideration for LGR
-      !    cases in which flows are submitted from an exchange.
-      vx = DZERO
-      vy = DZERO
-      do ic = 1, nc
-        vx = vx + (swa%bix(ic) - axy * swa%biy(ic)) * swa%vi(ic)
-        vy = vy + (swa%biy(ic) - ayx * swa%bix(ic)) * swa%vi(ic)
-      end do
-      denom = DONE - axy * ayx
-      if (denom /= DZERO) then
-        vx = vx / denom
-        vy = vy / denom
-      end if
-      !
-      this%spdis(1, n) = vx
-      this%spdis(2, n) = vy
-      this%spdis(3, n) = vz
-      !
-    end do
-
+    ! -- Calculate specific discharge of each cell
+    args%nodes = this%dis%nodes
+    args%nja = this%dis%con%nja
+    args%njas = this%dis%con%njas
+    args%nedges = this%nedges
+    args%inewton = this%inewton
+    args%ibound = c_loc(this%ibound)
+    args%icelltype = c_loc(this%icelltype)
+    args%hnew = c_loc(this%hnew)
+    args%sat = c_loc(this%sat)
+    args%top = c_loc(this%dis%top)
+    args%bot = c_loc(this%dis%bot)
+    args%ia = c_loc(this%dis%con%ia)
+    args%ja = c_loc(this%dis%con%ja)
+    args%jas = c_loc(this%dis%con%jas)
+    args%ihc = c_loc(this%dis%con%ihc)
+    args%hwva = c_loc(this%dis%con%hwva)
+    args%cl1 = c_loc(this%dis%con%cl1)
+    args%cl2 = c_loc(this%dis%con%cl2)
+    args%conlen = c_loc(this%spdis_conlen)
+    args%xnormal = c_loc(this%spdis_xn)
+    args%ynormal = c_loc(this%spdis_yn)
+    args%flowja = c_loc(flowja)
+    args%iedge_ptr = c_null_ptr
+    args%edge_idxs = c_null_ptr
+    args%ihcedge = c_null_ptr
+    args%propsedge = c_null_ptr
+    if (this%nedges > 0) then
+      args%iedge_ptr = c_loc(this%iedge_ptr)
+      args%edge_idxs = c_loc(this%edge_idxs)
+      args%ihcedge = c_loc(this%ihcedge)
+      args%propsedge = c_loc(this%propsedge)
+    end if
+    call gwf_npf_spdis(args, this%spdis)
   end subroutine calc_spdis
 
   !> @brief Save specific discharge in binary format to ibinun
@@ -2958,33 +2838,6 @@ contains
     !
     this%nedges = this%nedges + nedges
   end subroutine increase_edge_count
-
-  !> @brief Calculate the maximum number of connections for any cell
-  !<
-  function calc_max_conns(this) result(max_conns)
-    class(GwfNpfType) :: this
-    integer(I4B) :: max_conns
-    ! local
-    integer(I4B) :: n, m, ic
-
-    max_conns = 0
-    do n = 1, this%dis%nodes
-
-      ! Count internal model connections
-      ic = this%dis%con%ia(n + 1) - this%dis%con%ia(n) - 1
-
-      ! Add edge connections
-      do m = 1, this%nedges
-        if (this%nodedge(m) == n) then
-          ic = ic + 1
-        end if
-      end do
-
-      ! Set max number of connections for any cell
-      if (ic > max_conns) max_conns = ic
-    end do
-
-  end function calc_max_conns
 
   !> @brief Provide the npf package with edge properties
   !<

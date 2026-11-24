@@ -3,6 +3,7 @@
 pub mod array_read;
 pub mod block_parser;
 pub mod constants;
+pub mod guarded_div;
 pub mod h_geo_util;
 pub mod idm;
 pub mod memory;

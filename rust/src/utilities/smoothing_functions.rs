@@ -4,6 +4,7 @@
 //! results match bit for bit. Fortran `x**DTWO` is written `x.powf(DTWO)`.
 
 use crate::utilities::constants::*;
+use crate::utilities::guarded_div::guarded_div;
 
 pub mod ffi;
 
@@ -171,11 +172,15 @@ pub fn s_quadratic_saturation(top: f64, bot: f64, x: f64, eps: Option<f64>) -> f
         let av = DONE / (DONE - teps);
         let bri = DONE - br;
         if br < teps {
-            av * DHALF * (br * br) / teps
+            guarded_div(av * DHALF * (br * br), teps, br < teps)
         } else if br < (DONE - teps) {
             av * br + DHALF * (DONE - av)
         } else if br < DONE {
-            DONE - ((av * DHALF * (bri * bri)) / teps)
+            DONE - guarded_div(
+                av * DHALF * (bri * bri),
+                teps,
+                br >= DONE - teps && br < DONE,
+            )
         } else {
             DONE
         }
@@ -221,11 +226,11 @@ pub fn s_quadratic_saturation_derivative(top: f64, bot: f64, x: f64, eps: Option
     let av = DONE / (DONE - teps);
     let bri = DONE - br;
     let y = if br < teps {
-        av * br / teps
+        guarded_div(av * br, teps, br < teps)
     } else if br < (DONE - teps) {
         av
     } else if br < DONE {
-        av * bri / teps
+        guarded_div(av * bri, teps, br >= DONE - teps && br < DONE)
     } else {
         DZERO
     };

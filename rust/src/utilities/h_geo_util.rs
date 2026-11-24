@@ -1,6 +1,7 @@
 //! Hydrogeologic utilities (HGeoUtil.f90).
 
 use crate::utilities::constants::{DONE, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 
 /// Effective hydraulic conductivity in the direction of the unit vector
 /// (vg1, vg2, vg3), for a conductivity ellipsoid with principal values k11,
@@ -55,7 +56,7 @@ pub fn hyeff(
         }
         let denom = d1 + d2 + d3;
         if denom > DZERO {
-            k = dnum / denom;
+            k = guarded_div(dnum, denom, denom > DZERO);
         }
     } else if iavgmeth == 1 {
         k = ve1 * ve1 * k11 + ve2 * ve2 * k22 + ve3 * ve3 * k33;

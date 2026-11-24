@@ -3,6 +3,7 @@
 pub const DZERO: f64 = 0.0;
 pub const DHALF: f64 = 0.5;
 pub const DONE: f64 = 1.0;
+pub const DP9: f64 = 0.9;
 pub const DTWO: f64 = 2.0;
 pub const DTHREE: f64 = 3.0;
 pub const DFOUR: f64 = 4.0;
@@ -20,6 +21,7 @@ pub const DEM3: f64 = 1.0e-3;
 pub const DEM5: f64 = 1.0e-5;
 pub const DEM6: f64 = 1.0e-6;
 pub const DEM8: f64 = 1.0e-8;
+pub const DEM10: f64 = 1.0e-10;
 pub const DEM14: f64 = 1.0e-14;
 pub const DEM20: f64 = 1.0e-20;
 pub const DEM30: f64 = 1.0e-30;

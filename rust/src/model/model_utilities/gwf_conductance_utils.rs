@@ -1,6 +1,7 @@
 //! Conductance between two cells (GwfConductanceUtils.f90).
 
 use crate::utilities::constants::{C3D_STAGGERED, DHALF, DLNHIGH, DLNLOW, DONE, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 
 /// Cell averaging methods (CCOND_*): harmonic mean, logarithmic mean,
 /// arithmetic-mean thickness with logarithmic-mean conductivity, and
@@ -113,7 +114,7 @@ pub fn vcond(
     let bovk2 = satmtmp * (topm - botm) * DHALF / vkm;
     let denom = bovk1 + bovk2;
     if denom != DZERO {
-        flowarea / denom
+        guarded_div(flowarea, denom, denom != DZERO)
     } else {
         DZERO
     }
@@ -135,32 +136,30 @@ pub fn condmean(
     let t2 = k2 * thick2;
     match iavgmeth {
         CCOND_HMEAN => {
-            if t1 * t2 > DZERO {
-                width * t1 * t2 / (t1 * cl2 + t2 * cl1)
+            let ok = t1 * t2 > DZERO;
+            if ok {
+                guarded_div(width * t1 * t2, t1 * cl2 + t2 * cl1, ok)
             } else {
                 DZERO
             }
         }
         CCOND_LMEAN => {
-            let tmean = if t1 * t2 > DZERO {
-                logmean(t1, t2)
-            } else {
-                DZERO
-            };
+            let ok = t1 * t2 > DZERO;
+            // a mean of ones, discarded, when the test fails
+            let (a, b) = if ok { (t1, t2) } else { (DONE, DONE) };
+            let tmean = if ok { logmean(a, b) } else { DZERO };
             tmean * width / (cl1 + cl2)
         }
         CCOND_AMTLMK => {
-            let kmean = if k1 * k2 > DZERO {
-                logmean(k1, k2)
-            } else {
-                DZERO
-            };
+            let ok = k1 * k2 > DZERO;
+            let (a, b) = if ok { (k1, k2) } else { (DONE, DONE) };
+            let kmean = if ok { logmean(a, b) } else { DZERO };
             kmean * DHALF * (thick1 + thick2) * width / (cl1 + cl2)
         }
         CCOND_AMTHMK => {
             let denom = k1 * cl2 + k2 * cl1;
             let kmean = if denom > DZERO {
-                k1 * k2 / denom
+                guarded_div(k1 * k2, denom, denom > DZERO)
             } else {
                 DZERO
             };
@@ -189,6 +188,60 @@ pub fn staggered_thkfrac(top: f64, bot: f64, sat: f64, topc: f64, botc: f64) -> 
     let sill_bot = bot.max(botc);
     let tp = bot + sat * (top - bot);
     (tp.min(sill_top) - sill_bot).max(DZERO)
+}
+
+/// Wetted thickness of the connection between cells n and m (thksatnm):
+/// zero if either is inactive, the mean of the cell thicknesses if both
+/// are confined, the upstream wetted thickness with `iupstream` 1, and
+/// otherwise the mean of the wetted thicknesses.
+#[allow(clippy::too_many_arguments)]
+pub fn thksatnm(
+    ibdn: i32,
+    ibdm: i32,
+    ictn: i32,
+    ictm: i32,
+    iupstream: i32,
+    ihc: i32,
+    hn: f64,
+    hm: f64,
+    satn: f64,
+    satm: f64,
+    topn: f64,
+    topm: f64,
+    botn: f64,
+    botm: f64,
+) -> f64 {
+    if ibdn == 0 || ibdm == 0 {
+        DZERO
+    } else if ictn == 0 && ictm == 0 {
+        let (thksatn, thksatm) = if ihc == C3D_STAGGERED {
+            let sill_top = topn.min(topm);
+            let sill_bot = botn.max(botm);
+            let t = (sill_top - sill_bot).max(DZERO);
+            (t, t)
+        } else {
+            (topn - botn, topm - botm)
+        };
+        DHALF * (thksatn + thksatm)
+    } else if iupstream == 1 {
+        if hn > hm {
+            satn * (topn - botn)
+        } else if hm > hn {
+            satm * (topm - botm)
+        } else {
+            (satn * (topn - botn)).max(satm * (topm - botm))
+        }
+    } else {
+        let (thksatn, thksatm) = if ihc == C3D_STAGGERED {
+            (
+                staggered_thkfrac(topn, botn, satn, topm, botm),
+                staggered_thkfrac(topm, botm, satm, topn, botn),
+            )
+        } else {
+            (satn * (topn - botn), satm * (topm - botm))
+        };
+        DHALF * (thksatn + thksatm)
+    }
 }
 
 #[cfg(test)]

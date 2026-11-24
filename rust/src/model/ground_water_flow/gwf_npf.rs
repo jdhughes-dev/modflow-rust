@@ -6,6 +6,9 @@
 //! the right-hand side here, as the Fortran did.
 
 pub mod ffi;
+pub mod saturation;
+pub mod spdis;
+pub mod wetdry;
 
 use crate::model::model_utilities::gwf_conductance_utils::{hcond, vcond};
 use crate::utilities::constants::{C3D_STAGGERED, C3D_VERTICAL, DEM2, DZERO};

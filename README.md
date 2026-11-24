@@ -124,8 +124,9 @@ against `bin/`.
    Fortran-allocated components.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
    boundary packages, OC and budget output, then the advanced packages.
-   Done: the STO default storage, the NPF default flow formulation, and
-   the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows (see below).
+   Done: the STO default storage, NPF other than XT3D and the saturated
+   conductance, and the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and
+   flows (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -173,6 +174,21 @@ are capped at. At -O2/-O3 gfortran fuses by default (`-ffp-contract=fast`),
 which changes the Fortran results in the last bit; adding `-ffp-contract=off`
 restores agreement. Linux builds at -O2 will need that flag (or tolerance
 comparison) for parity checks.
+
+MODFLOW traps floating-point division by zero and invalid operations
+(`-ffpe-trap`), and the trap applies to the Rust code too. LLVM may compute a
+division the Fortran makes only after a test (`if (d > 0) x = 1 / d`) before
+the test, and discard the result when it fails, so a zero divisor traps
+(SIGILL on macOS arm64) where the Fortran would not divide. Such divisions
+use `guarded_div` (`rust/src/utilities/guarded_div.rs`), which divides by one
+when the test fails and hides the divisor from the optimizer; the result is
+unchanged. A division the Fortran makes unconditionally is written plainly.
+
+`pixi run check-parity KEEP_DIR` reruns each kept workspace with the
+reference build in parallel and caches the hashes of its inputs and outputs
+in `.parity-cache/`, one file per reference build. A later check compares a
+workspace whose inputs are unchanged with the cached hashes instead of
+rerunning the reference.
 
 Input data model result: 788 simulations (the GWF autotests above,
 modflow6-testmodels, modflow6-examples, modflow6-largetestmodels) load with
@@ -307,7 +323,15 @@ of each term, and the Fortran adds them; its reads and writes of a matrix
 value that leave it unchanged are dropped. The flows (`default_flow_cq`)
 use the same conductance and write `flowja` directly; they include masked
 connections, as the Fortran does, so the normals are computed for those too.
-XT3D, the specific discharge, and the other NPF routines are still Fortran.
+The saturation of each cell (`saturation.rs`, each iteration and from the
+starting heads), the Newton-Raphson under-relaxation of heads below the
+bottom of a stack, wetting and drying (`wetdry.rs`), and the specific
+discharge (`spdis.rs`) are computed in Rust too. The Fortran reports the
+cells that wet and dry, in the order Rust returns them. The specific
+discharge needs the length and horizontal normal of each connection, which
+depend on the grid type, so the Fortran computes them on the first call and
+passes them in. XT3D and the saturated conductance (`calc_condsat`, run at
+setup and when K changes) are still Fortran.
 
 Boundary packages: `boundary_package.rs` computes the flow between each
 boundary and its cell (`bnd_cq_simrate`) and the part sent to the mover
