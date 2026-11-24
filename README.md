@@ -127,8 +127,8 @@ against `bin/`.
    Done: the DIS, DISV, and DISU grids and their connections, IC, the STO
    default storage, NPF (with XT3D, which GWT dispersion and GWE conduction
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
-   the budget table and output control decisions, HFB, BUY, and VSC (see
-   below).
+   the budget table and output control decisions, HFB, BUY, VSC, and the
+   water mover (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -355,6 +355,14 @@ viscosity ratios of the boundaries and of the flow between two cells, and
 the conductivities NPF uses with them. The Fortran of both packages reads
 the input, finds the auxiliary columns of each boundary package, and
 points at the concentrations of the transport models.
+
+Water mover: `mover.rs` computes the rate each mover takes from its
+provider, by type, and adds it to the receiver; `package_mover.rs` resets
+the mover arrays of each package; and `gwf_mvr.rs` sums the rates each
+package provides and receives for the mover budget. The Fortran mover
+passes the elements of the provider and receiver arrays it points at, one
+mover at a time in its order, since movers that share a provider draw on
+it in turn. The exchange mover uses the same updates.
 
 Budget and output control: `budget.rs` (in `rust/src/utilities/`) sums
 the inflows and outflows of each term, accumulates the volumes of a time
