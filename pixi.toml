@@ -101,6 +101,7 @@ check-upstream = "python tools/check_upstream.py"
 setup-reference = { cmd = "meson setup --prefix=$PIXI_PROJECT_ROOT/bin --bindir=rebuilt --libdir=rebuilt -Dunit_tests=disabled $PIXI_PROJECT_ROOT/builddir-reference modflow6", env = { PKG_CONFIG_PATH = "$CONDA_PREFIX/lib/pkgconfig" } }
 build-reference = { cmd = "meson install -C builddir-reference" }
 check-parity = "python tools/check_parity.py"
+token-usage = "python tools/token_usage.py"
 check-loader = "python tools/check_loader.py"
 
 # os-specific default tasks
