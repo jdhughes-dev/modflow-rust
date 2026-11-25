@@ -71,6 +71,30 @@ impl Buy<'_> {
         cl1 / (cl1 + cl2)
     }
 
+    /// Elevations of n and m for the hydraulic head formulation, and the
+    /// weight of n recalculated for a vertical connection so the change in
+    /// density stays where CL1 and CL2 place it for full cells
+    /// (hh_weight_elev).
+    fn hh_weight_elev(&self, n: usize, m: usize, js: usize, wt: f64) -> (f64, f64, f64) {
+        let p = self.npf;
+        let elevn = self.elev[n];
+        let elevm = self.elev[m];
+        if p.ihc[js] != 0 {
+            return (wt, elevn, elevm);
+        }
+        let zcn = DHALF * (p.top[n] + p.bot[n]);
+        let zcm = DHALF * (p.top[m] + p.bot[m]);
+        if elevn == zcn && elevm == zcm {
+            return (wt, elevn, elevm);
+        }
+        if elevn == elevm {
+            return (wt, elevn, elevm);
+        }
+        let zswitch = zcn - wt * (zcn - zcm);
+        let wt = (elevn - zswitch) / (elevn - elevm);
+        (wt.clamp(DZERO, DONE), elevn, elevm)
+    }
+
     /// Elevation of the middle of the saturated part of cell n.
     fn sat_elev(&self, n: usize) -> f64 {
         let p = self.npf;
@@ -138,7 +162,7 @@ impl Buy<'_> {
     fn calchhterms(&self, n: usize, m: usize, ipos: usize, hn: f64, hm: f64) -> (f64, f64, f64) {
         let js = self.isym(ipos);
         let wt = self.weight(n, m, js);
-        let (elevn, elevm) = (self.elev[n], self.elev[m]);
+        let (wt, elevn, elevm) = self.hh_weight_elev(n, m, js, wt);
         let elevnm = (DONE - wt) * elevn + wt * elevm;
         let cond = self.conductance(n, m, ipos, hn, hm);
         let rhonormn = self.dense[n] / self.denseref;
@@ -160,15 +184,17 @@ impl Buy<'_> {
     /// Buoyancy flow from the higher into the lower numbered cell per unit
     /// conductance (calc_gbuy).
     fn calc_gbuy(&self, n: usize, m: usize, ipos: usize, hn: f64, hm: f64) -> f64 {
-        let wt = self.weight(n, m, self.isym(ipos));
+        let js = self.isym(ipos);
+        let wt = self.weight(n, m, js);
         let rhonormn = self.dense[n] / self.denseref;
         let rhonormm = self.dense[m] / self.denseref;
-        let rhoterm = wt * rhonormn + (DONE - wt) * rhonormm;
         if self.iform == 0 {
+            let rhoterm = wt * rhonormn + (DONE - wt) * rhonormm;
             let (elevn, elevm) = self.freshwater_elevs(n, m);
             (rhoterm - DONE) * (elevm - elevn)
         } else {
-            let (elevn, elevm) = (self.elev[n], self.elev[m]);
+            let (wt, elevn, elevm) = self.hh_weight_elev(n, m, js, wt);
+            let rhoterm = wt * rhonormn + (DONE - wt) * rhonormm;
             let elevnm = (DONE - wt) * elevn + wt * elevm;
             (rhoterm - DONE) * (hm - hn)
                 + (rhonormm - rhonormn) * ((DONE - wt) * hn + wt * hm - elevnm)
