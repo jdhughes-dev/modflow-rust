@@ -131,9 +131,9 @@ against `bin/`.
    water mover, the UZF unsaturated-zone cells, the SFR reaches, the
    LAK stage solution, and the CSUB stresses and storage (see below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
-   done: advection, source and sink mixing, GWT dispersion, GWT mobile and
-   immobile storage, decay, and sorption, the CNC and SRC boundaries, and
-   the flow model terms.
+   done: advection, source and sink mixing, GWT dispersion and GWE
+   conduction, GWT mobile and immobile storage, decay, and sorption, the
+   CNC, SRC, CTP, and ESL boundaries, and the flow model terms.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -511,6 +511,9 @@ the specific discharge, the coefficient of each connection when the flows
 change, and the terms and flows without XT3D; with XT3D the Rust XT3D
 kernels are called as before. The unit normal of each connection comes from
 the grid, so the Fortran fills them once. Input and output stay in Fortran.
+GWE conduction (`gwe_cnd.rs`) builds its tensor from the bulk thermal
+conductivity and uses the same coefficient, terms, and flows, with each
+cell's saturation taken as 1 when wet and 0 when dry, as the Fortran does.
 
 Source and sink mixing: `tsp_ssm.rs` sets the mixing terms of each flow
 boundary from its flow and concentration; the Fortran still reads the flow,

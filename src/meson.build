@@ -199,7 +199,7 @@ modflow_sources = files(
     upstream_src / 'Model' / 'Geometry' / 'CircularGeometry.f90',
     upstream_src / 'Model' / 'Geometry' / 'RectangularGeometry.f90',
     upstream_src / 'Model' / 'GroundWaterEnergy' / 'gwe.f90',
-    upstream_src / 'Model' / 'GroundWaterEnergy' / 'gwe-cnd.f90',
+    'Model' / 'GroundWaterEnergy' / 'gwe-cnd.f90',
     'Model' / 'GroundWaterEnergy' / 'gwe-ctp.f90',
     'Model' / 'GroundWaterEnergy' / 'gwe-esl.f90',
     upstream_src / 'Model' / 'GroundWaterEnergy' / 'gwe-est.f90',
