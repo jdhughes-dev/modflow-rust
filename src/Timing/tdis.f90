@@ -109,16 +109,16 @@ module TdisModule
       real(c_double), dimension(*), intent(in) :: perlen
       real(c_double) :: t
     end function tdis_rs_total_time
-    function tdis_rs_check_timing(nper, perlen, nstp, tsmult, kper, kstp, &
-                                  dt) result(code) &
+    function tdis_rs_check_timing(nper, perlen, nstp, tsmult, code, kper, &
+                                  kstp, dt) result(nfound) &
       bind(C, name='tdis_rs_check_timing')
       import :: c_int, c_double
       integer(c_int), value, intent(in) :: nper
       real(c_double), dimension(*), intent(in) :: perlen, tsmult
       integer(c_int), dimension(*), intent(in) :: nstp
-      integer(c_int), intent(out) :: kper, kstp
-      real(c_double), intent(out) :: dt
-      integer(c_int) :: code
+      integer(c_int), dimension(*), intent(inout) :: code, kper, kstp
+      real(c_double), dimension(*), intent(inout) :: dt
+      integer(c_int) :: nfound
     end function tdis_rs_check_timing
     function tdis_rs_time_summary(itmuni, delt, pertim, totim, rows) &
       result(defined) bind(C, name='tdis_rs_time_summary')
@@ -644,9 +644,10 @@ contains
 
   !> @brief Check the tdis timing information
   !!
-  !! Return back to tdis_read_timing if an error condition is found and let the
-  !! ustop routine be called there instead so the StoreErrorUnit routine can be
-  !! called to assign the correct file name.
+  !! Check every stress period and store an error for each invalid one. The
+  !! caller checks the error count afterward so the StoreErrorUnit routine can
+  !! be called to assign the correct file name. Time step lengths are only
+  !! checked for periods that pass the other checks and are not zero length.
   !<
   subroutine check_tdis_timing(nper, perlen, nstp, tsmult)
     ! -- modules
@@ -658,8 +659,9 @@ contains
     integer(I4B), dimension(:), contiguous, intent(in) :: nstp
     real(DP), dimension(:), contiguous, intent(in) :: tsmult
     ! -- local
-    integer(I4B) :: kper, kstp
-    real(DP) :: dt
+    integer(I4B), dimension(3*nper) :: code, kper, kstp
+    real(DP), dimension(3*nper) :: dt
+    integer(I4B) :: i, nfound
     character(len=LINELENGTH) :: errmsg
     ! -- formats
     character(len=*), parameter :: fmtpwarn = &
@@ -671,23 +673,27 @@ contains
       "('Time step length of ', G0, ' is too small in period ', I0, &
       &' and time step ', I0)"
     !
-    select case (tdis_rs_check_timing(nper, perlen, nstp, tsmult, kper, &
-                                      kstp, dt))
-    case (1)
-      write (errmsg, fmtsperror) 'Number of time steps less than one ', kper
-      call store_error(errmsg)
-    case (2)
-      write (iout, fmtpwarn) kper
-    case (3)
-      write (errmsg, fmtsperror) 'TSMULT must be greater than 0.0 ', kper
-      call store_error(errmsg)
-    case (4)
-      write (errmsg, fmtsperror) 'PERLEN cannot be less than 0.0 ', kper
-      call store_error(errmsg)
-    case (5)
-      write (errmsg, fmtdterror) dt, kper, kstp
-      call store_error(errmsg)
-    end select
+    nfound = tdis_rs_check_timing(nper, perlen, nstp, tsmult, code, kper, &
+                                  kstp, dt)
+    do i = 1, nfound
+      select case (code(i))
+      case (1)
+        write (errmsg, fmtsperror) 'Number of time steps less than one ', &
+          kper(i)
+        call store_error(errmsg)
+      case (2)
+        write (iout, fmtpwarn) kper(i)
+      case (3)
+        write (errmsg, fmtsperror) 'TSMULT must be greater than 0.0 ', kper(i)
+        call store_error(errmsg)
+      case (4)
+        write (errmsg, fmtsperror) 'PERLEN cannot be less than 0.0 ', kper(i)
+        call store_error(errmsg)
+      case (5)
+        write (errmsg, fmtdterror) dt(i), kper(i), kstp(i)
+        call store_error(errmsg)
+      end select
+    end do
   end subroutine check_tdis_timing
 
 end module TdisModule

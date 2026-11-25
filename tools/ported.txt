@@ -88,7 +88,7 @@ src/Solution/LinearMethods/ImsLinearMisc.f90                              8b2d3d
 src/Solution/LinearMethods/ImsReordering.f90                              81b5bfa6bba9de6c9b329b3543c64d7541193494  rust/src/solution/linear_methods/ims_reordering.rs
 src/Solution/NumericalSolution.f90                                        5a1583d6598969097450f4c38143c1f87ed56f9f  src/Solution/NumericalSolution.f90
 src/Timing/ats.f90                                                        ae58e38db0d2bba49ea15d63414912e74b72f622  src/Timing/ats.f90
-src/Timing/tdis.f90                                                       e83de27ebb4d57f28ec7f8aa31ba2908d20a4ec1  src/Timing/tdis.f90
+src/Timing/tdis.f90                                                       61a2ad75d07ecfb869efd52741e88ae6a95fa191  src/Timing/tdis.f90
 src/Utilities/ArrayRead/ArrayReaderBase.f90                               fbac684d7ac4d624cb5dfe8fc196c8320d79f34f  rust/src/utilities/array_read/array_reader_base.rs
 src/Utilities/BlockParser.f90                                             9a4571a9c506f9478ac360e1578f321a29b03d6f  rust/src/utilities/block_parser.rs
 src/Utilities/Budget.f90                                                  70181f4ed2331c3a9b85749de92570b8d4a839c1  src/Utilities/Budget.f90

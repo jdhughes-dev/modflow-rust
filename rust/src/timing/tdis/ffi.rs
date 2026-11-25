@@ -1,8 +1,9 @@
 //! C entry points for the temporal discretization.
 //!
 //! # Safety
-//! `perlen`, `nstp`, and `tsmult` hold `nper` values, `rows` 15, and `ats`
-//! is null or one record; the other pointers are single values.
+//! `perlen`, `nstp`, and `tsmult` hold `nper` values, the timing check
+//! arrays `3 * nper`, `rows` 15, and `ats` is null or one record; the other
+//! pointers are single values.
 
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
@@ -13,6 +14,7 @@ use super::{
     Clock, Periods, TimingCheck, advance, check_timing, delt_reset, set_counters, set_delt,
     start_step, time_summary, total_time,
 };
+use crate::model::model_utilities::boundary_package::ffi::values_mut;
 use crate::timing::ats::AtsRecord;
 
 /// The period data, or none when `nper` is 0, since an empty Fortran array
@@ -108,33 +110,44 @@ pub unsafe extern "C" fn tdis_rs_total_time(nper: i32, perlen: *const f64) -> f6
     unsafe { total_time(from_raw_parts(perlen, n)) }
 }
 
-/// Check the period data: 0 when it is valid, 1 for fewer than one time
-/// step, 2 for a zero period length (a warning), 3 for a multiplier of zero
-/// or less, 4 for a negative period length, and 5 for a step too short,
-/// with the period, step, and step length in `kper`, `kstp`, and `dt`.
+/// Check the period data. Each problem found is returned in order in
+/// `code` (1 for fewer than one time step, 2 for a zero period length, a
+/// warning, 3 for a multiplier of zero or less, 4 for a negative period
+/// length, and 5 for a step too short), with its period, step, and step
+/// length in `kper`, `kstp`, and `dt`; the arrays hold `3 * nper` values.
+/// Returns the number of problems.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn tdis_rs_check_timing(
     nper: i32,
     perlen: *const f64,
     nstp: *const i32,
     tsmult: *const f64,
+    code: *mut i32,
     kper: *mut i32,
     kstp: *mut i32,
     dt: *mut f64,
 ) -> i32 {
     unsafe {
-        let (code, k, s, d) = match check_timing(&periods(nper, perlen, nstp, tsmult)) {
-            TimingCheck::Ok => (0, 0, 0, 0.0),
-            TimingCheck::NoSteps(k) => (1, k, 0, 0.0),
-            TimingCheck::ZeroLength(k) => (2, k, 0, 0.0),
-            TimingCheck::BadMultiplier(k) => (3, k, 0, 0.0),
-            TimingCheck::NegativeLength(k) => (4, k, 0, 0.0),
-            TimingCheck::StepTooShort { kper, kstp, dt } => (5, kper, kstp, dt),
-        };
-        *kper = k;
-        *kstp = s;
-        *dt = d;
-        code
+        let found = check_timing(&periods(nper, perlen, nstp, tsmult));
+        let n = 3 * nper.max(0) as usize;
+        let code = values_mut(code, n);
+        let kper = values_mut(kper, n);
+        let kstp = values_mut(kstp, n);
+        let dt = values_mut(dt, n);
+        for (i, f) in found.iter().enumerate() {
+            let (c, k, s, d) = match *f {
+                TimingCheck::NoSteps(k) => (1, k, 0, 0.0),
+                TimingCheck::ZeroLength(k) => (2, k, 0, 0.0),
+                TimingCheck::BadMultiplier(k) => (3, k, 0, 0.0),
+                TimingCheck::NegativeLength(k) => (4, k, 0, 0.0),
+                TimingCheck::StepTooShort { kper, kstp, dt } => (5, kper, kstp, dt),
+            };
+            code[i] = c;
+            kper[i] = k;
+            kstp[i] = s;
+            dt[i] = d;
+        }
+        found.len() as i32
     }
 }
 

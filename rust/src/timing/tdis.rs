@@ -182,44 +182,49 @@ pub fn time_summary(itmuni: i32, delt: f64, pertim: f64, totim: f64) -> Option<[
     Some(rows)
 }
 
-/// Outcome of the timing check (check_tdis_timing), with the period, and
-/// for a step too short, the step and its length.
+/// A problem found by the timing check (check_tdis_timing), with the
+/// period, and for a step too short, the step and its length.
 #[derive(Debug, PartialEq)]
 pub enum TimingCheck {
-    Ok,
     /// fewer than one time step in the period (error)
     NoSteps(i32),
-    /// a zero period length (warning; later periods are not checked)
+    /// a zero period length (warning; its steps are not checked)
     ZeroLength(i32),
     /// a multiplier of zero or less (error)
     BadMultiplier(i32),
     /// a negative period length (error)
     NegativeLength(i32),
     /// a step too short to advance the time (error)
-    StepTooShort {
-        kper: i32,
-        kstp: i32,
-        dt: f64,
-    },
+    StepTooShort { kper: i32, kstp: i32, dt: f64 },
 }
 
-/// Check the period data; the first problem found ends the check.
-pub fn check_timing(p: &Periods) -> TimingCheck {
+/// Check every period, in order; the steps of a period are checked only
+/// when its other data are valid and its length is not zero.
+pub fn check_timing(p: &Periods) -> Vec<TimingCheck> {
+    let mut found = Vec::new();
     let mut tstart = DZERO;
     let mut tend = DZERO;
     for k in 0..p.perlen.len() {
         let kper = k as i32 + 1;
+        let mut valid = true;
         if p.nstp[k] <= 0 {
-            return TimingCheck::NoSteps(kper);
-        }
-        if p.perlen[k] == DZERO {
-            return TimingCheck::ZeroLength(kper);
+            found.push(TimingCheck::NoSteps(kper));
+            valid = false;
         }
         if p.tsmult[k] <= DZERO {
-            return TimingCheck::BadMultiplier(kper);
+            found.push(TimingCheck::BadMultiplier(kper));
+            valid = false;
         }
         if p.perlen[k] < DZERO {
-            return TimingCheck::NegativeLength(kper);
+            found.push(TimingCheck::NegativeLength(kper));
+            valid = false;
+        }
+        if !valid {
+            continue;
+        }
+        if p.perlen[k] == DZERO {
+            found.push(TimingCheck::ZeroLength(kper));
+            continue;
         }
         let mut dt = DZERO;
         for kstp in 1..=p.nstp[k] {
@@ -230,12 +235,13 @@ pub fn check_timing(p: &Periods) -> TimingCheck {
             }
             tend = tstart + dt;
             if tstart == tend {
-                return TimingCheck::StepTooShort { kper, kstp, dt };
+                found.push(TimingCheck::StepTooShort { kper, kstp, dt });
+                break;
             }
         }
         tstart = tend;
     }
-    TimingCheck::Ok
+    found
 }
 
 #[cfg(test)]
@@ -284,13 +290,22 @@ mod tests {
             nstp: &[1, 2],
             tsmult: &[1.0, 1.0],
         };
-        assert_eq!(check_timing(&ok), TimingCheck::Ok);
+        assert!(check_timing(&ok).is_empty());
+        // every period is checked, after a zero-length one too
         let bad = Periods {
-            perlen: &[1.0, 2.0],
-            nstp: &[1, 0],
-            tsmult: &[1.0, 1.0],
+            perlen: &[0.0, 2.0, -1.0],
+            nstp: &[1, 0, 1],
+            tsmult: &[1.0, 1.0, 0.0],
         };
-        assert_eq!(check_timing(&bad), TimingCheck::NoSteps(2));
+        assert_eq!(
+            check_timing(&bad),
+            vec![
+                TimingCheck::ZeroLength(1),
+                TimingCheck::NoSteps(2),
+                TimingCheck::BadMultiplier(3),
+                TimingCheck::NegativeLength(3),
+            ]
+        );
         assert_eq!(total_time(ok.perlen), 3.0);
     }
 }
