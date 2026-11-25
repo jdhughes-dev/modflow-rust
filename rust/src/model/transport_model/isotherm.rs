@@ -3,11 +3,36 @@
 
 use crate::utilities::constants::{DONE, DZERO};
 use crate::utilities::guarded_div::guarded_div;
+use std::hint::black_box;
 
 pub const SORPTION_OFF: i32 = 0;
 pub const SORPTION_LINEAR: i32 = 1;
 pub const SORPTION_FREUND: i32 = 2;
 pub const SORPTION_LANG: i32 = 3;
+
+/// Effective distribution coefficient of the Freundlich isotherm
+/// (get_freundlich_kd of gwt-ist.f90).
+pub fn freundlich_kd(conc: f64, kf: f64, a: f64) -> f64 {
+    let eps = (FREUND_K / (a * kf)).powf(DONE / (a - DONE));
+    if conc > DZERO {
+        let ceps = black_box(conc + eps);
+        let eps = black_box(eps);
+        kf * ceps.powf(a - DONE) - kf * eps.powf(a - DONE)
+    } else {
+        DZERO
+    }
+}
+
+/// Effective distribution coefficient of the Langmuir isotherm
+/// (get_langmuir_kd of gwt-ist.f90).
+pub fn langmuir_kd(conc: f64, kl: f64, sbar: f64) -> f64 {
+    let ok = conc > DZERO;
+    if ok {
+        guarded_div(kl * sbar, DONE + kl * conc, ok)
+    } else {
+        DZERO
+    }
+}
 
 /// Constant that limits the Freundlich derivative at zero concentration.
 const FREUND_K: f64 = 10.0;
@@ -30,7 +55,10 @@ impl Isotherm<'_> {
                 let a = self.sp2[n];
                 let eps = (FREUND_K / (a * kf)).powf(DONE / (a - DONE));
                 if c[n] > DZERO {
-                    kf * (c[n] + eps).powf(a) - kf * eps.powf(a)
+                    // the powers stay behind the test
+                    let ceps = black_box(c[n] + eps);
+                    let eps = black_box(eps);
+                    kf * ceps.powf(a) - kf * eps.powf(a)
                 } else {
                     DZERO
                 }
@@ -58,7 +86,8 @@ impl Isotherm<'_> {
                 let a = self.sp2[n];
                 let eps = (FREUND_K / (a * kf)).powf(DONE / (a - DONE));
                 if c[n] > DZERO {
-                    a * kf * (c[n] + eps).powf(a - DONE)
+                    let ceps = black_box(c[n] + eps);
+                    a * kf * ceps.powf(a - DONE)
                 } else {
                     DZERO
                 }

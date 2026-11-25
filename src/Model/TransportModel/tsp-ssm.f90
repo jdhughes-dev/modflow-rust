@@ -9,9 +9,9 @@ module TspSsmModule
 
   use iso_c_binding, only: c_int, c_double
   use KindModule, only: DP, I4B, LGP
-  use ConstantsModule, only: DONE, DZERO, LENAUXNAME, LENFTYPE, &
-                             LENPACKAGENAME, LINELENGTH, LENMEMPATH, &
-                             TABLEFT, TABCENTER, LENBUDROWLABEL, LENVARNAME
+  use ConstantsModule, only: DZERO, LENAUXNAME, LENFTYPE, LENPACKAGENAME, &
+                             LINELENGTH, LENMEMPATH, TABLEFT, TABCENTER, &
+                             LENBUDROWLABEL, LENVARNAME
   use SimModule, only: store_error, count_errors, store_error_filename
   use SimVariablesModule, only: errmsg
   use NumericalPackageModule, only: NumericalPackageType

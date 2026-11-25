@@ -33,6 +33,7 @@ src/Model/GroundWaterFlow/submodules/gwf-sfr-steady.f90                   8c309f
 src/Model/GroundWaterFlow/submodules/gwf-sfr-transient.f90                6de0b9555f643bb5106d8667457cab73edc785d2  src/Model/GroundWaterFlow/submodules/gwf-sfr-transient.f90
 src/Model/GroundWaterFlow/submodules/gwf-sfr-tvd.f90                      dba226f2b0e99bd6a4e31f69ba2e804c94992fab  src/Model/GroundWaterFlow/submodules/gwf-sfr-tvd.f90
 src/Model/GroundWaterTransport/gwt-dsp.f90                                5232a4377fb5477a254c82532be1610830418227  src/Model/GroundWaterTransport/gwt-dsp.f90
+src/Model/GroundWaterTransport/gwt-ist.f90                                8c1bc6740ed38d98c36f33d0bc6cb0a8f62ab3b8  src/Model/GroundWaterTransport/gwt-ist.f90
 src/Model/GroundWaterTransport/gwt-mst.f90                                e891da19ab3ebd54db7be45253847f8a221a2c81  src/Model/GroundWaterTransport/gwt-mst.f90
 src/Model/ModelUtilities/BoundaryPackage.f90                              d0b1a15c8a7e3d63266940b2ed512615204ce4c5  src/Model/ModelUtilities/BoundaryPackage.f90
 src/Model/ModelUtilities/Connections.f90                                  e2bb27552480a079a90d9ff1f42310457dc891cb  src/Model/ModelUtilities/Connections.f90

@@ -132,7 +132,7 @@ against `bin/`.
    LAK stage solution, and the CSUB stresses and storage (see below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
    done: advection, source and sink mixing, GWT dispersion, and GWT
-   storage, decay, and sorption.
+   mobile and immobile storage, decay, and sorption.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -519,8 +519,8 @@ model packages.
 Storage and transfer: `gwt_mst.rs` computes the GWT storage, first- and
 zero-order decay, sorption (linear, Freundlich, and Langmuir isotherms, in
 `isotherm.rs`), and decay of the sorbed phase, their rates and flows, and
-the sorbed concentration. The zero-order decay rate is still shared with
-the Fortran IST package.
+the sorbed concentration. `gwt_ist.rs` does the same for each immobile
+domain, with its concentration and budget items.
 
 ## IMS
 
