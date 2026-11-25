@@ -132,7 +132,8 @@ against `bin/`.
    LAK stage solution, and the CSUB stresses and storage (see below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
    done: advection, source and sink mixing, GWT dispersion, GWT mobile and
-   immobile storage, decay, and sorption, and the CNC and SRC boundaries.
+   immobile storage, decay, and sorption, the CNC and SRC boundaries, and
+   the flow model terms.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -525,6 +526,10 @@ domain, with its concentration and budget items.
 Boundaries: CNC sets its cells and balances their flows with the CHD
 kernels in `gwf_chd.rs`, since the calculation is the same; `gwt_src.rs`
 sets the mass sources.
+
+Flow model terms: `tsp_fmi.rs` adds the flow residual correction and
+deactivates and rewets cells as the flow model dries and rewets them; the
+Fortran reads the flow model results and writes the listing messages.
 
 ## IMS
 

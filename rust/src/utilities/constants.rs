@@ -52,6 +52,8 @@ pub const DSAME: f64 = 100.0 * DPREC;
 pub const DNODATA: f64 = 3.0e30;
 /// value of a cell or reach with no flow
 pub const DHNOFLO: f64 = 1.0e30;
+/// value of a dry cell
+pub const DHDRY: f64 = -1.0e30;
 /// ratios of two conductivities between which their log mean is the
 /// arithmetic mean
 pub const DLNLOW: f64 = 0.995;
