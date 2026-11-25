@@ -3,7 +3,12 @@
 pub const DZERO: f64 = 0.0;
 pub const DHALF: f64 = 0.5;
 pub const DONE: f64 = 1.0;
+pub const DP6: f64 = 0.6;
+/// 2/3
+pub const DTWOTHIRDS: f64 = 2.0 / 3.0;
 pub const DP9: f64 = 0.9;
+pub const DP99: f64 = 0.99;
+pub const D1P1: f64 = 1.1;
 pub const DTWO: f64 = 2.0;
 pub const DTHREE: f64 = 3.0;
 pub const DFOUR: f64 = 4.0;
@@ -40,6 +45,8 @@ pub const DPREC: f64 = f64::EPSILON;
 pub const DSAME: f64 = 100.0 * DPREC;
 /// value stored where input was not given
 pub const DNODATA: f64 = 3.0e30;
+/// value of a cell or reach with no flow
+pub const DHNOFLO: f64 = 1.0e30;
 /// ratios of two conductivities between which their log mean is the
 /// arithmetic mean
 pub const DLNLOW: f64 = 0.995;

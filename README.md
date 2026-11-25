@@ -128,7 +128,8 @@ against `bin/`.
    default storage, NPF (with XT3D, which GWT dispersion and GWE conduction
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
    the budget table and output control decisions, HFB, BUY, VSC, the
-   water mover, and the UZF unsaturated-zone cells (see below).
+   water mover, the UZF unsaturated-zone cells, and the SFR reaches (see
+   below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -375,6 +376,19 @@ wave arrays the column-major layout of the Fortran. The Fortran cell group
 keeps its arrays in the memory manager and passes them on each call; the
 UZF package itself (input, the loop over cells, the convergence check, the
 budget, and observations) stays in Fortran.
+
+SFR: `gwf_sfr.rs` solves each stream reach for the head in its cell:
+inflow from upstream reaches, rain, evaporation, and runoff, leakage to
+and from the aquifer (with the density and viscosity terms), and the
+division of the outflow among diversions, the mover, and the downstream
+reaches. The steady, kinematic-wave, TVD, and constant-stage solutions are
+in `submodules/gwf_sfr_*.rs`, as in the Fortran submodules, and the
+cross-section geometry and kinematic-wave terms in
+`sfr_cross_section_utils.rs` and `gwf_sfr_common.rs`. The upstream
+`kinematic_storage` compares the Courant number with a `DONE` it does not
+import, which gfortran takes as zero; the Rust does the same. The SFR
+package itself (input, the reach loop, the convergence check, the budget,
+and observations) stays in Fortran.
 
 Budget and output control: `budget.rs` (in `rust/src/utilities/`) sums
 the inflows and outflows of each term, accumulates the volumes of a time

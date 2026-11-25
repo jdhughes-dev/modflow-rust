@@ -1,0 +1,182 @@
+//! Wetted geometry and Manning flow of an SFR cross section of station and
+//! height points (SfrCrossSectionUtils.f90).
+//!
+//! Segment i joins points i and i + 1. The Fortran fills an array with a
+//! value for each segment and then sums it; here each segment is computed
+//! as it is added, in the same order.
+
+use crate::utilities::constants::{DHALF, DTWO, DTWOTHIRDS, DZERO};
+
+/// Width of the cross section (get_saturated_topwidth).
+pub fn saturated_topwidth(stations: &[f64]) -> f64 {
+    let npts = stations.len();
+    if npts > 1 {
+        stations[npts - 1] - stations[0]
+    } else {
+        stations[0]
+    }
+}
+
+/// Wetted top width at depth d (get_wetted_topwidth).
+pub fn wetted_topwidth(stations: &[f64], heights: &[f64], d: f64) -> f64 {
+    let mut w = DZERO;
+    for i in 0..stations.len().saturating_sub(1) {
+        let (x0, x1, _, _) =
+            wetted_station(stations[i], stations[i + 1], heights[i], heights[i + 1], d);
+        w += x1 - x0;
+    }
+    w
+}
+
+/// Wetted perimeter at depth d (get_wetted_perimeter).
+pub fn wetted_perimeter(stations: &[f64], heights: &[f64], d: f64) -> f64 {
+    let mut p = DZERO;
+    for i in 0..stations.len().saturating_sub(1) {
+        p += segment_perimeter(i, stations, heights, d);
+    }
+    p
+}
+
+/// Cross-sectional area at depth d (get_cross_section_area).
+pub fn cross_section_area(stations: &[f64], heights: &[f64], d: f64) -> f64 {
+    let mut a = DZERO;
+    for i in 0..stations.len().saturating_sub(1) {
+        a += segment_area(i, stations, heights, d);
+    }
+    a
+}
+
+/// Hydraulic radius at depth d (get_hydraulic_radius).
+pub fn hydraulic_radius(stations: &[f64], heights: &[f64], d: f64) -> f64 {
+    let p = wetted_perimeter(stations, heights, d);
+    if p > DZERO {
+        cross_section_area(stations, heights, d) / p
+    } else {
+        DZERO
+    }
+}
+
+/// Manning flow at depth d, summing the conveyance of each segment with
+/// its own roughness (get_mannings_section).
+#[allow(clippy::too_many_arguments)]
+pub fn mannings_section(
+    stations: &[f64],
+    heights: &[f64],
+    roughfracs: &[f64],
+    roughness: f64,
+    conv_fact: f64,
+    slope: f64,
+    d: f64,
+) -> f64 {
+    let mut conveyance = DZERO;
+    let mut q = DZERO;
+    if wetted_perimeter(stations, heights, d) > DZERO {
+        for (i, &roughfrac) in roughfracs.iter().enumerate().take(stations.len() - 1) {
+            let p = segment_perimeter(i, stations, heights, d);
+            let r = roughness * roughfrac;
+            if p * r > DZERO {
+                let a = segment_area(i, stations, heights, d);
+                let rh = a / p;
+                conveyance += a * rh.powf(DTWOTHIRDS) / r;
+            }
+        }
+        q = conv_fact * conveyance * slope.sqrt();
+    }
+    q
+}
+
+/// Wetted perimeter of segment i, with the wetted part of a vertical
+/// face at either end (get_wetted_perimeters).
+fn segment_perimeter(i: usize, stations: &[f64], heights: &[f64], d: f64) -> f64 {
+    let npts = stations.len();
+    let (x0, x1, dmax, dmin) =
+        wetted_station(stations[i], stations[i + 1], heights[i], heights[i + 1], d);
+    let xlen = x1 - x0;
+    let dlen = if xlen > DZERO {
+        if d > dmax { dmax - dmin } else { d - dmin }
+    } else if d > dmin {
+        (if d < dmax { d } else { dmax }) - dmin
+    } else {
+        DZERO
+    };
+    let mut p = (xlen.powf(DTWO) + dlen.powf(DTWO)).sqrt();
+    // vertical faces (determine_vert_neighbors and get_wet_vert_face)
+    if i > 0 && stations[i - 1] == stations[i] && heights[i - 1] > heights[i] {
+        p += if heights[i - 1] > d {
+            d - heights[i]
+        } else {
+            heights[i - 1] - heights[i]
+        };
+    }
+    if i + 2 < npts && stations[i + 2] == stations[i + 1] && heights[i + 2] > heights[i + 1] {
+        p += if heights[i + 2] > d {
+            d - heights[i + 1]
+        } else {
+            heights[i + 2] - heights[i + 1]
+        };
+    }
+    p
+}
+
+/// Wetted area of segment i (get_cross_section_areas).
+fn segment_area(i: usize, stations: &[f64], heights: &[f64], d: f64) -> f64 {
+    let (x0, x1, dmax, dmin) =
+        wetted_station(stations[i], stations[i + 1], heights[i], heights[i + 1], d);
+    let xlen = x1 - x0;
+    let mut a = DZERO;
+    if xlen > DZERO {
+        if d > dmax {
+            a = xlen * (d - dmax);
+        }
+        if dmax != dmin && d > dmin {
+            if d < dmax {
+                a += DHALF * (d - dmin) * xlen;
+            } else {
+                a += DHALF * (dmax - dmin) * xlen;
+            }
+        }
+    }
+    a
+}
+
+/// Wetted ends of a segment at depth d, and its highest and lowest
+/// heights (get_wetted_station).
+fn wetted_station(mut x0: f64, mut x1: f64, d0: f64, d1: f64, d: f64) -> (f64, f64, f64, f64) {
+    let dmin = if d0 < d1 { d0 } else { d1 };
+    let dmax = if d0 > d1 { d0 } else { d1 };
+    if d <= dmin {
+        x1 = x0;
+    } else if d >= dmax {
+    } else {
+        let xlen = x1 - x0;
+        let dlen = d1 - d0;
+        let slope = xlen / dlen;
+        let xt = x0 + slope * (d - d0);
+        if d0 > d1 {
+            x0 = xt;
+        } else {
+            x1 = xt;
+        }
+    }
+    (x0, x1, dmax, dmin)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v_channel() {
+        // a 4 m wide, 2 m deep V
+        let (st, ht) = ([0.0, 2.0, 4.0], [2.0, 0.0, 2.0]);
+        assert_eq!(cross_section_area(&st, &ht, 1.0), 1.0);
+        assert_eq!(wetted_topwidth(&st, &ht, 1.0), 2.0);
+        assert_eq!(wetted_perimeter(&st, &ht, 1.0), 2.0 * 2.0_f64.sqrt());
+        assert_eq!(saturated_topwidth(&st), 4.0);
+        // a rectangle with vertical walls, each counted as a segment and as
+        // the wetted face next to the bottom, as in the Fortran
+        let (st, ht) = ([0.0, 0.0, 2.0, 2.0], [1.0, 0.0, 0.0, 1.0]);
+        assert_eq!(wetted_perimeter(&st, &ht, 0.5), 4.0);
+        assert_eq!(hydraulic_radius(&st, &ht, 0.5), 0.25);
+    }
+}

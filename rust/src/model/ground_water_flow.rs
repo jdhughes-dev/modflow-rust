@@ -11,6 +11,8 @@ pub mod gwf_mvr;
 pub mod gwf_npf;
 pub mod gwf_rch;
 pub mod gwf_riv;
+pub mod gwf_sfr;
 pub mod gwf_sto;
 pub mod gwf_vsc;
 pub mod gwf_wel;
+pub mod submodules;
