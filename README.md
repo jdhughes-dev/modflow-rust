@@ -525,7 +525,7 @@ domain, with its concentration and budget items.
 
 Boundaries: CNC sets its cells and balances their flows with the CHD
 kernels in `gwf_chd.rs`, since the calculation is the same; `gwt_src.rs`
-sets the mass sources.
+sets the mass sources. The GWE CTP and ESL packages use the same kernels.
 
 Flow model terms: `tsp_fmi.rs` adds the flow residual correction and
 deactivates and rewets cells as the flow model dries and rewets them; the
