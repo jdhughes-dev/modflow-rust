@@ -129,7 +129,8 @@ against `bin/`.
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
    the budget table and output control decisions, HFB, BUY, VSC, the
    water mover, the UZF unsaturated-zone cells, the SFR reaches, the
-   LAK stage solution, and the CSUB stresses and storage (see below).
+   LAK stage solution, the CSUB stresses and storage, and the TVK and TVS
+   property changes (see below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
    done: advection, source and sink mixing, GWT dispersion and GWE
    conduction, GWT mobile and immobile storage, decay, and sorption, GWE
@@ -497,6 +498,15 @@ connection flows in `gwf_chd.rs`. RCH and EVT still move each boundary to
 the highest active cell in Fortran, since that walks the grid. A well whose
 flow reduction comes from another formulation is still computed in Fortran.
 Input, output, observations, and the mover stay in Fortran.
+
+## Time-varying properties
+
+TVK and TVS (`gwf_tvk.rs`, `gwf_tvs.rs`, with `tv_base.rs`) set the K, K22,
+K33, SS, and SY values of the cells a period changes, scale K22 and K33 by
+K when they are given as ratios, flag the cells whose K changed, and check
+each new value. They return a status for each property of each row, from
+which the Fortran writes the listing and error messages; the conductances
+of the flagged cells are then recomputed by NPF as before.
 
 ## Transport kernels
 
