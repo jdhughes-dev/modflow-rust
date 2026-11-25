@@ -128,8 +128,8 @@ against `bin/`.
    default storage, NPF (with XT3D, which GWT dispersion and GWE conduction
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
    the budget table and output control decisions, HFB, BUY, VSC, the
-   water mover, the UZF unsaturated-zone cells, the SFR reaches, and the
-   LAK stage solution (see below).
+   water mover, the UZF unsaturated-zone cells, the SFR reaches, the
+   LAK stage solution, and the CSUB stresses and storage (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -404,6 +404,22 @@ formulations and the Newton terms), the convergence check, the budget, and
 observations, and calls the Rust kernels through wrappers; the lake
 arguments guard the arrays that are not yet set while the initial
 attributes are read.
+
+CSUB: `gwf_csub.rs` and the `gwf_csub_*` submodules hold the geostatic and
+effective stresses, the initial preconsolidation stresses and storage
+coefficients, the coarse-grained, no-delay, and water compressibility
+storage terms, compaction and the update of thickness and porosity, and
+the delay interbeds (stresses, storage, and the head solution with the
+tridiagonal solve of `linear_algebra_utils.rs`). The compaction relations
+are in `compaction_util.rs`. The Fortran keeps input, the assembly of the
+terms into the matrix, the convergence check, the budget, output, and
+observations, and replaces the stress, coarse, nodelay, and delay
+submodules with wrappers. Thickness and porosity arrays that are not
+updated alias their initial arrays in Fortran and are passed to Rust as
+null. Errors found in Rust (a compacted thickness or porosity at or below
+zero, a negative storage factor) are stored through a callback that holds
+a reference to the package, so they are written in the Fortran order and
+the delay solution stops where the Fortran does.
 
 Budget and output control: `budget.rs` (in `rust/src/utilities/`) sums
 the inflows and outflows of each term, accumulates the volumes of a time

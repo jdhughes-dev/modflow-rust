@@ -8,6 +8,7 @@ src/Model/Discretization/Disu.f90                           a22a2b537ba83a5413ce
 src/Model/Discretization/Disv.f90                           9daef353582d7a4cd4111d79b10023b16e684ce0  src/Model/Discretization/Disv.f90
 src/Model/GroundWaterFlow/gwf-buy.f90                       dd85426fa5cc21370e6fbd5d6171c0e59a505b6a  src/Model/GroundWaterFlow/gwf-buy.f90
 src/Model/GroundWaterFlow/gwf-chd.f90                       62d103b7224446eb8ee07a85dca2d640b78a92e9  src/Model/GroundWaterFlow/gwf-chd.f90
+src/Model/GroundWaterFlow/gwf-csub.f90                      c2cb9f5163ab1df059d3d0899b7cdafaffef7b49  src/Model/GroundWaterFlow/gwf-csub.f90
 src/Model/GroundWaterFlow/gwf-drn.f90                       b9ed8c65a98551ede235644cc109d7cbe085279a  src/Model/GroundWaterFlow/gwf-drn.f90
 src/Model/GroundWaterFlow/gwf-evt.f90                       aa3d033b1181433d0056b619ee1448e1175e0d3e  src/Model/GroundWaterFlow/gwf-evt.f90
 src/Model/GroundWaterFlow/gwf-ghb.f90                       48099df6ee2cb6836847f4e81833b6c8482e1156  src/Model/GroundWaterFlow/gwf-ghb.f90
@@ -22,6 +23,10 @@ src/Model/GroundWaterFlow/gwf-sfr.f90                       d6dbe6522e36ded545fa
 src/Model/GroundWaterFlow/gwf-sto.f90                       0bf0c1ed2c7bd66d7ce1df1083ac2f28294f3cfa  src/Model/GroundWaterFlow/gwf-sto.f90
 src/Model/GroundWaterFlow/gwf-vsc.f90                       8771f644bdc8937aa6e2d1bd1198935f65ece33d  src/Model/GroundWaterFlow/gwf-vsc.f90
 src/Model/GroundWaterFlow/gwf-wel.f90                       025e7327821a5f4601ed9cd39f40fb5cba82be77  src/Model/GroundWaterFlow/gwf-wel.f90
+src/Model/GroundWaterFlow/submodules/gwf-csub-coarse.f90    78da69a7696837187036bd355718e025eade5347  src/Model/GroundWaterFlow/submodules/gwf-csub-coarse.f90
+src/Model/GroundWaterFlow/submodules/gwf-csub-delay.f90     4b42275d4c1eaf58e045b9918b11bb7f3eaee612  src/Model/GroundWaterFlow/submodules/gwf-csub-delay.f90
+src/Model/GroundWaterFlow/submodules/gwf-csub-nodelay.f90   6198630ff7d0958da13bcb10e474e170c5380d2f  src/Model/GroundWaterFlow/submodules/gwf-csub-nodelay.f90
+src/Model/GroundWaterFlow/submodules/gwf-csub-stress.f90    a7726f6c351e7c6221e707579964d047f2eeae8f  src/Model/GroundWaterFlow/submodules/gwf-csub-stress.f90
 src/Model/GroundWaterFlow/submodules/gwf-lak-implicit.f90   64d28889b0cc9c4d1419c6b306b0deda89da6652  src/Model/GroundWaterFlow/submodules/gwf-lak-implicit.f90
 src/Model/GroundWaterFlow/submodules/gwf-sfr-constant.f90   d3462e115dc7eb86d251d4fa40210bbeaebb0b5e  src/Model/GroundWaterFlow/submodules/gwf-sfr-constant.f90
 src/Model/GroundWaterFlow/submodules/gwf-sfr-steady.f90     8c309f8e150e2dff3001d99a1741ba84afa92f85  src/Model/GroundWaterFlow/submodules/gwf-sfr-steady.f90
@@ -54,6 +59,7 @@ src/Timing/tdis.f90                                         e83de27ebb4d57f28ec7
 src/Utilities/ArrayRead/ArrayReaderBase.f90                 fbac684d7ac4d624cb5dfe8fc196c8320d79f34f  rust/src/utilities/array_read/array_reader_base.rs
 src/Utilities/BlockParser.f90                               9a4571a9c506f9478ac360e1578f321a29b03d6f  rust/src/utilities/block_parser.rs
 src/Utilities/Budget.f90                                    70181f4ed2331c3a9b85749de92570b8d4a839c1  src/Utilities/Budget.f90
+src/Utilities/CompactionUtil.f90                            e4f99e9254c86f7a89f737643f1c604bd39a8fd8  rust/src/utilities/compaction_util.rs
 src/Utilities/HGeoUtil.f90                                  780d498d8df54e63f1656ccc0b222db77f2346d4  rust/src/utilities/h_geo_util.rs
 src/Utilities/Idm/LoadContext.f90                           1a7811506bfe88e7f10b19632e6bc01e3db3303c  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/Idm/ModelPackageInputs.f90                    9e53a811ee9a70cd3c1e35d4421935da177e06b2  rust/src/utilities/idm/idm_load.rs
@@ -72,6 +78,7 @@ src/Utilities/Libraries/blas/blas1_d.f90                    8b0037a2122f7774bf44
 src/Utilities/Libraries/rcm/rcm.f90                         ef7ebc8881621dfc3f2bd51b966f1a6417ac20c3  rust/src/solution/linear_methods/ims_linear_base/rcm.rs
 src/Utilities/Libraries/sparsekit/sparsekit.f90             8171f75b3076824702bae671ca6a5a41feb79897  rust/src/solution/linear_methods/ims_linear_base.rs
 src/Utilities/Libraries/sparskit2/ilut.f90                  649cefce7ce0556e61e6d70a83fc24bce39b9672  rust/src/solution/linear_methods/ims_linear_base/ilut.rs
+src/Utilities/LinearAlgebraUtils.f90                        9f1ec071551d3716f15383d40556d19035fea49a  rust/src/utilities/linear_algebra_utils.rs
 src/Utilities/MathUtil.f90                                  45862b7f83718f37a190e9b8fd3dfd054c328148  rust/src/solution/linear_methods/ims_linear_base.rs
 src/Utilities/Memory/Memory.F90                             252f771a76543f7f1e2d7f975c75f4332afa12af  src/Utilities/Memory/Memory.F90
 src/Utilities/Memory/MemoryManager.f90                      19516d3c4cbf781dcc21a373ae471ac94288d941  src/Utilities/Memory/MemoryManager.f90

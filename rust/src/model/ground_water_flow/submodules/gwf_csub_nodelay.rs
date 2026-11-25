@@ -1,0 +1,188 @@
+//! CSUB no-delay interbeds and the interbed terms (gwf-csub-nodelay.f90).
+
+use crate::model::ground_water_flow::gwf_csub::{
+    Csub, ERR_NODELAY_THETA, ERR_NODELAY_THICK, calc_znode,
+};
+use crate::utilities::compaction_util::compact_layer;
+use crate::utilities::constants::{DONE, DZERO};
+use crate::utilities::smoothing_functions::s_quadratic0sp;
+
+impl Csub<'_> {
+    /// No-delay interbed thickness and porosity after compaction
+    /// (csub_nodelay_update).
+    pub fn nodelay_update(&mut self, i: usize) {
+        let comp = self.tcomp[i] + self.comp[i];
+        if comp.abs() > DZERO {
+            let mut thick = self.thickini[i];
+            let mut theta = self.thetaini[i];
+            compact_layer(comp, &mut thick, &mut theta);
+            if thick <= DZERO {
+                self.error(ERR_NODELAY_THICK, i as i32 + 1, 0, thick);
+            }
+            if theta <= DZERO {
+                self.error(ERR_NODELAY_THETA, i as i32 + 1, 0, theta);
+            }
+            self.thick[i] = thick;
+            self.theta[i] = theta;
+        }
+    }
+
+    /// No-delay interbed storage coefficients and right-hand side
+    /// (csub_nodelay_fc); `tled` defaults to 1/delt. Returns rho1, rho2,
+    /// and the right-hand side.
+    pub fn nodelay_fc(
+        &mut self,
+        ib: usize,
+        hcell: f64,
+        hcellold: f64,
+        tled: Option<f64>,
+    ) -> (f64, f64, f64) {
+        let tled = match tled {
+            Some(t) => t,
+            None => DONE / self.delt,
+        };
+        let node = self.node(ib);
+        let bot = self.grid.bot[node];
+        let top = self.grid.top[node];
+        let thick = self.thickini[ib];
+        let hbar = s_quadratic0sp(hcell, bot, Some(self.satomega));
+        self.iconvert[ib] = 0;
+        let (snnew, snold) = self.calc_sat(node, hcell, hcellold);
+        let f = if self.lhead_based {
+            DONE
+        } else {
+            let znode = calc_znode(top, bot, hbar);
+            let es = self.cg_es[node];
+            let es0 = self.cg_es0[node];
+            let theta = self.thetaini[ib];
+            self.calc_sfacts(node, bot, znode, theta, es, es0, self.cg_gs[node])
+        };
+        let sto_fac = tled * snnew * thick * f;
+        let sto_fac0 = tled * snold * thick * f;
+        let rho1 = self.rci[ib] * sto_fac0;
+        let mut rho2 = self.rci[ib] * sto_fac;
+        if self.cg_es[node] > self.pcs[ib] {
+            self.iconvert[ib] = 1;
+            rho2 = self.ci[ib] * sto_fac;
+        }
+        let rcorr = rho2 * (hcell - hbar);
+        let rhs = if self.ielastic[ib] != 0 {
+            rho1 * self.cg_es0[node] - rho2 * (self.cg_gs[node] + bot) - rcorr
+        } else {
+            -rho2 * (self.cg_gs[node] + bot)
+                + (self.pcs[ib] * (rho2 - rho1))
+                + (rho1 * self.cg_es0[node])
+                - rcorr
+        };
+        self.ske[ib] = rho1;
+        self.sk[ib] = rho2;
+        (rho1, rho2, rhs)
+    }
+
+    /// No-delay interbed compaction (csub_nodelay_calc_comp). Returns the
+    /// compaction, rho1, and rho2.
+    pub fn nodelay_calc_comp(&mut self, ib: usize, hcell: f64, hcellold: f64) -> (f64, f64, f64) {
+        let node = self.node(ib);
+        let es = self.cg_es[node];
+        let es0 = self.cg_es0[node];
+        let pcs = self.pcs[ib];
+        let (rho1, rho2, _) = self.nodelay_fc(ib, hcell, hcellold, Some(DONE));
+        let comp = if self.ielastic[ib] != 0 {
+            rho2 * es - rho1 * es0
+        } else {
+            -pcs * (rho2 - rho1) - (rho1 * es0) + (rho2 * es)
+        };
+        (comp, rho1, rho2)
+    }
+
+    /// Interbed terms for a cell (csub_interbed_fc).
+    pub fn interbed_fc(
+        &mut self,
+        ib: usize,
+        node: usize,
+        area: f64,
+        hcell: f64,
+        hcellold: f64,
+    ) -> (f64, f64) {
+        let mut rhs = DZERO;
+        let mut hcof = DZERO;
+        if self.ibound[node] > 0 {
+            let f;
+            if self.idelay[ib] == 0 {
+                if self.iupdatematprop != 0 && self.ieslag == 0 {
+                    let (comp, _, _) = self.nodelay_calc_comp(ib, hcell, hcellold);
+                    self.comp[ib] = comp;
+                    self.nodelay_update(ib);
+                }
+                let (_, rho2, r) = self.nodelay_fc(ib, hcell, hcellold, None);
+                hcof = rho2;
+                rhs = r;
+                f = area;
+            } else {
+                if self.iupdatematprop != 0 && self.ieslag == 0 {
+                    let (comp, _, _) = self.delay_calc_comp(ib, hcell, hcellold);
+                    self.comp[ib] = comp;
+                    self.delay_update(ib);
+                }
+                self.delay_sln(ib, hcell, true);
+                (hcof, rhs) = self.delay_fc(ib);
+                f = area * self.rnb[ib];
+            }
+            rhs *= f;
+            hcof = -hcof * f;
+        }
+        (hcof, rhs)
+    }
+
+    /// Interbed Newton-Raphson terms for a cell (csub_interbed_fn). The
+    /// Fortran computes the no-delay terms but returns zero; only the
+    /// storage coefficients the no-delay calculation sets are kept.
+    pub fn interbed_fn(&mut self, ib: usize, node: usize, hcell: f64, hcellold: f64) -> (f64, f64) {
+        if self.ibound[node] > 0 && self.idelay[ib] == 0 {
+            self.nodelay_fc(ib, hcell, hcellold, None);
+        }
+        (DZERO, DZERO)
+    }
+
+    /// No-delay interbed water compressibility terms
+    /// (csub_nodelay_wcomp_fc).
+    #[allow(clippy::too_many_arguments)]
+    pub fn nodelay_wcomp_fc(
+        &self,
+        ib: usize,
+        node: usize,
+        tled: f64,
+        area: f64,
+        hcell: f64,
+        hcellold: f64,
+    ) -> (f64, f64) {
+        let (snnew, snold) = self.calc_sat(node, hcell, hcellold);
+        let f = self.brg * area * tled;
+        let wc0 = f * self.theta0(ib) * self.thick0(ib);
+        let wc = f * self.theta(ib) * self.thick(ib);
+        (-wc * snnew, -wc0 * snold * hcellold)
+    }
+
+    /// No-delay interbed water compressibility Newton-Raphson terms
+    /// (csub_nodelay_wcomp_fn).
+    #[allow(clippy::too_many_arguments)]
+    pub fn nodelay_wcomp_fn(
+        &self,
+        ib: usize,
+        node: usize,
+        tled: f64,
+        area: f64,
+        hcell: f64,
+        hcellold: f64,
+    ) -> (f64, f64) {
+        let f = self.brg * area * tled;
+        let satderv = self.calc_sat_derivative(node, hcell);
+        let wc = f * self.theta(ib) * self.thick(ib);
+        let mut hcof = -wc * hcell * satderv;
+        if self.ieslag != 0 {
+            let wc0 = f * self.theta0(ib) * self.thick0(ib);
+            hcof += wc0 * hcellold * satderv;
+        }
+        (hcof, hcof * hcell)
+    }
+}
