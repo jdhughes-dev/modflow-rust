@@ -131,8 +131,8 @@ against `bin/`.
    water mover, the UZF unsaturated-zone cells, the SFR reaches, the
    LAK stage solution, and the CSUB stresses and storage (see below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
-   done: advection, source and sink mixing, GWT dispersion, and GWT
-   mobile and immobile storage, decay, and sorption.
+   done: advection, source and sink mixing, GWT dispersion, GWT mobile and
+   immobile storage, decay, and sorption, and the CNC and SRC boundaries.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -521,6 +521,10 @@ zero-order decay, sorption (linear, Freundlich, and Langmuir isotherms, in
 `isotherm.rs`), and decay of the sorbed phase, their rates and flows, and
 the sorbed concentration. `gwt_ist.rs` does the same for each immobile
 domain, with its concentration and budget items.
+
+Boundaries: CNC sets its cells and balances their flows with the CHD
+kernels in `gwf_chd.rs`, since the calculation is the same; `gwt_src.rs`
+sets the mass sources.
 
 ## IMS
 
