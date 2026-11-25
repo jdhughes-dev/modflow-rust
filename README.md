@@ -165,6 +165,9 @@ After the conversion is complete (the submodule is no longer needed):
 11. Plugins: evaluate letting users add packages or solvers without
     rebuilding MODFLOW, by dynamically loaded libraries behind a C ABI or
     by WebAssembly modules, and what interface a plugin package would need.
+12. Output directories: create the missing directories in an output file
+    path before opening the file (`std::fs::create_dir_all`), so a path such
+    as `output/model.cbc` no longer needs `output/` to exist (issue #1).
 
 Until steps 8 and 9, Rust code keeps its state in structs passed
 explicitly rather than in globals, so those steps do not require reworking
