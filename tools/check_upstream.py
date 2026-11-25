@@ -79,13 +79,15 @@ def record(paths: list[str]) -> int:
         if new is None:
             print(f"not in modflow6 HEAD: {path}")
             return 1
-        for r in rows:
-            if r[0] == path:
-                r[1] = new
-                break
-        else:
-            ours = path if (ROOT / path).exists() else "?"
-            rows.append([path, new, ours])
+        # update every file that follows this upstream file, and list a
+        # replacement in src/ that is not listed yet
+        found = [r for r in rows if r[0] == path]
+        for r in found:
+            r[1] = new
+        if (ROOT / path).exists() and path not in [r[2] for r in found]:
+            rows.append([path, new, path])
+        elif not found:
+            rows.append([path, new, "?"])
     write(rows)
     return 0
 

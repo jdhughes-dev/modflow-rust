@@ -33,7 +33,7 @@ modflow_sources = files(
     upstream_src / 'Distributed' / 'VirtualSolution.f90',
     upstream_src / 'Exchange' / 'BaseExchange.f90',
     upstream_src / 'Exchange' / 'DisConnExchange.f90',
-    upstream_src / 'Exchange' / 'GhostNode.f90',
+    'Exchange' / 'GhostNode.f90',
     upstream_src / 'Exchange' / 'GwfExchangeMover.f90',
     upstream_src / 'Exchange' / 'TspExchangeMover.f90',
     upstream_src / 'Exchange' / 'NumericalExchange.f90',

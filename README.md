@@ -129,8 +129,8 @@ against `bin/`.
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
    the budget table and output control decisions, HFB, BUY, VSC, the
    water mover, the UZF unsaturated-zone cells, the SFR reaches, the
-   LAK stage solution, the CSUB stresses and storage, and the TVK and TVS
-   property changes (see below).
+   LAK stage solution, the CSUB stresses and storage, the TVK and TVS
+   property changes, and the ghost-node correction (see below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
    done: advection, source and sink mixing, GWT dispersion and GWE
    conduction, GWT mobile and immobile storage, decay, and sorption, GWE
@@ -507,6 +507,15 @@ K when they are given as ratios, flag the cells whose K changed, and check
 each new value. They return a status for each property of each row, from
 which the Fortran writes the listing and error messages; the conductances
 of the flagged cells are then recomputed by NPF as before.
+
+## Ghost-node correction
+
+GNC (`exchange/ghost_node.rs`) adds the ghost-node terms to the matrix or,
+for an explicit correction, to the right-hand sides, adds the Newton terms,
+and computes the correction flows, for a single model and for a GWF-GWF
+exchange. The Fortran still finds the matrix positions, reads the saturated
+conductances out of the matrix for a single model, and makes the matrix
+additions Rust lists, in order.
 
 ## Transport kernels
 
