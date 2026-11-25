@@ -2,6 +2,7 @@
 
 use crate::model::ground_water_flow::gwf_sfr::Sfr;
 use crate::utilities::constants::{D1P1, DEM6, DEM30, DHALF, DONE, DP9, DP99, DTWO, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 
 impl Sfr<'_> {
     /// Depth, leakage, and downstream flow of a reach without storage, by
@@ -123,10 +124,10 @@ impl Sfr<'_> {
             if !ibflg {
                 let mut derv = DZERO;
                 if (*d1 - d2).abs() > DZERO {
-                    derv = (fhstr1 - fhstr2) / (*d1 - d2);
+                    derv = guarded_div(fhstr1 - fhstr2, *d1 - d2, (*d1 - d2).abs() > DZERO);
                 }
                 dlh = if derv.abs() > DEM30 {
-                    -fhstr1 / derv
+                    guarded_div(-fhstr1, derv, derv.abs() > DEM30)
                 } else {
                     DZERO
                 };

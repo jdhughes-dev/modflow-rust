@@ -2,6 +2,7 @@
 //! (UzfEtUtil.f90).
 
 use crate::utilities::constants::{DEM3, DEM4, DONE, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 use crate::utilities::smoothing_functions::{clamp_prec, s_cubic};
 
 /// Evapotranspiration from groundwater that decreases linearly with depth
@@ -20,8 +21,9 @@ pub fn etfunc_lin(
     celbot: f64,
 ) -> f64 {
     if hgwf > (efflndsrf - extdp) && hgwf < efflndsrf {
-        *trhs = resid_pet - resid_pet * efflndsrf / extdp;
-        *thcof = -resid_pet / extdp;
+        let ok = hgwf > (efflndsrf - extdp) && hgwf < efflndsrf;
+        *trhs = resid_pet - guarded_div(resid_pet * efflndsrf, extdp, ok);
+        *thcof = guarded_div(-resid_pet, extdp, ok);
     } else if hgwf >= efflndsrf {
         *trhs = resid_pet;
     } else {

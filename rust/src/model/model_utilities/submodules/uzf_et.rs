@@ -7,6 +7,7 @@ use crate::model::model_utilities::uzf_et_util::{etfunc_lin, etfunc_nlin};
 use crate::utilities::constants::{
     DEM3, DEM4, DEM5, DEM6, DEM7, DEM10, DEM15, DEM30, DONE, DTHREE, DTWO, DZERO,
 };
+use crate::utilities::guarded_div::guarded_div;
 
 impl CellGroup<'_> {
     /// Potential evapotranspiration left for the water table (setgwpet).
@@ -89,10 +90,16 @@ impl CellGroup<'_> {
         if self.ext_depth_uz[c] < DEM7 {
             return Ok(());
         }
-        let petsub = self.root_act[c] * self.pet[c] * self.ext_depth_uz[c] / self.ext_depth[c];
-        let mut thetaout = delt * petsub / self.ext_depth[c];
+        // the extinction depth is not zero past the return above
+        let ok = self.ext_depth_uz[c] >= DEM7;
+        let petsub = guarded_div(
+            self.root_act[c] * self.pet[c] * self.ext_depth_uz[c],
+            self.ext_depth[c],
+            ok,
+        );
+        let mut thetaout = guarded_div(delt * petsub, self.ext_depth[c], ok);
         if ietflag == 1 {
-            thetaout = delt * self.pet[c] / self.ext_depth[c];
+            thetaout = guarded_div(delt * self.pet[c], self.ext_depth[c], ok);
         }
         if thetaout < DEM10 {
             return Ok(());
@@ -109,7 +116,7 @@ impl CellGroup<'_> {
         let dtheta_inv = if thts - thtr < DEM7 {
             DONE / DEM7
         } else {
-            DONE / (thts - thtr)
+            guarded_div(DONE, thts - thtr, thts - thtr >= DEM7)
         };
         let mut fmp = DZERO;
         let mut extwc1 = self.theta_ext[c] - thtr;
@@ -123,7 +130,8 @@ impl CellGroup<'_> {
         while !itest {
             k += 1;
             if k > 1 && (fmp - petsub).abs() > DEM5 * petsub {
-                factor /= fm / petsub;
+                let ok = k > 1 && (fmp - petsub).abs() > DEM5 * petsub;
+                factor = guarded_div(factor, guarded_div(fm, petsub, ok), ok);
             }
             let n = self.nw(c);
             if n == 1 && self.wave_depth[at(1)] <= self.ext_depth_uz[c] {

@@ -6,6 +6,7 @@
 //! as it is added, in the same order.
 
 use crate::utilities::constants::{DHALF, DTWO, DTWOTHIRDS, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 
 /// Width of the cross section (get_saturated_topwidth).
 pub fn saturated_topwidth(stations: &[f64]) -> f64 {
@@ -50,7 +51,7 @@ pub fn cross_section_area(stations: &[f64], heights: &[f64], d: f64) -> f64 {
 pub fn hydraulic_radius(stations: &[f64], heights: &[f64], d: f64) -> f64 {
     let p = wetted_perimeter(stations, heights, d);
     if p > DZERO {
-        cross_section_area(stations, heights, d) / p
+        guarded_div(cross_section_area(stations, heights, d), p, p > DZERO)
     } else {
         DZERO
     }
@@ -76,8 +77,8 @@ pub fn mannings_section(
             let r = roughness * roughfrac;
             if p * r > DZERO {
                 let a = segment_area(i, stations, heights, d);
-                let rh = a / p;
-                conveyance += a * rh.powf(DTWOTHIRDS) / r;
+                let rh = guarded_div(a, p, p * r > DZERO);
+                conveyance += guarded_div(a * rh.powf(DTWOTHIRDS), r, p * r > DZERO);
             }
         }
         q = conv_fact * conveyance * slope.sqrt();
@@ -150,7 +151,7 @@ fn wetted_station(mut x0: f64, mut x1: f64, d0: f64, d1: f64, d: f64) -> (f64, f
     } else {
         let xlen = x1 - x0;
         let dlen = d1 - d0;
-        let slope = xlen / dlen;
+        let slope = guarded_div(xlen, dlen, dlen != DZERO);
         let xt = x0 + slope * (d - d0);
         if d0 > d1 {
             x0 = xt;

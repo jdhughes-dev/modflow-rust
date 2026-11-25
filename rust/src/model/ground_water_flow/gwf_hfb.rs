@@ -7,6 +7,7 @@
 pub mod ffi;
 
 use crate::utilities::constants::{DHALF, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 
 /// Connection and cell arrays of the model a barrier needs.
 pub struct Grid<'a> {
@@ -87,7 +88,7 @@ pub fn condsat_modify(
             let faarea = face_area(g, n, m, js, None);
             if b.hydchr[i] > DZERO {
                 let condhfb = b.hydchr[i] * faarea;
-                cond = cond * condhfb / (cond + condhfb);
+                cond = guarded_div(cond * condhfb, cond + condhfb, b.hydchr[i] > DZERO);
             } else {
                 cond = -cond * b.hydchr[i];
             }
@@ -169,7 +170,7 @@ pub fn fc(
             let a = aterm[i];
             let cond = if b.hydchr[i] > DZERO {
                 let condhfb = b.hydchr[i] * viscratio[i] * faarea;
-                a * condhfb / (a + condhfb)
+                guarded_div(a * condhfb, a + condhfb, b.hydchr[i] > DZERO)
             } else {
                 -a * b.hydchr[i]
             };

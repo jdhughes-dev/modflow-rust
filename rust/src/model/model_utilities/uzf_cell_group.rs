@@ -7,6 +7,7 @@
 pub mod ffi;
 
 use crate::utilities::constants::{DEM5, DEM7, DEM14, DEM15, DHALF, DONE, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 use crate::utilities::smoothing_functions::{clamp_prec, s_cubic_linear, s_linear, s_scurve};
 
 /// Waves of one cell saved to be restored later.
@@ -433,8 +434,9 @@ impl CellGroup<'_> {
         *deriv = -q * dydx * self.uzfarea[c] * scale;
         if scale < DONE {
             *finfact = q * scale;
-            *trhs = *finfact * self.uzfarea[c] * self.celtop[c] / range;
-            *thcof = *finfact * self.uzfarea[c] / range;
+            let ok = scale < DONE;
+            *trhs = guarded_div(*finfact * self.uzfarea[c] * self.celtop[c], range, ok);
+            *thcof = guarded_div(*finfact * self.uzfarea[c], range, ok);
         }
     }
 

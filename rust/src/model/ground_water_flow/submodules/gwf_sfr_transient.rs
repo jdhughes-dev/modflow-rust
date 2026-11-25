@@ -3,6 +3,7 @@
 use crate::model::ground_water_flow::gwf_sfr::Sfr;
 use crate::model::model_utilities::gwf_sfr_common::{kinematic_residual, kinematic_storage};
 use crate::utilities::constants::{DEM5, DEM30, DHALF, DTWO, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 
 impl Sfr<'_> {
     /// Depth, leakage, and downstream flow of a reach with storage, solving
@@ -72,7 +73,7 @@ impl Sfr<'_> {
             let q2 = q + dq;
             let d2 = self.calc_reach_depth(n, q2);
             let a2 = self.calc_area_wet(n, d2);
-            (q2 - q) / (a2 - a)
+            guarded_div(q2 - q, a2 - a, d > DZERO)
         } else {
             DZERO
         };
@@ -110,7 +111,7 @@ impl Sfr<'_> {
                 );
                 let qderv = (residual2 - residual) / dq;
                 let mut delq = if qderv > DZERO {
-                    -residual / qderv
+                    guarded_div(-residual, qderv, qderv > DZERO)
                 } else {
                     DZERO
                 };

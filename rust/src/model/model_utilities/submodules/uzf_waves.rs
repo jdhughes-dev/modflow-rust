@@ -4,6 +4,7 @@ use crate::model::model_utilities::uzf_cell_group::{CellGroup, Store, TooManyWav
 use crate::utilities::constants::{
     DEM3, DEM6, DEM7, DEM9, DEM12, DEM15, DEM30, DEP20, DONE, DTWO, DZERO,
 };
+use crate::utilities::guarded_div::guarded_div;
 
 impl CellGroup<'_> {
     /// Start a cell with one wave at its initial water content (setwaves).
@@ -152,8 +153,12 @@ impl CellGroup<'_> {
                     self.wave_depth[at(2)] = (*self.ntrailwaves as f64 + DTWO) * DEM6;
                 }
                 if self.wave_theta[at(2)] > self.theta_res[c] {
-                    self.wave_speed[at(2)] =
-                        self.wave_flux[at(2)] / (self.wave_theta[at(2)] - self.theta_res[c]);
+                    let dtheta = self.wave_theta[at(2)] - self.theta_res[c];
+                    self.wave_speed[at(2)] = guarded_div(
+                        self.wave_flux[at(2)],
+                        dtheta,
+                        self.wave_theta[at(2)] > self.theta_res[c],
+                    );
                 } else {
                     self.wave_speed[at(2)] = DZERO;
                 }
@@ -232,7 +237,11 @@ impl CellGroup<'_> {
             for jk in 1..=ntrail {
                 fnuminc += jk as f64;
             }
-            let theta_step = (self.wave_theta[at(nwaves_m1)] - theta_surf) / (fnuminc - DONE);
+            let theta_step = guarded_div(
+                self.wave_theta[at(nwaves_m1)] - theta_surf,
+                fnuminc - DONE,
+                self.wave_theta[at(nwaves_m1)] - theta_surf > DEM9,
+            );
             let mut jj = ntrail;
             let ftrail = ntrail as f64 + DONE;
             for j in nw..=(nw as i32 + ntrail - 1).max(0) as usize {
@@ -353,8 +362,11 @@ impl CellGroup<'_> {
                 for j in 2..nwavp1 {
                     let ftest = self.wave_speed[at(j - 1)] - self.wave_speed[at(j)];
                     if ftest.abs() > DEM30 {
-                        self.overtake_time[j - 1] =
-                            (self.wave_depth[at(j)] - self.wave_depth[at(j - 1)]) / ftest;
+                        self.overtake_time[j - 1] = guarded_div(
+                            self.wave_depth[at(j)] - self.wave_depth[at(j - 1)],
+                            ftest,
+                            ftest.abs() > DEM30,
+                        );
                         if self.overtake_time[j - 1] < DEM30 {
                             self.overtake_time[j - 1] = DEP20;
                         }
@@ -508,7 +520,11 @@ impl CellGroup<'_> {
             let dtheta_inv = if self.theta_sat[c] - thtr < DEM7 {
                 DONE / DEM7
             } else {
-                DONE / (self.theta_sat[c] - thtr)
+                guarded_div(
+                    DONE,
+                    self.theta_sat[c] - thtr,
+                    self.theta_sat[c] - thtr >= DEM7,
+                )
             };
             self.flux_to_wt[c] = self.surf_infil[c] * delt;
             self.water_table_old[c] = self.water_table[c];
@@ -593,7 +609,7 @@ impl CellGroup<'_> {
         if thk > DZERO {
             let mut d = thk;
             let fm = self.unsat_stor(c, &mut d);
-            fm / thk + self.theta_res[c]
+            guarded_div(fm, thk, thk > DZERO) + self.theta_res[c]
         } else {
             DZERO
         }
@@ -647,7 +663,7 @@ pub fn leadspeed(
         }
         epsfksths * fhold.powf(eps_m1)
     } else {
-        (flux2 - flux1) / (theta2 - theta1)
+        guarded_div(flux2 - flux1, theta2 - theta1, comp1.abs() >= DEM30)
     };
     if speed < DEM30 {
         speed = DEM30;

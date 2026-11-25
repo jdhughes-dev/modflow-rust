@@ -12,7 +12,9 @@ use crate::model::model_utilities::sfr_cross_section_utils::{
 use crate::utilities::constants::{
     DEM5, DEM30, DHALF, DHNOFLO, DNODATA, DONE, DP6, DTWO, DTWOTHIRDS, DZERO,
 };
+use crate::utilities::guarded_div::guarded_div;
 use crate::utilities::smoothing_functions::{s_ch_smooth, s_cubic_saturation};
+use std::hint::black_box;
 
 /// The reaches of an SFR package.
 pub struct Sfr<'a> {
@@ -300,7 +302,11 @@ impl Sfr<'_> {
                 let r = self.rough[n];
                 let aw = self.calc_area_wet(n, depth);
                 let wp = self.calc_perimeter_wet(n, depth);
-                let rh = if wp > DZERO { aw / wp } else { DZERO };
+                let rh = if wp > DZERO {
+                    guarded_div(aw, wp, wp > DZERO)
+                } else {
+                    DZERO
+                };
                 qman = self.unitconv * aw * (rh.powf(DTWOTHIRDS)) * s.sqrt() / r;
             }
             qman *= sat;
@@ -396,7 +402,8 @@ impl Sfr<'_> {
                 self.calc_xs_depth(n, q1)
             } else {
                 let qconst = self.unitconv * self.width(n) * self.slope[n].sqrt() / self.rough[n];
-                (q1 / qconst).powf(DP6)
+                // keep the power of the flow behind its test
+                (black_box(q1) / qconst).powf(DP6)
             }
         } else {
             DZERO
@@ -414,7 +421,7 @@ impl Sfr<'_> {
             let q1 = self.calc_qman(n, d + perturbation);
             let dq = q1 - q0;
             let derv = if dq != DZERO {
-                perturbation / (q1 - q0)
+                guarded_div(perturbation, q1 - q0, dq != DZERO)
             } else {
                 DZERO
             };
@@ -438,7 +445,7 @@ impl Sfr<'_> {
             let d = self.calc_reach_depth(n, q + self.deps);
             let a2 = self.calc_area_wet(n, d);
             if a2 > a {
-                celerity = self.deps / (a2 - a);
+                celerity = guarded_div(self.deps, a2 - a, a2 > a);
             }
         }
         celerity

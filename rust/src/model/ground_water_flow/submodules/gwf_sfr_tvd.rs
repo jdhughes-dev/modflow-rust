@@ -2,6 +2,7 @@
 
 use crate::model::ground_water_flow::gwf_sfr::Sfr;
 use crate::utilities::constants::{DEM30, DHALF, DONE, DZERO};
+use crate::utilities::guarded_div::guarded_div;
 
 impl Sfr<'_> {
     /// Depth, leakage, and downstream flow of a reach whose outflow is the
@@ -48,7 +49,7 @@ impl Sfr<'_> {
                 let dq_loc = q_out_old - q_in_old;
                 let dq_up = q_in_old - q_in2_old;
                 if dq_loc.abs() > DEM30 {
-                    let r = dq_up / dq_loc;
+                    let r = guarded_div(dq_up, dq_loc, dq_loc.abs() > DEM30);
                     let phi = (r + r.abs()) / (DONE + r.abs());
                     q_tvd = q_out_old + DHALF * (DONE - courant) * phi * dq_loc;
                 }
@@ -84,7 +85,7 @@ impl Sfr<'_> {
                 let res = self.calc_area_wet(n, *d1) - a_new;
                 let tw = self.calc_top_width_wet(n, *d1);
                 if tw > DEM30 {
-                    *d1 -= res / tw;
+                    *d1 -= guarded_div(res, tw, tw > DEM30);
                 } else {
                     *d1 = DZERO;
                 }
