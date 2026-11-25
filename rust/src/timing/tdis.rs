@@ -116,6 +116,14 @@ fn end_of_period(c: &Clock, p: &Periods, ats: Option<&AtsRecord>) -> bool {
     }
 }
 
+/// Set the end of period and end of simulation flags for the current step;
+/// a retried step can clear them (tdis_set_end_flags).
+fn set_end_flags(c: &mut Clock, p: &Periods, ats: Option<&AtsRecord>) {
+    let eop = end_of_period(c, p, ats);
+    c.endofperiod = eop as i32;
+    c.endofsimulation = (eop && c.kper as usize == p.perlen.len()) as i32;
+}
+
 /// Advance the times by `delt` and set the end of period and simulation
 /// flags (the end of tdis_set_timestep).
 pub fn advance(c: &mut Clock, p: &Periods, ats: Option<&AtsRecord>) {
@@ -124,13 +132,9 @@ pub fn advance(c: &mut Clock, p: &Periods, ats: Option<&AtsRecord>) {
     c.totimc = c.totimsav;
     c.totim = c.totimsav + c.delt;
     c.pertim = c.pertimsav + c.delt;
-    let eop = end_of_period(c, p, ats);
-    c.endofperiod = eop as i32;
-    if eop {
+    set_end_flags(c, p, ats);
+    if c.endofperiod != 0 {
         c.pertim = p.perlen[(c.kper - 1) as usize];
-        if c.kper as usize == p.perlen.len() {
-            c.endofsimulation = 1;
-        }
     }
 }
 
@@ -139,10 +143,8 @@ pub fn delt_reset(c: &mut Clock, p: &Periods, ats: Option<&AtsRecord>, deltnew: 
     c.delt = deltnew;
     c.totim = c.totimsav + c.delt;
     c.pertim = c.pertimsav + c.delt;
-    let eop = end_of_period(c, p, ats);
-    c.endofperiod = eop as i32;
-    if eop && c.kper as usize == p.perlen.len() {
-        c.endofsimulation = 1;
+    set_end_flags(c, p, ats);
+    if c.endofsimulation != 0 {
         c.totim = c.totalsimtime;
     }
 }
