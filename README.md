@@ -133,8 +133,9 @@ against `bin/`.
    The transport kernels GWT and GWE share follow (see Transport kernels);
    done: advection, source and sink mixing, GWT dispersion and GWE
    conduction, GWT mobile and immobile storage, decay, and sorption, GWE
-   energy storage and decay, the CNC, SRC, CTP, and ESL boundaries, and the
-   flow model terms.
+   energy storage and decay, the CNC, SRC, CTP, and ESL boundaries, the
+   flow model terms, and the advanced package terms (LKT, SFT, MWT, UZT,
+   LKE, SFE, MWE, and UZE).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -538,6 +539,18 @@ sets the mass sources. The GWE CTP and ESL packages use the same kernels.
 Flow model terms: `tsp_fmi.rs` adds the flow residual correction and
 deactivates and rewets cells as the flow model dries and rewets them; the
 Fortran reads the flow model results and writes the listing messages.
+
+Advanced packages: `tsp_apt.rs` computes the feature rows of the lake,
+stream, well, and unsaturated-zone packages of both models: each package
+term (rainfall, evaporation, runoff, inflow, outflows, well rates,
+infiltration, and the GWE latent heat and bed conduction), feature storage,
+the mover terms, and the feature-cell and feature-feature connections.
+A package lists its terms in the order the Fortran adds them, and the term
+routines the budget and observations call get their values from the same
+Rust formulas. UZE features share the rows of their cells and have their
+own layout. The explicit feature solve (`apt_solve`) is not used, since
+the feature rows are always in the matrix, and stays in Fortran. Input,
+budget tables, and observations stay in Fortran.
 
 ## IMS
 

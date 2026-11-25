@@ -10,6 +10,10 @@ src/Model/GroundWaterEnergy/gwe-cnd.f90                                   e078c6
 src/Model/GroundWaterEnergy/gwe-ctp.f90                                   e1c38514e7ec78bb998001ae171cf756a9fea81d  src/Model/GroundWaterEnergy/gwe-ctp.f90
 src/Model/GroundWaterEnergy/gwe-esl.f90                                   29f9bed16e72de5cb204e66d7f3b83bf09023472  src/Model/GroundWaterEnergy/gwe-esl.f90
 src/Model/GroundWaterEnergy/gwe-est.f90                                   db363e009e14b6290daa77c9a6e62d5f85d0e72b  src/Model/GroundWaterEnergy/gwe-est.f90
+src/Model/GroundWaterEnergy/gwe-lke.f90                                   71e89028c6a54ef6947505e9aeb7e76035d8d3f2  src/Model/GroundWaterEnergy/gwe-lke.f90
+src/Model/GroundWaterEnergy/gwe-mwe.f90                                   24eb6b171cace4b22d18b3d374d21706c514fab8  src/Model/GroundWaterEnergy/gwe-mwe.f90
+src/Model/GroundWaterEnergy/gwe-sfe.f90                                   db7f59b2ea3bdf83d38c98dbf77ffe17b47026bd  src/Model/GroundWaterEnergy/gwe-sfe.f90
+src/Model/GroundWaterEnergy/gwe-uze.f90                                   3e6bebf45c61ea6ccb756b5d5cf721bdb52c986b  src/Model/GroundWaterEnergy/gwe-uze.f90
 src/Model/GroundWaterFlow/gwf-buy.f90                                     e6cbf265ad637f336dbf643945fc5bec09f7f7c5  src/Model/GroundWaterFlow/gwf-buy.f90
 src/Model/GroundWaterFlow/gwf-chd.f90                                     62d103b7224446eb8ee07a85dca2d640b78a92e9  src/Model/GroundWaterFlow/gwf-chd.f90
 src/Model/GroundWaterFlow/gwf-csub.f90                                    c2cb9f5163ab1df059d3d0899b7cdafaffef7b49  src/Model/GroundWaterFlow/gwf-csub.f90
@@ -39,8 +43,12 @@ src/Model/GroundWaterFlow/submodules/gwf-sfr-tvd.f90                      dba226
 src/Model/GroundWaterTransport/gwt-cnc.f90                                d2540e95c35bd799a10f0be1895d1f32b535d631  src/Model/GroundWaterTransport/gwt-cnc.f90
 src/Model/GroundWaterTransport/gwt-dsp.f90                                5232a4377fb5477a254c82532be1610830418227  src/Model/GroundWaterTransport/gwt-dsp.f90
 src/Model/GroundWaterTransport/gwt-ist.f90                                8c1bc6740ed38d98c36f33d0bc6cb0a8f62ab3b8  src/Model/GroundWaterTransport/gwt-ist.f90
+src/Model/GroundWaterTransport/gwt-lkt.f90                                d68588bcfa8f8c62e5a855963fe1de6d6c3c00d3  src/Model/GroundWaterTransport/gwt-lkt.f90
 src/Model/GroundWaterTransport/gwt-mst.f90                                e891da19ab3ebd54db7be45253847f8a221a2c81  src/Model/GroundWaterTransport/gwt-mst.f90
+src/Model/GroundWaterTransport/gwt-mwt.f90                                81272adaee6251b42eaa0abcb236cdda78cbd157  src/Model/GroundWaterTransport/gwt-mwt.f90
+src/Model/GroundWaterTransport/gwt-sft.f90                                dcf2cf1587cb6d79bcc1f39472da0c570e56a435  src/Model/GroundWaterTransport/gwt-sft.f90
 src/Model/GroundWaterTransport/gwt-src.f90                                8099c733c40f535e71b2f6172840fe43a5345583  src/Model/GroundWaterTransport/gwt-src.f90
+src/Model/GroundWaterTransport/gwt-uzt.f90                                a0dbb020bac978ccd38dd52dd6384ee489baf5aa  src/Model/GroundWaterTransport/gwt-uzt.f90
 src/Model/ModelUtilities/BoundaryPackage.f90                              d0b1a15c8a7e3d63266940b2ed512615204ce4c5  src/Model/ModelUtilities/BoundaryPackage.f90
 src/Model/ModelUtilities/Connections.f90                                  e2bb27552480a079a90d9ff1f42310457dc891cb  src/Model/ModelUtilities/Connections.f90
 src/Model/ModelUtilities/DiscretizationBase.f90                           51c33f51347e0f57c036bf65da615435698dd2aa  src/Model/ModelUtilities/DiscretizationBase.f90
@@ -70,6 +78,7 @@ src/Model/TransportModel/Isotherm/IsothermEnum.f90                        5df418
 src/Model/TransportModel/Isotherm/LangmuirIsotherm.f90                    4b92c88a72195d473497f8d672e238844018625b  rust/src/model/transport_model/isotherm.rs
 src/Model/TransportModel/Isotherm/LinearIsotherm.f90                      adc773011015bdfafb4a72103143d2f800af196e  rust/src/model/transport_model/isotherm.rs
 src/Model/TransportModel/tsp-adv.f90                                      5114b1a673b1a6bf26ec8815f837551a60fc7a71  src/Model/TransportModel/tsp-adv.f90
+src/Model/TransportModel/tsp-apt.f90                                      64453fdab4e91c09bc15e5c8f972fbb0845373c2  src/Model/TransportModel/tsp-apt.f90
 src/Model/TransportModel/tsp-fmi.f90                                      b6d0f062668886312845bf9abe8f9d31172a4594  src/Model/TransportModel/tsp-fmi.f90
 src/Model/TransportModel/tsp-ssm.f90                                      62459b0b190127e8a63e4ff3fb231bd5c5b7c5c4  src/Model/TransportModel/tsp-ssm.f90
 src/Solution/LinearMethods/ImsLinear.f90                                  1216ff3f98fd377226334a08af3179d06024c197  src/Solution/LinearMethods/ImsLinear.f90
