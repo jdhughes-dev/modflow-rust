@@ -202,7 +202,7 @@ modflow_sources = files(
     'Model' / 'GroundWaterEnergy' / 'gwe-cnd.f90',
     'Model' / 'GroundWaterEnergy' / 'gwe-ctp.f90',
     'Model' / 'GroundWaterEnergy' / 'gwe-esl.f90',
-    upstream_src / 'Model' / 'GroundWaterEnergy' / 'gwe-est.f90',
+    'Model' / 'GroundWaterEnergy' / 'gwe-est.f90',
     upstream_src / 'Model' / 'GroundWaterEnergy' / 'gwe-lke.f90',
     upstream_src / 'Model' / 'GroundWaterEnergy' / 'gwe-mwe.f90',
     upstream_src / 'Model' / 'GroundWaterEnergy' / 'gwe-sfe.f90',
