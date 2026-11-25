@@ -130,6 +130,8 @@ against `bin/`.
    the budget table and output control decisions, HFB, BUY, VSC, the
    water mover, the UZF unsaturated-zone cells, the SFR reaches, the
    LAK stage solution, and the CSUB stresses and storage (see below).
+   The transport kernels GWT and GWE share follow (see Transport kernels);
+   done: advection and GWT dispersion.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -488,6 +490,25 @@ connection flows in `gwf_chd.rs`. RCH and EVT still move each boundary to
 the highest active cell in Fortran, since that walks the grid. A well whose
 flow reduction comes from another formulation is still computed in Fortran.
 Input, output, observations, and the mover stay in Fortran.
+
+## Transport kernels
+
+Advection: `tsp_adv.rs` adds the advection terms and flows of each
+connection and finds the ATS step limit for GWT and GWE models and their
+interface models. The face schemes are plain functions in
+`interpolation_scheme/` (upstream, central difference, TVD, and UTVD).
+UTVD needs, for each cell, the least-squares gradient reconstruction matrix
+(a pseudoinverse) and, for each connection, the vector between the cells;
+the Fortran computes both once with the upstream SVD and grid routines and
+passes them in, and the gradient, local extrema, and limiter are Rust. The
+matrix terms are recorded in order in a buffer the Fortran adds to the
+solution matrix, as for XT3D.
+
+Dispersion: `gwt_dsp.rs` computes the dispersion tensor of each cell from
+the specific discharge, the coefficient of each connection when the flows
+change, and the terms and flows without XT3D; with XT3D the Rust XT3D
+kernels are called as before. The unit normal of each connection comes from
+the grid, so the Fortran fills them once. Input and output stay in Fortran.
 
 ## IMS
 

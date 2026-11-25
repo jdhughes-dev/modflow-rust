@@ -2,4 +2,6 @@
 
 pub mod discretization;
 pub mod ground_water_flow;
+pub mod ground_water_transport;
 pub mod model_utilities;
+pub mod transport_model;
