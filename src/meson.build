@@ -338,7 +338,7 @@ modflow_sources = files(
     upstream_src / 'Model' / 'TransportModel' / 'tsp-ic.f90',
     upstream_src / 'Model' / 'TransportModel' / 'tsp-obs.f90',
     upstream_src / 'Model' / 'TransportModel' / 'tsp-oc.f90',
-    upstream_src / 'Model' / 'TransportModel' / 'tsp-mvt.f90',
+    'Model' / 'TransportModel' / 'tsp-mvt.f90',
     'Model' / 'TransportModel' / 'tsp-ssm.f90',
     upstream_src / 'Model' / 'BaseModel.f90',
     upstream_src / 'Model' / 'ExplicitModel.f90',

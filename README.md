@@ -134,8 +134,8 @@ against `bin/`.
    done: advection, source and sink mixing, GWT dispersion and GWE
    conduction, GWT mobile and immobile storage, decay, and sorption, GWE
    energy storage and decay, the CNC, SRC, CTP, and ESL boundaries, the
-   flow model terms, and the advanced package terms (LKT, SFT, MWT, UZT,
-   LKE, SFE, MWE, and UZE).
+   flow model terms, the advanced package terms (LKT, SFT, MWT, UZT, LKE,
+   SFE, MWE, and UZE), and the mover terms.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -551,6 +551,11 @@ Rust formulas. UZE features share the rows of their cells and have their
 own layout. The explicit feature solve (`apt_solve`) is not used, since
 the feature rows are always in the matrix, and stays in Fortran. Input,
 budget tables, and observations stay in Fortran.
+
+Mover: `tsp_mvt.rs` takes each mover entry's provider concentration (the
+feature value, or the value of the provider's cell), adds the moved mass or
+energy to the receiving feature, and computes the mover rates for the
+budget. The Fortran finds the provider and receiver models and packages.
 
 ## IMS
 
