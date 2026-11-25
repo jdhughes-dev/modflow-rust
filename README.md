@@ -128,8 +128,8 @@ against `bin/`.
    default storage, NPF (with XT3D, which GWT dispersion and GWE conduction
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
    the budget table and output control decisions, HFB, BUY, VSC, the
-   water mover, the UZF unsaturated-zone cells, and the SFR reaches (see
-   below).
+   water mover, the UZF unsaturated-zone cells, the SFR reaches, and the
+   LAK stage solution (see below).
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -195,7 +195,9 @@ the test, and discard the result when it fails, so a zero divisor traps
 (SIGILL on macOS arm64) where the Fortran would not divide. Such divisions
 use `guarded_div` (`rust/src/utilities/guarded_div.rs`), which divides by one
 when the test fails and hides the divisor from the optimizer; the result is
-unchanged. A division the Fortran makes unconditionally is written plainly.
+unchanged. A root or power of a value the test keeps positive takes that
+value through `std::hint::black_box` inside the branch. A division the
+Fortran makes unconditionally is written plainly.
 
 `pixi run check-parity KEEP_DIR` reruns each kept workspace with the
 reference build in parallel and caches the hashes of its inputs and outputs
@@ -389,6 +391,19 @@ cross-section geometry and kinematic-wave terms in
 import, which gfortran takes as zero; the Rust does the same. The SFR
 package itself (input, the reach loop, the convergence check, the budget,
 and observations) stays in Fortran.
+
+LAK: `gwf_lak.rs` holds the lake geometry (stage tables or connection
+areas), the lake-aquifer exchange with its density and viscosity terms, the
+outlet rates, the stage from a volume, the stage solution by substitution
+(Newton with a bisection backup), and, for the IMPLICIT option, the
+non-seepage lake budget and the switch of a stalled lake to the
+substitution solver. Evaluating a lake residual stores the outlet rates at
+that stage, which the lakes downstream read, as in the Fortran. The
+Fortran keeps the assembly of the lake terms into the matrix (both
+formulations and the Newton terms), the convergence check, the budget, and
+observations, and calls the Rust kernels through wrappers; the lake
+arguments guard the arrays that are not yet set while the initial
+attributes are read.
 
 Budget and output control: `budget.rs` (in `rust/src/utilities/`) sums
 the inflows and outflows of each term, accumulates the volumes of a time

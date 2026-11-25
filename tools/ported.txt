@@ -13,6 +13,7 @@ src/Model/GroundWaterFlow/gwf-evt.f90                       aa3d033b1181433d0056
 src/Model/GroundWaterFlow/gwf-ghb.f90                       48099df6ee2cb6836847f4e81833b6c8482e1156  src/Model/GroundWaterFlow/gwf-ghb.f90
 src/Model/GroundWaterFlow/gwf-hfb.f90                       2810ca66c8577d44798e9a34064813c3e8895d29  src/Model/GroundWaterFlow/gwf-hfb.f90
 src/Model/GroundWaterFlow/gwf-ic.f90                        efcff286620a6cdb653d1f9e4f90932400f3485e  src/Model/GroundWaterFlow/gwf-ic.f90
+src/Model/GroundWaterFlow/gwf-lak.f90                       f1ec88cb675dfc7dc6aeedf319755127cee056cf  src/Model/GroundWaterFlow/gwf-lak.f90
 src/Model/GroundWaterFlow/gwf-mvr.f90                       8e58405b42bbfe756783d89b8bd378ea2d356bc0  src/Model/GroundWaterFlow/gwf-mvr.f90
 src/Model/GroundWaterFlow/gwf-npf.f90                       1b2d01c4d13ce6a43cc2202a8cd4bb8d23cb81a8  src/Model/GroundWaterFlow/gwf-npf.f90
 src/Model/GroundWaterFlow/gwf-rch.f90                       a17dd7b80715efa4a8beaed3d9664c4b3c9dee61  src/Model/GroundWaterFlow/gwf-rch.f90
@@ -21,6 +22,7 @@ src/Model/GroundWaterFlow/gwf-sfr.f90                       d6dbe6522e36ded545fa
 src/Model/GroundWaterFlow/gwf-sto.f90                       0bf0c1ed2c7bd66d7ce1df1083ac2f28294f3cfa  src/Model/GroundWaterFlow/gwf-sto.f90
 src/Model/GroundWaterFlow/gwf-vsc.f90                       8771f644bdc8937aa6e2d1bd1198935f65ece33d  src/Model/GroundWaterFlow/gwf-vsc.f90
 src/Model/GroundWaterFlow/gwf-wel.f90                       025e7327821a5f4601ed9cd39f40fb5cba82be77  src/Model/GroundWaterFlow/gwf-wel.f90
+src/Model/GroundWaterFlow/submodules/gwf-lak-implicit.f90   64d28889b0cc9c4d1419c6b306b0deda89da6652  src/Model/GroundWaterFlow/submodules/gwf-lak-implicit.f90
 src/Model/GroundWaterFlow/submodules/gwf-sfr-constant.f90   d3462e115dc7eb86d251d4fa40210bbeaebb0b5e  src/Model/GroundWaterFlow/submodules/gwf-sfr-constant.f90
 src/Model/GroundWaterFlow/submodules/gwf-sfr-steady.f90     8c309f8e150e2dff3001d99a1741ba84afa92f85  src/Model/GroundWaterFlow/submodules/gwf-sfr-steady.f90
 src/Model/GroundWaterFlow/submodules/gwf-sfr-transient.f90  6de0b9555f643bb5106d8667457cab73edc785d2  src/Model/GroundWaterFlow/submodules/gwf-sfr-transient.f90

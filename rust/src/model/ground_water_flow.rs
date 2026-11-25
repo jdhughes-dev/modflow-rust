@@ -7,6 +7,7 @@ pub mod gwf_evt;
 pub mod gwf_ghb;
 pub mod gwf_hfb;
 pub mod gwf_ic;
+pub mod gwf_lak;
 pub mod gwf_mvr;
 pub mod gwf_npf;
 pub mod gwf_rch;

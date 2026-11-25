@@ -3,6 +3,8 @@
 pub const DZERO: f64 = 0.0;
 pub const DHALF: f64 = 0.5;
 pub const DONE: f64 = 1.0;
+/// 1/3
+pub const DONETHIRD: f64 = 1.0 / 3.0;
 pub const DP6: f64 = 0.6;
 /// 2/3
 pub const DTWOTHIRDS: f64 = 2.0 / 3.0;
@@ -10,9 +12,12 @@ pub const DP9: f64 = 0.9;
 pub const DP99: f64 = 0.99;
 pub const D1P1: f64 = 1.1;
 pub const DTWO: f64 = 2.0;
+/// 5/3
+pub const DFIVETHIRDS: f64 = 5.0 / 3.0;
 pub const DTHREE: f64 = 3.0;
 pub const DFOUR: f64 = 4.0;
 pub const DSIX: f64 = 6.0;
+pub const DTEN: f64 = 10.0;
 pub const DSIXTY: f64 = 60.0;
 pub const DHUNDRED: f64 = 100.0;
 /// 4 atan(1)
@@ -59,3 +64,7 @@ pub const IWETLAKE: i32 = 10000;
 pub const C3D_VERTICAL: i32 = 0;
 pub const C3D_HORIZONTAL: i32 = 1;
 pub const C3D_STAGGERED: i32 = 2;
+/// gravitational acceleration (m/s^2)
+pub const DGRAVITY: f64 = 9.80665;
+/// weir coefficient in SI units
+pub const DCD: f64 = 0.61;
