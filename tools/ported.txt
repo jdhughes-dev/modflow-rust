@@ -63,6 +63,7 @@ src/Model/TransportModel/Isotherm/IsothermEnum.f90                        5df418
 src/Model/TransportModel/Isotherm/LangmuirIsotherm.f90                    4b92c88a72195d473497f8d672e238844018625b  rust/src/model/transport_model/isotherm.rs
 src/Model/TransportModel/Isotherm/LinearIsotherm.f90                      adc773011015bdfafb4a72103143d2f800af196e  rust/src/model/transport_model/isotherm.rs
 src/Model/TransportModel/tsp-adv.f90                                      5114b1a673b1a6bf26ec8815f837551a60fc7a71  src/Model/TransportModel/tsp-adv.f90
+src/Model/TransportModel/tsp-ssm.f90                                      62459b0b190127e8a63e4ff3fb231bd5c5b7c5c4  src/Model/TransportModel/tsp-ssm.f90
 src/Solution/LinearMethods/ImsLinear.f90                                  1216ff3f98fd377226334a08af3179d06024c197  src/Solution/LinearMethods/ImsLinear.f90
 src/Solution/LinearMethods/ImsLinearBase.f90                              e5f53a9e509d1bde805fc09b22d6035597da4b79  rust/src/solution/linear_methods/ims_linear_base.rs
 src/Solution/LinearMethods/ImsLinearMisc.f90                              8b2d3d0bef5f13bf02d3da18879e84c06f012b26  rust/src/solution/numerical_solution.rs
