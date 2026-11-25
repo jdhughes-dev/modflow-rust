@@ -1,0 +1,986 @@
+!> -- @brief Mobile Storage and Transfer (MST) Module
+!!
+!!    The GwtMstModule contains the GwtMstType, which is the
+!!    derived type responsible for adding the effects of
+!!      1. Changes in dissolved solute mass
+!!      2. Decay of dissolved solute mass
+!!      3. Sorption
+!!      4. Decay of sorbed solute mass
+!<
+module GwtMstModule
+
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
+  use KindModule, only: DP, I4B
+  use ConstantsModule, only: DONE, DZERO, IZERO, DTWO, DHALF, LENBUDTXT, &
+                             MAXCHARLEN, MNORMAL, LINELENGTH, DHNOFLO
+  use SimVariablesModule, only: errmsg, warnmsg
+  use SimModule, only: store_error, count_errors, &
+                       store_warning, store_error_filename
+  use MatrixBaseModule
+  use NumericalPackageModule, only: NumericalPackageType
+  use BaseDisModule, only: DisBaseType
+  use TspFmiModule, only: TspFmiType
+  use IsothermInterfaceModule, only: IsothermType
+  use IsothermFactoryModule, only: create_isotherm
+  use IsothermEnumModule
+
+  implicit none
+  public :: GwtMstType
+  public :: mst_cr
+  !
+  integer(I4B), parameter :: NBDITEMS = 4
+  character(len=LENBUDTXT), dimension(NBDITEMS) :: budtxt
+  data budtxt/' STORAGE-AQUEOUS', '   DECAY-AQUEOUS', &
+    '  STORAGE-SORBED', '    DECAY-SORBED'/
+
+  !> @brief Enumerator that defines the decay options
+  !<
+  ENUM, BIND(C)
+    ENUMERATOR :: DECAY_OFF = 0 !< Decay (or production) of mass inactive (default)
+    ENUMERATOR :: DECAY_FIRST_ORDER = 1 !< First-order decay
+    ENUMERATOR :: DECAY_ZERO_ORDER = 2 !< Zeroth-order decay
+  END ENUM
+
+  !> @brief Mobile storage and transfer
+  !!
+  !!  Data and methods for handling changes in solute storage,
+  !!  decay of dissolved solute mass, sorption, and decay of
+  !!  sorbed mass.
+  !<
+  type, extends(NumericalPackageType) :: GwtMstType
+    !
+    ! -- storage
+    real(DP), dimension(:), pointer, contiguous :: porosity => null() !< mobile porosity defined as volume mobile voids per volume of mobile domain
+    real(DP), dimension(:), pointer, contiguous :: thetam => null() !< mobile porosity defined as volume mobile voids per volume of aquifer
+    real(DP), dimension(:), pointer, contiguous :: volfracim => null() !< sum of all immobile domain volume fractions
+    real(DP), dimension(:), pointer, contiguous :: ratesto => null() !< rate of mobile storage
+    !
+    ! -- decay
+    integer(I4B), pointer :: idcy => null() !< order of decay rate (0:none, 1:first, 2:zero)
+    real(DP), dimension(:), pointer, contiguous :: decay => null() !< first or zero order decay rate (aqueous)
+    real(DP), dimension(:), pointer, contiguous :: decay_sorbed => null() !< first or zero order decay rate (sorbed)
+    real(DP), dimension(:), pointer, contiguous :: ratedcy => null() !< rate of decay
+    real(DP), dimension(:), pointer, contiguous :: decaylast => null() !< decay rate used for last iteration (needed for zero order decay)
+    real(DP), dimension(:), pointer, contiguous :: decayslast => null() !< sorbed decay rate used for last iteration (needed for zero order decay)
+    !
+    ! -- sorption
+    integer(I4B), pointer :: isrb => null() !< sorption active flag (0:off, 1:linear, 2:freundlich, 3:langmuir)
+    integer(I4B), pointer :: ioutsorbate => null() !< unit number for sorbate concentration output
+    real(DP), dimension(:), pointer, contiguous :: bulk_density => null() !< bulk density of mobile domain; mass of mobile domain solid per aquifer volume
+    real(DP), dimension(:), pointer, contiguous :: distcoef => null() !< kd distribution coefficient
+    real(DP), dimension(:), pointer, contiguous :: sp2 => null() !< second sorption parameter
+    real(DP), dimension(:), pointer, contiguous :: ratesrb => null() !< rate of sorption
+    real(DP), dimension(:), pointer, contiguous :: ratedcys => null() !< rate of sorbed mass decay
+    real(DP), dimension(:), pointer, contiguous :: csrb => null() !< sorbate concentration
+    class(IsothermType), pointer :: isotherm => null() !< pointer to isotherm object
+    ! -- misc
+    integer(I4B), dimension(:), pointer, contiguous :: ibound => null() !< pointer to model ibound
+    type(TspFmiType), pointer :: fmi => null() !< pointer to fmi object
+    integer(I4B), dimension(:), allocatable :: addpos !< connection position of each matrix addition
+    real(DP), dimension(:), allocatable :: addval !< value of each matrix addition
+
+  contains
+
+    procedure :: mst_ar
+    procedure :: mst_fc
+    procedure :: mst_cq
+    procedure :: mst_bd
+    procedure :: mst_ot_flow
+    procedure :: mst_ot_dv
+    procedure :: mst_da
+    procedure :: allocate_scalars
+    procedure :: addto_volfracim
+    procedure :: get_volfracm
+    procedure, private :: allocate_arrays
+    procedure, private :: log_options
+    procedure, private :: log_data
+    procedure, private :: source_options
+    procedure, private :: source_data
+    procedure, private :: mst_args
+
+  end type GwtMstType
+
+  !> @brief Arrays of the Rust storage and transfer kernels
+  !<
+  type, bind(C) :: MstArgsType
+    integer(c_int) :: nodes, idcy, isrb, igwfstrgss, igwfstrgsy, ndecay, nsrb, &
+                      nsp2, ndcys, ndsorbed, nstrgss, nstrgsy
+    real(c_double) :: delt
+    type(c_ptr) :: area, top, bot, ia, ibound, gwfsat, satold, gwfstrgss, &
+                   gwfstrgsy, thetam, volfracim, bulk_density, distcoef, sp2, &
+                   decay, decay_sorbed, decaylast, decayslast, ratesto, &
+                   ratedcy, ratesrb, ratedcys, csrb
+  end type MstArgsType
+
+  interface
+    function gwt_mst_rs_fc(a, cold, cnew, kiter, rhs, ipos, val, nadd) &
+      result(count) bind(C, name='gwt_mst_rs_fc')
+      import :: MstArgsType, c_int, c_double
+      type(MstArgsType), intent(in) :: a
+      real(c_double), dimension(*), intent(in) :: cold
+      real(c_double), dimension(*), intent(in) :: cnew
+      integer(c_int), value :: kiter
+      real(c_double), dimension(*), intent(inout) :: rhs
+      integer(c_int), dimension(*), intent(inout) :: ipos
+      real(c_double), dimension(*), intent(inout) :: val
+      integer(c_int), value :: nadd
+      integer(c_int) :: count
+    end function gwt_mst_rs_fc
+    subroutine gwt_mst_rs_cq(a, cnew, cold, flowja, nja) &
+      bind(C, name='gwt_mst_rs_cq')
+      import :: MstArgsType, c_int, c_double
+      type(MstArgsType), intent(in) :: a
+      real(c_double), dimension(*), intent(in) :: cnew
+      real(c_double), dimension(*), intent(in) :: cold
+      real(c_double), dimension(*), intent(inout) :: flowja
+      integer(c_int), value :: nja
+    end subroutine gwt_mst_rs_cq
+  end interface
+
+contains
+
+  !> @brief Create a new package object
+  !!
+  !!  Create a new MST object
+  !<
+  subroutine mst_cr(mstobj, name_model, input_mempath, inunit, iout, fmi)
+    ! -- dummy
+    type(GwtMstType), pointer :: mstobj !< unallocated new mst object to create
+    character(len=*), intent(in) :: name_model !< name of the model
+    character(len=*), intent(in) :: input_mempath !< memory path of input
+    integer(I4B), intent(in) :: inunit !< unit number of WEL package input file
+    integer(I4B), intent(in) :: iout !< unit number of model listing file
+    type(TspFmiType), intent(in), target :: fmi !< fmi package for this GWT model
+    !
+    ! -- Create the object
+    allocate (mstobj)
+    !
+    ! -- create name and memory path
+    call mstobj%set_names(1, name_model, 'MST', 'MST', input_mempath)
+    !
+    ! -- Allocate scalars
+    call mstobj%allocate_scalars()
+    !
+    ! -- Set variables
+    mstobj%inunit = inunit
+    mstobj%iout = iout
+    mstobj%fmi => fmi
+  end subroutine mst_cr
+
+  !> @brief Allocate and read method for package
+  !!
+  !!  Method to allocate and read static data for the package.
+  !<
+  subroutine mst_ar(this, dis, ibound)
+    ! -- modules
+    ! -- dummy
+    class(GwtMstType), intent(inout) :: this !< GwtMstType object
+    class(DisBaseType), pointer, intent(in) :: dis !< pointer to dis package
+    integer(I4B), dimension(:), pointer, contiguous :: ibound !< pointer to GWT ibound array
+    ! -- local
+    ! -- formats
+    character(len=*), parameter :: fmtmst = &
+      "(1x,/1x,'MST -- MOBILE STORAGE AND TRANSFER PACKAGE, VERSION 1, &
+      &7/29/2020 INPUT READ FROM MEMPATH: ', A, //)"
+    !
+    ! --print a message identifying the mobile storage and transfer package.
+    write (this%iout, fmtmst) this%input_mempath
+    !
+    ! -- Source options
+    call this%source_options()
+    !
+    ! -- store pointers to arguments that were passed in
+    this%dis => dis
+    this%ibound => ibound
+    !
+    ! -- Allocate arrays
+    call this%allocate_arrays(dis%nodes)
+    !
+    ! -- source the data block
+    call this%source_data()
+    !
+    ! -- Create isotherm object if sorption is active
+    this%isotherm => create_isotherm(this%isrb, this%distcoef, this%sp2)
+  end subroutine mst_ar
+
+  !> @brief Fill coefficient method for package
+  !!
+  !!  Method to calculate and fill coefficients for the package.
+  !<
+  subroutine mst_fc(this, nodes, cold, nja, matrix_sln, idxglo, cnew, &
+                    rhs, kiter)
+    ! -- dummy
+    class(GwtMstType) :: this !< GwtMstType object
+    integer, intent(in) :: nodes !< number of nodes
+    real(DP), intent(in), dimension(nodes) :: cold !< concentration at end of last time step
+    integer(I4B), intent(in) :: nja !< number of GWT connections
+    class(MatrixBaseType), pointer :: matrix_sln !< solution matrix
+    integer(I4B), intent(in), dimension(nja) :: idxglo !< mapping vector for model (local) to solution (global)
+    real(DP), intent(inout), dimension(nodes) :: rhs !< right-hand side vector for model
+    real(DP), intent(in), dimension(nodes) :: cnew !< concentration at end of this time step
+    integer(I4B), intent(in) :: kiter !< solution outer iteration number
+    ! -- local
+    integer(I4B) :: i, nadd
+    !
+    if (.not. allocated(this%addpos)) then
+      allocate (this%addpos(4 * this%dis%nodes))
+      allocate (this%addval(4 * this%dis%nodes))
+    end if
+    nadd = gwt_mst_rs_fc(this%mst_args(), cold, cnew, kiter, rhs, &
+                         this%addpos, this%addval, size(this%addpos))
+    do i = 1, nadd
+      call matrix_sln%add_value_pos(idxglo(this%addpos(i)), this%addval(i))
+    end do
+  end subroutine mst_fc
+
+  !> @brief Calculate flows for package
+  !!
+  !!  Method to calculate flows for the package.
+  !<
+  subroutine mst_cq(this, nodes, cnew, cold, flowja)
+    ! -- dummy
+    class(GwtMstType) :: this !< GwtMstType object
+    integer(I4B), intent(in) :: nodes !< number of nodes
+    real(DP), intent(in), dimension(nodes) :: cnew !< concentration at end of this time step
+    real(DP), intent(in), dimension(nodes) :: cold !< concentration at end of last time step
+    real(DP), dimension(:), contiguous, intent(inout) :: flowja !< flow between two connected control volumes
+    !
+    call gwt_mst_rs_cq(this%mst_args(), cnew, cold, flowja, size(flowja))
+  end subroutine mst_cq
+
+  !> @brief Arguments of the Rust storage and transfer kernels
+  !<
+  function mst_args(this) result(a)
+    ! -- modules
+    use TdisModule, only: delt
+    ! -- dummy
+    class(GwtMstType), target :: this
+    type(MstArgsType) :: a
+    !
+    a%nodes = this%dis%nodes
+    a%idcy = this%idcy
+    a%isrb = this%isrb
+    a%igwfstrgss = this%fmi%igwfstrgss
+    a%igwfstrgsy = this%fmi%igwfstrgsy
+    a%ndecay = size(this%decay)
+    a%nsrb = size(this%bulk_density)
+    a%nsp2 = size(this%sp2)
+    a%ndcys = size(this%decayslast)
+    a%ndsorbed = size(this%decay_sorbed)
+    a%delt = delt
+    a%area = c_loc(this%dis%area)
+    a%top = c_loc(this%dis%top)
+    a%bot = c_loc(this%dis%bot)
+    a%ia = c_loc(this%dis%con%ia)
+    a%ibound = c_loc(this%ibound)
+    a%gwfsat = c_loc(this%fmi%gwfsat)
+    a%satold = c_loc(this%fmi%satold)
+    a%nstrgss = 0
+    a%gwfstrgss = c_null_ptr
+    if (associated(this%fmi%gwfstrgss)) then
+      a%nstrgss = size(this%fmi%gwfstrgss)
+      a%gwfstrgss = c_loc(this%fmi%gwfstrgss)
+    end if
+    a%nstrgsy = 0
+    a%gwfstrgsy = c_null_ptr
+    if (associated(this%fmi%gwfstrgsy)) then
+      a%nstrgsy = size(this%fmi%gwfstrgsy)
+      a%gwfstrgsy = c_loc(this%fmi%gwfstrgsy)
+    end if
+    a%thetam = c_loc(this%thetam)
+    a%volfracim = c_loc(this%volfracim)
+    a%bulk_density = c_loc(this%bulk_density)
+    a%distcoef = c_loc(this%distcoef)
+    a%sp2 = c_loc(this%sp2)
+    a%decay = c_loc(this%decay)
+    a%decay_sorbed = c_loc(this%decay_sorbed)
+    a%decaylast = c_loc(this%decaylast)
+    a%decayslast = c_loc(this%decayslast)
+    a%ratesto = c_loc(this%ratesto)
+    a%ratedcy = c_loc(this%ratedcy)
+    a%ratesrb = c_loc(this%ratesrb)
+    a%ratedcys = c_loc(this%ratedcys)
+    a%csrb = c_loc(this%csrb)
+  end function mst_args
+
+  !> @brief Calculate budget terms for package
+  !<
+  subroutine mst_bd(this, isuppress_output, model_budget)
+    ! -- modules
+    use TdisModule, only: delt
+    use BudgetModule, only: BudgetType, rate_accumulator
+    ! -- dummy
+    class(GwtMstType) :: this !< GwtMstType object
+    integer(I4B), intent(in) :: isuppress_output !< flag to suppress output
+    type(BudgetType), intent(inout) :: model_budget !< model budget object
+    ! -- local
+    real(DP) :: rin
+    real(DP) :: rout
+    !
+    ! -- sto
+    call rate_accumulator(this%ratesto, rin, rout)
+    call model_budget%addentry(rin, rout, delt, budtxt(1), &
+                               isuppress_output, rowlabel=this%packName)
+    !
+    ! -- dcy
+    if (this%idcy /= DECAY_OFF) then
+      call rate_accumulator(this%ratedcy, rin, rout)
+      call model_budget%addentry(rin, rout, delt, budtxt(2), &
+                                 isuppress_output, rowlabel=this%packName)
+    end if
+    !
+    ! -- srb
+    if (this%isrb /= SORPTION_OFF) then
+      call rate_accumulator(this%ratesrb, rin, rout)
+      call model_budget%addentry(rin, rout, delt, budtxt(3), &
+                                 isuppress_output, rowlabel=this%packName)
+    end if
+    !
+    ! -- srb dcy
+    if (this%isrb /= SORPTION_OFF .and. this%idcy /= DECAY_OFF) then
+      call rate_accumulator(this%ratedcys, rin, rout)
+      call model_budget%addentry(rin, rout, delt, budtxt(4), &
+                                 isuppress_output, rowlabel=this%packName)
+    end if
+  end subroutine mst_bd
+
+  !> @brief Output flow terms for package
+  !!
+  !!  Method to output terms for the package.
+  !<
+  subroutine mst_ot_flow(this, icbcfl, icbcun)
+    ! -- dummy
+    class(GwtMstType) :: this !< GwtMstType object
+    integer(I4B), intent(in) :: icbcfl !< flag and unit number for cell-by-cell output
+    integer(I4B), intent(in) :: icbcun !< flag indication if cell-by-cell data should be saved
+    ! -- local
+    integer(I4B) :: ibinun
+    integer(I4B) :: iprint, nvaluesp, nwidthp
+    character(len=1) :: cdatafmp = ' ', editdesc = ' '
+    real(DP) :: dinact
+    !
+    ! -- Set unit number for binary output
+    if (this%ipakcb < 0) then
+      ibinun = icbcun
+    elseif (this%ipakcb == 0) then
+      ibinun = 0
+    else
+      ibinun = this%ipakcb
+    end if
+    if (icbcfl == 0) ibinun = 0
+    !
+    ! -- Record the storage rate if requested
+    if (ibinun /= 0) then
+      iprint = 0
+      dinact = DZERO
+      !
+      ! -- sto
+      call this%dis%record_array(this%ratesto, this%iout, iprint, -ibinun, &
+                                 budtxt(1), cdatafmp, nvaluesp, &
+                                 nwidthp, editdesc, dinact)
+      !
+      ! -- dcy
+      if (this%idcy /= DECAY_OFF) &
+        call this%dis%record_array(this%ratedcy, this%iout, iprint, -ibinun, &
+                                   budtxt(2), cdatafmp, nvaluesp, &
+                                   nwidthp, editdesc, dinact)
+      !
+      ! -- srb
+      if (this%isrb /= SORPTION_OFF) &
+        call this%dis%record_array(this%ratesrb, this%iout, iprint, -ibinun, &
+                                   budtxt(3), cdatafmp, nvaluesp, &
+                                   nwidthp, editdesc, dinact)
+      !
+      ! -- dcy srb
+      if (this%isrb /= SORPTION_OFF .and. this%idcy /= DECAY_OFF) &
+        call this%dis%record_array(this%ratedcys, this%iout, iprint, -ibinun, &
+                                   budtxt(4), cdatafmp, nvaluesp, &
+                                   nwidthp, editdesc, dinact)
+    end if
+  end subroutine mst_ot_flow
+
+  !> @brief Save sorbate concentration array to binary file
+  !<
+  subroutine mst_ot_dv(this, idvsave)
+    ! -- dummy
+    class(GwtMstType) :: this
+    integer(I4B), intent(in) :: idvsave
+    ! -- local
+    character(len=1) :: cdatafmp = ' ', editdesc = ' '
+    integer(I4B) :: ibinun
+    integer(I4B) :: iprint
+    integer(I4B) :: nvaluesp
+    integer(I4B) :: nwidthp
+    real(DP) :: dinact
+
+    ! Set unit number for sorbate output
+    if (this%ioutsorbate /= 0) then
+      ibinun = 1
+    else
+      ibinun = 0
+    end if
+    if (idvsave == 0) ibinun = 0
+
+    ! save sorbate concentration array
+    if (ibinun /= 0) then
+      iprint = 0
+      dinact = DHNOFLO
+      if (this%ioutsorbate /= 0) then
+        ibinun = this%ioutsorbate
+        call this%dis%record_array(this%csrb, this%iout, iprint, ibinun, &
+                                   '         SORBATE', cdatafmp, nvaluesp, &
+                                   nwidthp, editdesc, dinact)
+      end if
+    end if
+
+  end subroutine mst_ot_dv
+
+  !> @brief Deallocate
+  !!
+  !!  Method to deallocate memory for the package.
+  !<
+  subroutine mst_da(this)
+    ! -- modules
+    use MemoryManagerModule, only: mem_deallocate
+    ! -- dummy
+    class(GwtMstType) :: this !< GwtMstType object
+    !
+    if (allocated(this%addpos)) deallocate (this%addpos)
+    if (allocated(this%addval)) deallocate (this%addval)
+    !
+    ! -- Deallocate arrays if package was active
+    if (this%inunit > 0) then
+      call mem_deallocate(this%porosity)
+      call mem_deallocate(this%thetam)
+      call mem_deallocate(this%volfracim)
+      call mem_deallocate(this%ratesto)
+      call mem_deallocate(this%idcy)
+      call mem_deallocate(this%decay)
+      call mem_deallocate(this%decay_sorbed)
+      call mem_deallocate(this%ratedcy)
+      call mem_deallocate(this%decaylast)
+      call mem_deallocate(this%decayslast)
+      call mem_deallocate(this%isrb)
+      call mem_deallocate(this%ioutsorbate)
+      call mem_deallocate(this%bulk_density)
+      call mem_deallocate(this%distcoef)
+      call mem_deallocate(this%sp2)
+      call mem_deallocate(this%ratesrb)
+      call mem_deallocate(this%csrb)
+      call mem_deallocate(this%ratedcys)
+      this%ibound => null()
+      this%fmi => null()
+    end if
+    !
+    ! -- Scalars
+    !
+    ! -- Objects
+    if (associated(this%isotherm)) then
+      deallocate (this%isotherm)
+      nullify (this%isotherm)
+    end if
+    !
+    ! -- deallocate parent
+    call this%NumericalPackageType%da()
+  end subroutine mst_da
+
+  !> @brief Allocate scalar variables for package
+  !!
+  !!  Method to allocate scalar variables for the package.
+  !<
+  subroutine allocate_scalars(this)
+    ! -- modules
+    use MemoryManagerModule, only: mem_allocate, mem_setptr
+    ! -- dummy
+    class(GwtMstType) :: this !< GwtMstType object
+    !
+    ! -- Allocate scalars in NumericalPackageType
+    call this%NumericalPackageType%allocate_scalars()
+    !
+    ! -- Allocate
+    call mem_allocate(this%isrb, 'ISRB', this%memoryPath)
+    call mem_allocate(this%ioutsorbate, 'IOUTSORBATE', this%memoryPath)
+    call mem_allocate(this%idcy, 'IDCY', this%memoryPath)
+    !
+    ! -- Initialize
+    this%isrb = IZERO
+    this%ioutsorbate = 0
+    this%idcy = IZERO
+  end subroutine allocate_scalars
+
+  !> @brief Allocate arrays for package
+  !!
+  !!  Method to allocate arrays for the package.
+  !<
+  subroutine allocate_arrays(this, nodes)
+    ! -- modules
+    use MemoryManagerModule, only: mem_allocate
+    use ConstantsModule, only: DZERO
+    ! -- dummy
+    class(GwtMstType) :: this !< GwtMstType object
+    integer(I4B), intent(in) :: nodes !< number of nodes
+    ! -- local
+    integer(I4B) :: n
+    !
+    ! -- Allocate
+    ! -- sto
+    call mem_allocate(this%porosity, nodes, 'POROSITY', this%memoryPath)
+    call mem_allocate(this%thetam, nodes, 'THETAM', this%memoryPath)
+    call mem_allocate(this%volfracim, nodes, 'VOLFRACIM', this%memoryPath)
+    call mem_allocate(this%ratesto, nodes, 'RATESTO', this%memoryPath)
+    !
+    ! -- dcy
+    if (this%idcy == DECAY_OFF) then
+      call mem_allocate(this%ratedcy, 1, 'RATEDCY', this%memoryPath)
+      call mem_allocate(this%decay, 1, 'DECAY', this%memoryPath)
+      call mem_allocate(this%decaylast, 1, 'DECAYLAST', this%memoryPath)
+    else
+      call mem_allocate(this%ratedcy, this%dis%nodes, 'RATEDCY', this%memoryPath)
+      call mem_allocate(this%decay, nodes, 'DECAY', this%memoryPath)
+      call mem_allocate(this%decaylast, nodes, 'DECAYLAST', this%memoryPath)
+    end if
+    if (this%idcy /= DECAY_OFF .and. this%isrb /= SORPTION_OFF) then
+      call mem_allocate(this%ratedcys, this%dis%nodes, 'RATEDCYS', &
+                        this%memoryPath)
+      call mem_allocate(this%decayslast, this%dis%nodes, 'DECAYSLAST', &
+                        this%memoryPath)
+    else
+      call mem_allocate(this%ratedcys, 1, 'RATEDCYS', this%memoryPath)
+      call mem_allocate(this%decayslast, 1, 'DECAYSLAST', this%memoryPath)
+    end if
+    call mem_allocate(this%decay_sorbed, 1, 'DECAY_SORBED', &
+                      this%memoryPath)
+    !
+    ! -- srb
+    if (this%isrb == SORPTION_OFF) then
+      call mem_allocate(this%bulk_density, 1, 'BULK_DENSITY', this%memoryPath)
+      call mem_allocate(this%sp2, 1, 'SP2', this%memoryPath)
+      call mem_allocate(this%distcoef, 1, 'DISTCOEF', this%memoryPath)
+      call mem_allocate(this%ratesrb, 1, 'RATESRB', this%memoryPath)
+      call mem_allocate(this%csrb, 1, 'CSRB', this%memoryPath)
+    else
+      call mem_allocate(this%bulk_density, nodes, 'BULK_DENSITY', this%memoryPath)
+      call mem_allocate(this%distcoef, nodes, 'DISTCOEF', this%memoryPath)
+      call mem_allocate(this%ratesrb, nodes, 'RATESRB', this%memoryPath)
+      call mem_allocate(this%csrb, nodes, 'CSRB', this%memoryPath)
+      if (this%isrb == SORPTION_LINEAR) then
+        call mem_allocate(this%sp2, 1, 'SP2', this%memoryPath)
+      else
+        call mem_allocate(this%sp2, nodes, 'SP2', this%memoryPath)
+      end if
+    end if
+    !
+    ! -- Initialize
+    do n = 1, nodes
+      this%porosity(n) = DZERO
+      this%thetam(n) = DZERO
+      this%volfracim(n) = DZERO
+      this%ratesto(n) = DZERO
+    end do
+    do n = 1, size(this%decay)
+      this%decay(n) = DZERO
+      this%ratedcy(n) = DZERO
+      this%decaylast(n) = DZERO
+    end do
+    do n = 1, size(this%bulk_density)
+      this%bulk_density(n) = DZERO
+      this%distcoef(n) = DZERO
+      this%ratesrb(n) = DZERO
+      this%csrb(n) = DZERO
+    end do
+    do n = 1, size(this%sp2)
+      this%sp2(n) = DZERO
+    end do
+    do n = 1, size(this%ratedcys)
+      this%ratedcys(n) = DZERO
+      this%decayslast(n) = DZERO
+    end do
+  end subroutine allocate_arrays
+
+  !> @brief Source options for package
+  !!
+  !!  Method to source options for the package.
+  !<
+  subroutine source_options(this)
+    ! -- modules
+    use ConstantsModule, only: LENVARNAME
+    use OpenSpecModule, only: access, form
+    use InputOutputModule, only: getunit, openfile
+    use MemoryManagerExtModule, only: mem_set_value
+    use GwtMstInputModule, only: GwtMstParamFoundType
+    ! -- dummy
+    class(GwtMstType) :: this
+    ! -- locals
+    type(GwtMstParamFoundType) :: found
+    character(len=LENVARNAME), dimension(3) :: sorption_method = &
+      &[character(len=LENVARNAME) :: 'LINEAR', 'FREUNDLICH', 'LANGMUIR']
+    character(len=LINELENGTH) :: fname
+    !
+    ! -- update defaults with memory sourced values
+    call mem_set_value(this%ipakcb, 'SAVE_FLOWS', this%input_mempath, &
+                       found%save_flows)
+    call mem_set_value(this%idcy, 'ORDER1_DECAY', this%input_mempath, &
+                       found%order1_decay)
+    call mem_set_value(this%idcy, 'ORDER0_DECAY', this%input_mempath, &
+                       found%order0_decay)
+    call mem_set_value(this%isrb, 'SORPTION', this%input_mempath, &
+                       sorption_method, found%sorption)
+    call mem_set_value(fname, 'SORBATEFILE', this%input_mempath, &
+                       found%sorbatefile)
+
+    ! -- found side effects
+    if (found%save_flows) this%ipakcb = -1
+    if (found%order1_decay) this%idcy = DECAY_FIRST_ORDER
+    if (found%order0_decay) this%idcy = DECAY_ZERO_ORDER
+    if (found%sorption) then
+      if (this%isrb == IZERO) then
+        call store_error('Unknown sorption type was specified. &
+                         &Sorption must be specified as LINEAR, &
+                         &FREUNDLICH, or LANGMUIR.')
+        call store_error_filename(this%input_fname)
+      end if
+    end if
+    if (found%sorbatefile) then
+      this%ioutsorbate = getunit()
+      call openfile(this%ioutsorbate, this%iout, fname, 'DATA(BINARY)', &
+                    form, access, 'REPLACE', mode_opt=MNORMAL)
+    end if
+    !
+    ! -- log options
+    if (this%iout > 0) then
+      call this%log_options(found, fname)
+    end if
+  end subroutine source_options
+
+  !> @brief Log user options to list file
+  !<
+  subroutine log_options(this, found, sorbate_fname)
+    use GwtMstInputModule, only: GwtMstParamFoundType
+    class(GwTMstType) :: this
+    type(GwtMstParamFoundType), intent(in) :: found
+    character(len=*), intent(in) :: sorbate_fname
+    ! -- formats
+    character(len=*), parameter :: fmtisvflow = &
+      "(4x,'CELL-BY-CELL FLOW INFORMATION WILL BE SAVED TO BINARY FILE &
+      &WHENEVER ICBCFL IS NOT ZERO.')"
+    character(len=*), parameter :: fmtlinear = &
+      &"(4x,'LINEAR SORPTION IS ACTIVE. ')"
+    character(len=*), parameter :: fmtfreundlich = &
+      &"(4x,'FREUNDLICH SORPTION IS ACTIVE. ')"
+    character(len=*), parameter :: fmtlangmuir = &
+      &"(4x,'LANGMUIR SORPTION IS ACTIVE. ')"
+    character(len=*), parameter :: fmtidcy1 = &
+      &"(4x,'FIRST-ORDER DECAY IS ACTIVE. ')"
+    character(len=*), parameter :: fmtidcy2 = &
+      &"(4x,'ZERO-ORDER DECAY IS ACTIVE. ')"
+    character(len=*), parameter :: fmtfileout = &
+      "(4x,'MST ',1x,a,1x,' WILL BE SAVED TO FILE: ',a,/4x,&
+      &'OPENED ON UNIT: ',I7)"
+
+    write (this%iout, '(1x,a)') 'PROCESSING MOBILE STORAGE AND TRANSFER OPTIONS'
+    if (found%save_flows) then
+      write (this%iout, fmtisvflow)
+    end if
+    if (found%order1_decay) then
+      write (this%iout, fmtidcy1)
+    end if
+    if (found%order0_decay) then
+      write (this%iout, fmtidcy2)
+    end if
+    if (found%sorption) then
+      select case (this%isrb)
+      case (SORPTION_LINEAR)
+        write (this%iout, fmtlinear)
+      case (SORPTION_FREUND)
+        write (this%iout, fmtfreundlich)
+      case (SORPTION_LANG)
+        write (this%iout, fmtlangmuir)
+      end select
+    end if
+    if (found%sorbatefile) then
+      write (this%iout, fmtfileout) &
+        'SORBATE', sorbate_fname, this%ioutsorbate
+    end if
+    write (this%iout, '(1x,a)') 'END OF MOBILE STORAGE AND TRANSFER OPTIONS'
+  end subroutine log_options
+
+  !> @brief Source data for package
+  !!
+  !!  Method to source data for the package.
+  !<
+  subroutine source_data(this)
+    ! -- modules
+    use MemoryManagerModule, only: get_isize, mem_reallocate
+    use MemoryManagerExtModule, only: mem_set_value
+    use GwtMstInputModule, only: GwtMstParamFoundType
+    ! -- dummy
+    class(GwtMsttype) :: this
+    ! -- locals
+    character(len=LINELENGTH) :: errmsg
+    type(GwtMstParamFoundType) :: found
+    integer(I4B) :: n, asize
+    integer(I4B), dimension(:), pointer, contiguous :: map
+    !
+    ! -- set map to convert user input data into reduced data
+    map => null()
+    if (this%dis%nodes < this%dis%nodesuser) map => this%dis%nodeuser
+    !
+    ! -- reallocate
+    if (this%isrb == SORPTION_OFF) then
+      call get_isize('BULK_DENSITY', this%input_mempath, asize)
+      if (asize > 0) &
+        call mem_reallocate(this%bulk_density, this%dis%nodes, &
+                            'BULK_DENSITY', this%memoryPath)
+      call get_isize('DISTCOEF', this%input_mempath, asize)
+      if (asize > 0) &
+        call mem_reallocate(this%distcoef, this%dis%nodes, 'DISTCOEF', &
+                            this%memoryPath)
+    end if
+    if (this%idcy == DECAY_OFF) then
+      call get_isize('DECAY', this%input_mempath, asize)
+      if (asize > 0) &
+        call mem_reallocate(this%decay, this%dis%nodes, 'DECAY', this%memoryPath)
+    end if
+    call get_isize('DECAY_SORBED', this%input_mempath, asize)
+    if (asize > 0) then
+      call mem_reallocate(this%decay_sorbed, this%dis%nodes, &
+                          'DECAY_SORBED', this%memoryPath)
+    end if
+    if (this%isrb == SORPTION_OFF .or. this%isrb == SORPTION_LINEAR) then
+      call get_isize('SP2', this%input_mempath, asize)
+      if (asize > 0) &
+        call mem_reallocate(this%sp2, this%dis%nodes, 'SP2', this%memoryPath)
+    end if
+    !
+    ! -- update defaults with memory sourced values
+    call mem_set_value(this%porosity, 'POROSITY', this%input_mempath, map, &
+                       found%porosity)
+    call mem_set_value(this%decay, 'DECAY', this%input_mempath, map, &
+                       found%decay)
+    call mem_set_value(this%decay_sorbed, 'DECAY_SORBED', this%input_mempath, &
+                       map, found%decay_sorbed)
+    call mem_set_value(this%bulk_density, 'BULK_DENSITY', this%input_mempath, &
+                       map, found%bulk_density)
+    call mem_set_value(this%distcoef, 'DISTCOEF', this%input_mempath, map, &
+                       found%distcoef)
+    call mem_set_value(this%sp2, 'SP2', this%input_mempath, map, &
+                       found%sp2)
+
+    ! -- log options
+    if (this%iout > 0) then
+      call this%log_data(found)
+    end if
+
+    ! -- Check for required porosity
+    if (.not. found%porosity) then
+      write (errmsg, '(a)') 'POROSITY not specified in GRIDDATA block.'
+      call store_error(errmsg)
+    end if
+
+    ! -- Check for required sorption variables
+    if (this%isrb == SORPTION_LINEAR .or. this%isrb == SORPTION_FREUND .or. &
+        this%isrb == SORPTION_LANG) then
+      if (.not. found%bulk_density) then
+        write (errmsg, '(a)') 'Sorption is active but BULK_DENSITY &
+          &not specified.  BULK_DENSITY must be specified in GRIDDATA block.'
+        call store_error(errmsg)
+      end if
+      if (.not. found%distcoef) then
+        write (errmsg, '(a)') 'Sorption is active but distribution &
+          &coefficient not specified.  DISTCOEF must be specified in &
+          &GRIDDATA block.'
+        call store_error(errmsg)
+      end if
+      if (this%isrb == SORPTION_FREUND .or. this%isrb == SORPTION_LANG) then
+        if (.not. found%sp2) then
+          write (errmsg, '(a)') 'Freundlich or langmuir sorption is active &
+            &but SP2 not specified.  SP2 must be specified in &
+            &GRIDDATA block.'
+          call store_error(errmsg)
+        end if
+      end if
+    else
+      if (found%bulk_density) then
+        write (warnmsg, '(a)') 'Sorption is not active but &
+          &BULK_DENSITY was specified.  BULK_DENSITY will have no affect on &
+          &simulation results.'
+        call store_warning(warnmsg)
+        write (this%iout, '(1x,a)') 'WARNING.  '//warnmsg
+      end if
+      if (found%distcoef) then
+        write (warnmsg, '(a)') 'Sorption is not active but &
+          &distribution coefficient was specified.  DISTCOEF will have &
+          &no affect on simulation results.'
+        call store_warning(warnmsg)
+        write (this%iout, '(1x,a)') 'WARNING.  '//warnmsg
+      end if
+      if (found%sp2) then
+        write (warnmsg, '(a)') 'Sorption is not active but &
+          &SP2 was specified.  SP2 will have &
+          &no affect on simulation results.'
+        call store_warning(warnmsg)
+        write (this%iout, '(1x,a)') 'WARNING.  '//warnmsg
+      end if
+    end if
+
+    ! -- Check for required decay/production rate coefficients
+    if (this%idcy /= DECAY_OFF) then
+      if (.not. found%decay) then
+        write (errmsg, '(a)') 'First or zero order decay is &
+          &active but the first rate coefficient is not specified.  DECAY &
+          &must be specified in GRIDDATA block.'
+        call store_error(errmsg)
+      end if
+      if (.not. found%decay_sorbed) then
+        !
+        ! -- If DECAY_SORBED not specified and sorption is active, then
+        !    terminate with an error
+        if (this%isrb == SORPTION_LINEAR .or. this%isrb == SORPTION_FREUND .or. &
+            this%isrb == SORPTION_LANG) then
+          write (errmsg, '(a)') 'DECAY_SORBED not provided in GRIDDATA &
+            &block but decay and sorption are active.  Specify DECAY_SORBED &
+            &in GRIDDATA block.'
+          call store_error(errmsg)
+        end if
+      end if
+    else
+      if (found%decay) then
+        write (warnmsg, '(a)') 'First- or zero-order decay &
+          &is not active but decay was specified.  DECAY will &
+          &have no affect on simulation results.'
+        call store_warning(warnmsg)
+        write (this%iout, '(1x,a)') 'WARNING.  '//warnmsg
+      end if
+      if (found%decay_sorbed) then
+        write (warnmsg, '(a)') 'First- or zero-order decay &
+          &is not active but DECAY_SORBED was specified.  &
+          &DECAY_SORBED will have no affect on simulation results.'
+        call store_warning(warnmsg)
+        write (this%iout, '(1x,a)') 'WARNING.  '//warnmsg
+      end if
+    end if
+
+    ! -- terminate if errors
+    if (count_errors() > 0) then
+      call store_error_filename(this%input_fname)
+    end if
+
+    ! -- initialize thetam from porosity
+    do n = 1, size(this%porosity)
+      this%thetam(n) = this%porosity(n)
+    end do
+  end subroutine source_data
+
+  !> @brief Log user data to list file
+  !<
+  subroutine log_data(this, found)
+    use GwtMstInputModule, only: GwtMstParamFoundType
+    class(GwTMstType) :: this
+    type(GwtMstParamFoundType), intent(in) :: found
+
+    write (this%iout, '(1x,a)') 'PROCESSING GRIDDATA'
+    if (found%porosity) then
+      write (this%iout, '(4x,a)') 'MOBILE DOMAIN POROSITY set from input file'
+    end if
+    if (found%decay) then
+      write (this%iout, '(4x,a)') 'DECAY RATE set from input file'
+    end if
+    if (found%decay_sorbed) then
+      write (this%iout, '(4x,a)') 'DECAY SORBED RATE set from input file'
+    end if
+    if (found%bulk_density) then
+      write (this%iout, '(4x,a)') 'BULK DENSITY set from input file'
+    end if
+    if (found%distcoef) then
+      write (this%iout, '(4x,a)') 'DISTRIBUTION COEFFICIENT set from input file'
+    end if
+    if (found%sp2) then
+      write (this%iout, '(4x,a)') 'SECOND SORPTION PARAM set from input file'
+    end if
+    write (this%iout, '(1x,a)') 'END PROCESSING GRIDDATA'
+  end subroutine log_data
+
+  !> @brief Add volfrac values to volfracim
+  !!
+  !!  Method to add immobile domain volume fracions, which are stored as a
+  !!  cumulative value in volfracim.
+  !<
+  subroutine addto_volfracim(this, volfracim)
+    ! -- dummy
+    class(GwtMstType) :: this !< GwtMstType object
+    real(DP), dimension(:), intent(in) :: volfracim !< immobile domain volume fraction that contributes to total immobile volume fraction
+    ! -- local
+    integer(I4B) :: n
+    !
+    ! -- Add to volfracim
+    do n = 1, this%dis%nodes
+      this%volfracim(n) = this%volfracim(n) + volfracim(n)
+    end do
+    !
+    ! -- An immobile domain is adding a volume fraction, so update thetam
+    !    accordingly.
+    do n = 1, this%dis%nodes
+      this%thetam(n) = this%get_volfracm(n) * this%porosity(n)
+    end do
+  end subroutine addto_volfracim
+
+  !> @brief Return mobile domain volume fraction
+  !!
+  !!  Calculate and return the volume fraction of the aquifer that is mobile
+  !<
+  function get_volfracm(this, node) result(volfracm)
+    ! -- dummy
+    class(GwtMstType) :: this !< GwtMstType object
+    integer(I4B), intent(in) :: node !< node number
+    ! -- return
+    real(DP) :: volfracm
+    !
+    volfracm = DONE - this%volfracim(node)
+  end function get_volfracm
+
+  !> @brief Calculate zero-order decay rate and constrain if necessary
+  !!
+  !!  Function to calculate the zero-order decay rate from the user specified
+  !!  decay rate.  If the decay rate is positive, then the decay rate must
+  !!  be constrained so that more mass is not removed than is available.
+  !!  Without this constraint, negative concentrations could result from
+  !!  zero-order decay.
+  !<
+  function get_zero_order_decay(decay_rate_usr, decay_rate_last, kiter, &
+                                cold, cnew, delt) result(decay_rate)
+    ! -- dummy
+    real(DP), intent(in) :: decay_rate_usr !< user-entered decay rate
+    real(DP), intent(in) :: decay_rate_last !< decay rate used for last iteration
+    integer(I4B), intent(in) :: kiter !< Picard iteration counter
+    real(DP), intent(in) :: cold !< concentration at end of last time step
+    real(DP), intent(in) :: cnew !< concentration at end of this time step
+    real(DP), intent(in) :: delt !< length of time step
+    ! -- return
+    real(DP) :: decay_rate !< returned value for decay rate
+    !
+    ! -- Return user rate if production, otherwise constrain, if necessary
+    if (decay_rate_usr < DZERO) then
+      !
+      ! -- Production, no need to limit rate
+      decay_rate = decay_rate_usr
+    else
+      !
+      ! -- Need to ensure decay does not result in negative
+      !    concentration, so reduce the rate if it would result in
+      !    removing more mass than is in the cell.
+      if (kiter == 1) then
+        decay_rate = min(decay_rate_usr, cold / delt)
+      else
+        decay_rate = decay_rate_last
+        if (cnew < DZERO) then
+          decay_rate = decay_rate_last + cnew / delt
+        else if (cnew > cold) then
+          decay_rate = decay_rate_last + cnew / delt
+        end if
+        decay_rate = min(decay_rate_usr, decay_rate)
+      end if
+      decay_rate = max(decay_rate, DZERO)
+    end if
+  end function get_zero_order_decay
+
+end module GwtMstModule

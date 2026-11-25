@@ -254,7 +254,7 @@ modflow_sources = files(
     'Model' / 'GroundWaterTransport' / 'gwt-dsp.f90',
     upstream_src / 'Model' / 'GroundWaterTransport' / 'gwt-ist.f90',
     upstream_src / 'Model' / 'GroundWaterTransport' / 'gwt-lkt.f90',
-    upstream_src / 'Model' / 'GroundWaterTransport' / 'gwt-mst.f90',
+    'Model' / 'GroundWaterTransport' / 'gwt-mst.f90',
     upstream_src / 'Model' / 'GroundWaterTransport' / 'gwt-mwt.f90',
     upstream_src / 'Model' / 'GroundWaterTransport' / 'gwt-sft.f90',
     upstream_src / 'Model' / 'GroundWaterTransport' / 'gwt-src.f90',

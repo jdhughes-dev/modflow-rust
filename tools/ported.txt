@@ -33,6 +33,7 @@ src/Model/GroundWaterFlow/submodules/gwf-sfr-steady.f90                   8c309f
 src/Model/GroundWaterFlow/submodules/gwf-sfr-transient.f90                6de0b9555f643bb5106d8667457cab73edc785d2  src/Model/GroundWaterFlow/submodules/gwf-sfr-transient.f90
 src/Model/GroundWaterFlow/submodules/gwf-sfr-tvd.f90                      dba226f2b0e99bd6a4e31f69ba2e804c94992fab  src/Model/GroundWaterFlow/submodules/gwf-sfr-tvd.f90
 src/Model/GroundWaterTransport/gwt-dsp.f90                                5232a4377fb5477a254c82532be1610830418227  src/Model/GroundWaterTransport/gwt-dsp.f90
+src/Model/GroundWaterTransport/gwt-mst.f90                                e891da19ab3ebd54db7be45253847f8a221a2c81  src/Model/GroundWaterTransport/gwt-mst.f90
 src/Model/ModelUtilities/BoundaryPackage.f90                              d0b1a15c8a7e3d63266940b2ed512615204ce4c5  src/Model/ModelUtilities/BoundaryPackage.f90
 src/Model/ModelUtilities/Connections.f90                                  e2bb27552480a079a90d9ff1f42310457dc891cb  src/Model/ModelUtilities/Connections.f90
 src/Model/ModelUtilities/DiscretizationBase.f90                           51c33f51347e0f57c036bf65da615435698dd2aa  src/Model/ModelUtilities/DiscretizationBase.f90
@@ -57,6 +58,10 @@ src/Model/TransportModel/InterpolationScheme/CentralDifferenceScheme.f90  3e1728
 src/Model/TransportModel/InterpolationScheme/TVDScheme.f90                5cd5ed2707caeabbce2522c8d956069e37df825d  rust/src/model/transport_model/interpolation_scheme/tvd_scheme.rs
 src/Model/TransportModel/InterpolationScheme/UTVDScheme.f90               4b54fbb2c06995ea3778669d594afa12ecc8db4a  rust/src/model/transport_model/interpolation_scheme/utvd_scheme.rs
 src/Model/TransportModel/InterpolationScheme/UpstreamScheme.f90           a12728e15e4c73a6f8a8593f0634c3935460fa75  rust/src/model/transport_model/interpolation_scheme/upstream_scheme.rs
+src/Model/TransportModel/Isotherm/FreundlichIsotherm.f90                  4208fd43ea54daa37fb5f5ce9009a8380d668a8f  rust/src/model/transport_model/isotherm.rs
+src/Model/TransportModel/Isotherm/IsothermEnum.f90                        5df41802daaca239c0f35c960a650154934173e4  rust/src/model/transport_model/isotherm.rs
+src/Model/TransportModel/Isotherm/LangmuirIsotherm.f90                    4b92c88a72195d473497f8d672e238844018625b  rust/src/model/transport_model/isotherm.rs
+src/Model/TransportModel/Isotherm/LinearIsotherm.f90                      adc773011015bdfafb4a72103143d2f800af196e  rust/src/model/transport_model/isotherm.rs
 src/Model/TransportModel/tsp-adv.f90                                      5114b1a673b1a6bf26ec8815f837551a60fc7a71  src/Model/TransportModel/tsp-adv.f90
 src/Solution/LinearMethods/ImsLinear.f90                                  1216ff3f98fd377226334a08af3179d06024c197  src/Solution/LinearMethods/ImsLinear.f90
 src/Solution/LinearMethods/ImsLinearBase.f90                              e5f53a9e509d1bde805fc09b22d6035597da4b79  rust/src/solution/linear_methods/ims_linear_base.rs

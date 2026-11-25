@@ -131,7 +131,7 @@ against `bin/`.
    water mover, the UZF unsaturated-zone cells, the SFR reaches, the
    LAK stage solution, and the CSUB stresses and storage (see below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
-   done: advection and GWT dispersion.
+   done: advection, GWT dispersion, and GWT storage, decay, and sorption.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -509,6 +509,12 @@ the specific discharge, the coefficient of each connection when the flows
 change, and the terms and flows without XT3D; with XT3D the Rust XT3D
 kernels are called as before. The unit normal of each connection comes from
 the grid, so the Fortran fills them once. Input and output stay in Fortran.
+
+Storage and transfer: `gwt_mst.rs` computes the GWT storage, first- and
+zero-order decay, sorption (linear, Freundlich, and Langmuir isotherms, in
+`isotherm.rs`), and decay of the sorbed phase, their rates and flows, and
+the sorbed concentration. The zero-order decay rate is still shared with
+the Fortran IST package.
 
 ## IMS
 
