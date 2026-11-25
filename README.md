@@ -129,8 +129,9 @@ against `bin/`.
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
    the budget table and output control decisions, HFB, BUY, VSC, the
    water mover, the UZF unsaturated-zone cells, the SFR reaches, the
-   LAK stage solution, the CSUB stresses and storage, the TVK and TVS
-   property changes, and the ghost-node correction (see below).
+   LAK stage solution, the MAW wells, the CSUB stresses and storage, the
+   TVK and TVS property changes, and the ghost-node correction (see
+   below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
    done: advection, source and sink mixing, GWT dispersion and GWE
    conduction, GWT mobile and immobile storage, decay, and sorption, GWE
@@ -507,6 +508,19 @@ K when they are given as ratios, flag the cells whose K changed, and check
 each new value. They return a status for each property of each row, from
 which the Fortran writes the listing and error messages; the conductances
 of the flagged cells are then recomputed by NPF as before.
+
+## Multi-aquifer wells
+
+MAW (`gwf_maw.rs`) computes the saturated conductance of each well
+connection (with the length correction of a slanted connection), the
+connection saturation and matrix terms with the flow correction and
+density terms, the pumping rate under the shut-off and rate-scaling
+constraints, the well storage and flowing-well terms, the Newton terms,
+the under-relaxation of the well heads, the rate convergence check, and
+the well budget terms. The Fortran reads the input, writes the messages
+and tables, fills the budget object, passes the mover inflows in and the
+pumped and flowing water out, and makes the matrix operations Rust lists,
+in order.
 
 ## Ghost-node correction
 

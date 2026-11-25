@@ -22,6 +22,11 @@ pub const DSIXTY: f64 = 60.0;
 pub const DHUNDRED: f64 = 100.0;
 /// 4 atan(1)
 pub const DPI: f64 = std::f64::consts::PI;
+pub const DTWOPI: f64 = 2.0 * std::f64::consts::PI;
+pub const DPIO180: f64 = std::f64::consts::FRAC_PI_4 / 45.0;
+pub const DQUARTER: f64 = 0.25;
+pub const DP7: f64 = 0.7;
+pub const DEIGHT: f64 = 8.0;
 /// seconds per hour, hours per day, days per year, seconds per day, and
 /// seconds per year (tdis)
 pub const DSECPERHR: f64 = 3.6e3;
