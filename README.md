@@ -605,6 +605,14 @@ leaves the subcell, stops at the end of the time step, or terminates. The
 Fortran moves the particle between model and subcell coordinates and
 writes each event to the track output.
 
+A cell of a vertex grid is divided into triangles
+(`method_subcell_ternary.rs`). The lateral velocity is interpolated from
+the corners, and in the triangle moved and skewed to a right triangle with
+unit sides (`ternary_solve_utils.rs`) the path is analytic; the exit time
+on each side is found with Brent's or Chandrupatla's method
+(`utilities/math_util.rs`). The vertical travel time is Pollock's. The
+events are returned to the Fortran as for a rectangular subcell.
+
 ## Transport kernels
 
 Advection: `tsp_adv.rs` adds the advection terms and flows of each

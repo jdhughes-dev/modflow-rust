@@ -48,6 +48,7 @@ pub const DEM14: f64 = 1.0e-14;
 pub const DEM15: f64 = 1.0e-15;
 pub const DEM20: f64 = 1.0e-20;
 pub const DEM30: f64 = 1.0e-30;
+pub const DEP3: f64 = 1.0e3;
 pub const DEP20: f64 = 1.0e20;
 /// machine precision, EPSILON(1.0_DP)
 pub const DPREC: f64 = f64::EPSILON;

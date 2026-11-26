@@ -108,12 +108,15 @@ src/Solution/LinearMethods/ImsReordering.f90                              81b5bf
 src/Solution/NumericalSolution.f90                                        5a1583d6598969097450f4c38143c1f87ed56f9f  src/Solution/NumericalSolution.f90
 src/Solution/ParticleTracker/Method/ExitSolution.f90                      db906eeb490e858cd156ffd55b13223a0a4a75d1  rust/src/solution/particle_tracker/method/exit_solution.rs
 src/Solution/ParticleTracker/Method/MethodSubcellPollock.f90              46edf222e018942b136e31576b5294cfb1a7dfdf  src/Solution/ParticleTracker/Method/MethodSubcellPollock.f90
+src/Solution/ParticleTracker/Method/MethodSubcellTernary.f90              94610d8a106978c0e9be72be4848c7665aa51f03  src/Solution/ParticleTracker/Method/MethodSubcellTernary.f90
+src/Solution/ParticleTracker/Method/TernarySolveUtils.f90                 12997124049ece12418942c1a155a03a4e9968ab  rust/src/solution/particle_tracker/method/ternary_solve_utils.rs
 src/Timing/ats.f90                                                        ae58e38db0d2bba49ea15d63414912e74b72f622  src/Timing/ats.f90
 src/Timing/tdis.f90                                                       61a2ad75d07ecfb869efd52741e88ae6a95fa191  src/Timing/tdis.f90
 src/Utilities/ArrayRead/ArrayReaderBase.f90                               fbac684d7ac4d624cb5dfe8fc196c8320d79f34f  rust/src/utilities/array_read/array_reader_base.rs
 src/Utilities/BlockParser.f90                                             9a4571a9c506f9478ac360e1578f321a29b03d6f  rust/src/utilities/block_parser.rs
 src/Utilities/Budget.f90                                                  70181f4ed2331c3a9b85749de92570b8d4a839c1  src/Utilities/Budget.f90
 src/Utilities/CompactionUtil.f90                                          f0910eca9720d935b45c1bb572983f1b402cb99b  rust/src/utilities/compaction_util.rs
+src/Utilities/GeomUtil.f90                                                e271766cee7c566184934a1f56ea63cc4f83d658  rust/src/utilities/geom_util.rs
 src/Utilities/HGeoUtil.f90                                                780d498d8df54e63f1656ccc0b222db77f2346d4  rust/src/utilities/h_geo_util.rs
 src/Utilities/Idm/LoadContext.f90                                         1a7811506bfe88e7f10b19632e6bc01e3db3303c  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/Idm/ModelPackageInputs.f90                                  9e53a811ee9a70cd3c1e35d4421935da177e06b2  rust/src/utilities/idm/idm_load.rs
