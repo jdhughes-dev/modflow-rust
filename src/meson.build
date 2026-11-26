@@ -45,7 +45,7 @@ modflow_sources = files(
     upstream_src / 'Exchange' / 'exg-gwegwe.f90',
     upstream_src / 'Exchange' / 'exg-gwfprt.f90',
     upstream_src / 'Exchange' / 'exg-olfgwf.f90',
-    upstream_src / 'Exchange' / 'exg-swfgwf.f90',
+    'Exchange' / 'exg-swfgwf.f90',
     upstream_src / 'Idm' / 'exg-chfgwfidm.f90',
     upstream_src / 'Idm' / 'exg-gwfgwfidm.f90',
     upstream_src / 'Idm' / 'exg-gwfgwtidm.f90',

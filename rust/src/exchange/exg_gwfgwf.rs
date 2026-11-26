@@ -163,7 +163,7 @@ pub struct MatrixOps<'a> {
 }
 
 impl MatrixOps<'_> {
-    fn add(&mut self, pos: i32, value: f64, diag: bool) {
+    pub(crate) fn add(&mut self, pos: i32, value: f64, diag: bool) {
         self.pos[self.n] = pos;
         self.value[self.n] = value;
         self.diag[self.n] = diag as i32;

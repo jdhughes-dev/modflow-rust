@@ -140,8 +140,8 @@ against `bin/`.
    SFE, MWE, and UZE), and the mover terms.
    The surface-water flow kernels the CHF and OLF models share follow (see
    Surface-water flow kernels); done: the cross sections, the diffusive
-   wave flow between cells, storage, and the FLW, CDB, ZDG, EVP, and PCP
-   boundaries.
+   wave flow between cells, storage, the FLW, CDB, ZDG, EVP, and PCP
+   boundaries, and the CHF-GWF and OLF-GWF exchange terms.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -570,6 +570,14 @@ rhs in Rust: FLW inflows, CDB critical depth outflow, ZDG Manning outflow
 at a zero depth gradient, EVP evaporation (reduced as a cell dries), and
 PCP precipitation. The Fortran reads their input, adds the terms to the
 matrix, and writes their budgets and observations.
+
+The CHF-GWF and OLF-GWF exchanges (`exchange/exg_swfgwf.rs`) compute the
+flow between a surface water cell and the GWF cell below it, a bed
+leakance times an area times the head difference. Unless the conductance
+is fixed, it goes to zero with the upstream depth, and for a channel the
+area is the factor times the wetted perimeter at that depth. Rust fills
+the solution right-hand side and lists the perturbed derivatives in order;
+the Fortran adds them to the matrix and writes the budgets.
 
 The Fortran evaluates `x**0.5` with the libm `pow`, which LLVM would
 replace with `sqrt`; the Rust hides the exponent from the compiler so
