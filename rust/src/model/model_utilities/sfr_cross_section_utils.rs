@@ -142,7 +142,7 @@ fn segment_area(i: usize, stations: &[f64], heights: &[f64], d: f64) -> f64 {
 
 /// Wetted ends of a segment at depth d, and its highest and lowest
 /// heights (get_wetted_station).
-fn wetted_station(mut x0: f64, mut x1: f64, d0: f64, d1: f64, d: f64) -> (f64, f64, f64, f64) {
+pub fn wetted_station(mut x0: f64, mut x1: f64, d0: f64, d1: f64, d: f64) -> (f64, f64, f64, f64) {
     let dmin = if d0 < d1 { d0 } else { d1 };
     let dmax = if d0 > d1 { d0 } else { d1 };
     if d <= dmin {

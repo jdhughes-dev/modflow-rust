@@ -11,6 +11,7 @@ pub mod h_geo_util;
 pub mod idm;
 pub mod linear_algebra_utils;
 pub mod local_cell_extrema;
+pub mod math_util;
 pub mod memory;
 pub mod sin_cos;
 pub mod smoothing_functions;

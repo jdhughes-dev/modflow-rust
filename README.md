@@ -138,6 +138,9 @@ against `bin/`.
    energy storage and decay, the CNC, SRC, CTP, and ESL boundaries, the
    flow model terms, the advanced package terms (LKT, SFT, MWT, UZT, LKE,
    SFE, MWE, and UZE), and the mover terms.
+   The surface-water flow kernels the CHF and OLF models share follow (see
+   Surface-water flow kernels); done: the cross sections and the diffusive
+   wave flow between cells.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -543,6 +546,25 @@ in order, adds the ghost-node correction to the flows, rewets cells, and
 writes the budgets, tables, and observations. With XT3D or BUY, or when a
 model is not local, the interface model, a GWF model whose terms are
 already ported, solves the connection instead.
+
+## Surface-water flow kernels
+
+CHF (channel) and OLF (overland) models share the SWF packages. The cross
+sections (`surface_water_flow/swf_cxs.rs`, with the geometry in
+`model_utilities/swf_cxs_utils.rs`) give the flow area, wetted perimeter
+and top width, hydraulic radius, composite roughness, and conveyance of a
+reach at a depth; the Fortran CXS package calls them, so every SWF package
+uses the Rust geometry. The diffusive wave package
+(`surface_water_flow/swf_dfw.rs`) computes the conductance and flow of
+each connection, with the harmonic or the SWR formulation, the
+Newton-Raphson terms found by perturbing each stage, and the stage
+gradient of each connection. The Fortran interpolates the gradients of a
+2D model to the cell centers, makes the matrix additions Rust lists, in
+order, and computes the velocities, budgets, and observations.
+
+The Fortran evaluates `x**0.5` with the libm `pow`, which LLVM would
+replace with `sqrt`; the Rust hides the exponent from the compiler so
+both call `pow`.
 
 ## Transport kernels
 

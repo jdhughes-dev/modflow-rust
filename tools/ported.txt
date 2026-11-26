@@ -65,6 +65,7 @@ src/Model/ModelUtilities/GwfStorageUtils.f90                              46625e
 src/Model/ModelUtilities/Mover.f90                                        6adc2cd2f8fb3b8b89e830cce265af5e6bae17ce  src/Model/ModelUtilities/Mover.f90
 src/Model/ModelUtilities/PackageMover.f90                                 ef0f8318fdcf69eb3dc9c29c4c48f33d31d872d8  src/Model/ModelUtilities/PackageMover.f90
 src/Model/ModelUtilities/SfrCrossSectionUtils.f90                         dcb51c35d74faef6ca70ff7cbe5d3bc7da7133ba  rust/src/model/model_utilities/sfr_cross_section_utils.rs
+src/Model/ModelUtilities/SwfCxsUtils.f90                                  c05feff3923c292de86623e44f01a9e8e8030ca5  rust/src/model/model_utilities/swf_cxs_utils.rs
 src/Model/ModelUtilities/TimeStepSelect.f90                               8368b7b0e8a741388e4e629bc41a5455b3739690  src/Model/ModelUtilities/TimeStepSelect.f90
 src/Model/ModelUtilities/UzfCellGroup.f90                                 78ca8caafbfb4aa2dce1910f7f00ec18b8d62e76  src/Model/ModelUtilities/UzfCellGroup.f90
 src/Model/ModelUtilities/UzfEtUtil.f90                                    cb6cb868a6c0131c78ea25e0c68913f39d573732  rust/src/model/model_utilities/uzf_et_util.rs
@@ -72,6 +73,8 @@ src/Model/ModelUtilities/Xt3dAlgorithm.f90                                ffb55a
 src/Model/ModelUtilities/Xt3dInterface.f90                                1e6fe407454f51b8ad70036a2ea2d552c0759edd  src/Model/ModelUtilities/Xt3dInterface.f90
 src/Model/ModelUtilities/submodules/uzf-et.f90                            446178049845f82b0c39490a595c1825129efe9c  src/Model/ModelUtilities/submodules/uzf-et.f90
 src/Model/ModelUtilities/submodules/uzf-waves.f90                         4e2c4a9431fb3ba1ffbe7f4bb0076fe77a83f660  src/Model/ModelUtilities/submodules/uzf-waves.f90
+src/Model/SurfaceWaterFlow/swf-cxs.f90                                    590508aa2fc3b06da7cc3250791b9441803ec040  src/Model/SurfaceWaterFlow/swf-cxs.f90
+src/Model/SurfaceWaterFlow/swf-dfw.f90                                    ea2a847e803bc88188dd8bbf27587dcfb01e0cc9  src/Model/SurfaceWaterFlow/swf-dfw.f90
 src/Model/TransportModel/Gradient/CachedGradient.f90                      244abf2f4bc1b4c4528c0a7af6c6d0afd0e1681e  rust/src/model/transport_model/gradient/least_squares_gradient.rs
 src/Model/TransportModel/Gradient/LeastSquaresGradient.f90                d89e1beb270b374f3d27d4ff2dfe1f9e96b1f898  rust/src/model/transport_model/gradient/least_squares_gradient.rs
 src/Model/TransportModel/InterpolationScheme/AdvSchemeEnum.f90            4efb6f3428b6685f5d839a3b9e0a750e2878135e  rust/src/model/transport_model/interpolation_scheme.rs
@@ -121,6 +124,7 @@ src/Utilities/Libraries/sparskit2/ilut.f90                                649cef
 src/Utilities/LinearAlgebraUtils.f90                                      9f1ec071551d3716f15383d40556d19035fea49a  rust/src/utilities/linear_algebra_utils.rs
 src/Utilities/LocalCellExtrema.f90                                        cd46c7d1e2c6fa69da8ed4e39ef98c2cfa4984b3  rust/src/utilities/local_cell_extrema.rs
 src/Utilities/MathUtil.f90                                                45862b7f83718f37a190e9b8fd3dfd054c328148  rust/src/solution/linear_methods/ims_linear_base.rs
+src/Utilities/MathUtil.f90                                                45862b7f83718f37a190e9b8fd3dfd054c328148  rust/src/utilities/math_util.rs
 src/Utilities/Memory/Memory.F90                                           252f771a76543f7f1e2d7f975c75f4332afa12af  src/Utilities/Memory/Memory.F90
 src/Utilities/Memory/MemoryManager.f90                                    19516d3c4cbf781dcc21a373ae471ac94288d941  src/Utilities/Memory/MemoryManager.f90
 src/Utilities/SmoothingFunctions.f90                                      5f3b136dc1b141cffff987bb06fe42a30b69e006  src/Utilities/SmoothingFunctions.f90

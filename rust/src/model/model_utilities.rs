@@ -11,6 +11,7 @@ pub mod mover;
 pub mod package_mover;
 pub mod sfr_cross_section_utils;
 pub mod submodules;
+pub mod swf_cxs_utils;
 pub mod time_step_select;
 pub mod uzf_cell_group;
 pub mod uzf_et_util;
