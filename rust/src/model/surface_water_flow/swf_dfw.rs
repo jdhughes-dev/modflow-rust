@@ -25,7 +25,7 @@ pub struct MatrixAdds<'a> {
 }
 
 impl MatrixAdds<'_> {
-    fn add(&mut self, pos: usize, v: f64) {
+    pub(crate) fn add(&mut self, pos: usize, v: f64) {
         self.ipos[self.count] = pos as i32 + 1;
         self.value[self.count] = v;
         self.count += 1;
@@ -301,13 +301,13 @@ pub fn calc_dhdsja(grid: &Grid, hnew: &[f64], dhdsja: &mut [f64]) {
 
 /// x**0.5 as the libm pow the Fortran calls; the exponent is hidden from
 /// the compiler, which would otherwise replace pow with sqrt.
-fn pow_half(x: f64) -> f64 {
+pub fn pow_half(x: f64) -> f64 {
     x.powf(black_box(DHALF))
 }
 
 /// A depth smoothed to zero over DEPTH_RANGE; like sQuadratic, a depth
 /// below DPREC is first raised to it.
-fn smooth_depth(depth: f64) -> f64 {
+pub fn smooth_depth(depth: f64) -> f64 {
     let x = if depth < DPREC { DPREC } else { depth };
     let (y, _) = s_quadratic(x, DEPTH_RANGE);
     x * y

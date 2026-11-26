@@ -139,8 +139,9 @@ against `bin/`.
    flow model terms, the advanced package terms (LKT, SFT, MWT, UZT, LKE,
    SFE, MWE, and UZE), and the mover terms.
    The surface-water flow kernels the CHF and OLF models share follow (see
-   Surface-water flow kernels); done: the cross sections and the diffusive
-   wave flow between cells.
+   Surface-water flow kernels); done: the cross sections, the diffusive
+   wave flow between cells, storage, and the FLW, CDB, ZDG, EVP, and PCP
+   boundaries.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -561,6 +562,14 @@ Newton-Raphson terms found by perturbing each stage, and the stage
 gradient of each connection. The Fortran interpolates the gradients of a
 2D model to the cell centers, makes the matrix additions Rust lists, in
 order, and computes the velocities, budgets, and observations.
+
+Storage (`swf_sto.rs`) is the change in cross-section area times the reach
+length of a channel cell, or in depth times the area of an overland cell,
+with a perturbed derivative. The boundary packages compute their hcof and
+rhs in Rust: FLW inflows, CDB critical depth outflow, ZDG Manning outflow
+at a zero depth gradient, EVP evaporation (reduced as a cell dries), and
+PCP precipitation. The Fortran reads their input, adds the terms to the
+matrix, and writes their budgets and observations.
 
 The Fortran evaluates `x**0.5` with the libm `pow`, which LLVM would
 replace with `sqrt`; the Rust hides the exponent from the compiler so
