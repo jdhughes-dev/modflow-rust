@@ -88,6 +88,7 @@ pub struct Csub<'a> {
     pub idelay: &'a [i32],
     pub ielastic: &'a [i32],
     pub iconvert: &'a mut [i32],
+    pub iconvert_nr: &'a mut [i32],
     pub ci: &'a mut [f64],
     pub rci: &'a mut [f64],
     pub pcs: &'a mut [f64],

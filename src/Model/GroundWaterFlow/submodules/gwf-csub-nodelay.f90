@@ -46,18 +46,20 @@ contains
   end subroutine csub_interbed_fc
 
   ! -- documented on the GwfCsubType type-bound procedure in gwf-csub.f90
-  module subroutine csub_interbed_fn(this, ib, node, hcell, hcellold, hcof, rhs)
+  module subroutine csub_interbed_fn(this, ib, node, area, hcell, hcellold, &
+                                     hcof, rhs)
     ! -- dummy variables
     class(GwfCsubType) :: this
     integer(I4B), intent(in) :: ib !< interbed number
     integer(I4B), intent(in) :: node !< cell node number
+    real(DP), intent(in) :: area !< horizontal cell area
     real(DP), intent(in) :: hcell !< current head in a cell
     real(DP), intent(in) :: hcellold !< previous head in a cell
     real(DP), intent(inout) :: hcof !< interbed A matrix entry
     real(DP), intent(inout) :: rhs !< interbed right-hand side entry
     !
     call csub_rs_interbed(this%csub_args(), this%dis%rs_args(), 1, ib, node, &
-                          DZERO, hcell, hcellold, hcof, rhs)
+                          area, hcell, hcellold, hcof, rhs)
   end subroutine csub_interbed_fn
 
   ! -- documented on the GwfCsubType type-bound procedure in gwf-csub.f90

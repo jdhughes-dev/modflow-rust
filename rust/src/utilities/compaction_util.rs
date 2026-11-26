@@ -1,4 +1,5 @@
-//! Porosity, void ratio, and compaction relations (CompactionUtil.f90).
+//! Porosity, void ratio, compaction, and Newton-Raphson storage relations
+//! (CompactionUtil.f90).
 
 use super::constants::{DONE, DZERO};
 use super::guarded_div::guarded_div;
@@ -40,6 +41,38 @@ pub fn storage_factor(es: f64, theta: f64) -> f64 {
     fact
 }
 
+/// Newton-Raphson term for skeletal storage, less the Picard term. The
+/// storage flow is rho sn (es - pcs) + rho0 sn0 (pcs - es0); pcs is zero for
+/// elastic storage.
+#[allow(clippy::too_many_arguments)]
+pub fn storage_newton_term(
+    rho: f64,
+    rho0: f64,
+    sn: f64,
+    satderv: f64,
+    hbarderv: f64,
+    es: f64,
+    es0: f64,
+    pcs: f64,
+    lagged: bool,
+) -> f64 {
+    let mut hcof = rho * sn * (DONE - hbarderv) + rho * (es - pcs) * satderv;
+    if lagged {
+        hcof += rho0 * (pcs - es0) * satderv;
+    }
+    hcof
+}
+
+/// Newton-Raphson term for water compressibility, less the Picard term. The
+/// storage flow is wc0 sn0 h0 - wc sn h.
+pub fn wcomp_newton_term(wc: f64, wc0: f64, h: f64, h0: f64, satderv: f64, lagged: bool) -> f64 {
+    let mut hcof = -wc * h * satderv;
+    if lagged {
+        hcof += wc0 * h0 * satderv;
+    }
+    hcof
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -53,5 +86,21 @@ mod tests {
         assert_eq!(theta, 0.8 / 1.8);
         assert_eq!(storage_factor(0.0, 0.3), 0.0);
         assert_eq!(porosity_to_void_ratio(void_ratio_to_porosity(0.25)), 0.25);
+    }
+
+    #[test]
+    fn newton_terms_add_the_lagged_parts() {
+        // rho sn (1 - hbarderv) + rho (es - pcs) satderv
+        assert_eq!(
+            storage_newton_term(2.0, 3.0, 0.5, 0.25, 0.0, 4.0, 1.0, 0.0, false),
+            3.0
+        );
+        // plus rho0 (pcs - es0) satderv
+        assert_eq!(
+            storage_newton_term(2.0, 4.0, 0.5, 0.25, 0.0, 4.0, 1.0, 0.0, true),
+            2.0
+        );
+        assert_eq!(wcomp_newton_term(2.0, 4.0, 1.0, 2.0, 0.5, false), -1.0);
+        assert_eq!(wcomp_newton_term(2.0, 4.0, 1.0, 2.0, 0.5, true), 3.0);
     }
 }

@@ -3,9 +3,10 @@
 use crate::model::ground_water_flow::gwf_csub::{
     Csub, ERR_NODELAY_THETA, ERR_NODELAY_THICK, calc_znode,
 };
-use crate::utilities::compaction_util::compact_layer;
+use crate::utilities::compaction_util::{compact_layer, storage_newton_term, wcomp_newton_term};
 use crate::utilities::constants::{DONE, DZERO};
-use crate::utilities::smoothing_functions::s_quadratic0sp;
+use crate::utilities::guarded_div::guarded_div;
+use crate::utilities::smoothing_functions::{s_quadratic0sp, s_quadratic0sp_derivative};
 
 impl Csub<'_> {
     /// No-delay interbed thickness and porosity after compaction
@@ -134,14 +135,59 @@ impl Csub<'_> {
         (hcof, rhs)
     }
 
-    /// Interbed Newton-Raphson terms for a cell (csub_interbed_fn). The
-    /// Fortran computes the no-delay terms but returns zero; only the
-    /// storage coefficients the no-delay calculation sets are kept.
-    pub fn interbed_fn(&mut self, ib: usize, node: usize, hcell: f64, hcellold: f64) -> (f64, f64) {
-        if self.ibound[node] > 0 && self.idelay[ib] == 0 {
-            self.nodelay_fc(ib, hcell, hcellold, None);
+    /// No-delay interbed Newton-Raphson terms for a cell
+    /// (csub_interbed_fn).
+    pub fn interbed_fn(
+        &mut self,
+        ib: usize,
+        node: usize,
+        area: f64,
+        hcell: f64,
+        hcellold: f64,
+    ) -> (f64, f64) {
+        if self.ibound[node] <= 0 || self.idelay[ib] != 0 {
+            return (DZERO, DZERO);
         }
-        (DZERO, DZERO)
+        let bot = self.grid.bot[node];
+        let (snnew, snold) = self.calc_sat(node, hcell, hcellold);
+        let satderv = self.calc_sat_derivative(node, hcell);
+        let hbar = s_quadratic0sp(hcell, bot, Some(self.satomega));
+        let hbarderv = s_quadratic0sp_derivative(hcell, bot, Some(self.satomega));
+        let es = self.cg_gs[node] + bot - hbar;
+        let (rho1, rho2, _) = self.nodelay_fc(ib, hcell, hcellold, None);
+        // storage coefficients without the saturation; satderv is zero where
+        // the saturation is zero
+        let mut rho1s = DZERO;
+        let mut rho2s = DZERO;
+        if snnew > DZERO {
+            rho2s = guarded_div(rho2, snnew, snnew > DZERO);
+        }
+        if snold > DZERO {
+            rho1s = guarded_div(rho1, snold, snold > DZERO);
+        }
+        let mut pcs = DZERO;
+        if self.ielastic[ib] == 0 {
+            pcs = self.pcs[ib];
+        }
+        let mut hcof = storage_newton_term(
+            rho2s,
+            rho1s,
+            snnew,
+            satderv,
+            hbarderv,
+            es,
+            self.cg_es0[node],
+            pcs,
+            self.ieslag != 0,
+        );
+        // use the Picard term when the interbed switched between elastic and
+        // inelastic storage since the last Newton-Raphson term
+        if self.iconvert[ib] != self.iconvert_nr[ib] {
+            hcof = DZERO;
+        }
+        self.iconvert_nr[ib] = self.iconvert[ib];
+        hcof *= area;
+        (hcof, hcof * hcell)
     }
 
     /// No-delay interbed water compressibility terms
@@ -178,11 +224,8 @@ impl Csub<'_> {
         let f = self.brg * area * tled;
         let satderv = self.calc_sat_derivative(node, hcell);
         let wc = f * self.theta(ib) * self.thick(ib);
-        let mut hcof = -wc * hcell * satderv;
-        if self.ieslag != 0 {
-            let wc0 = f * self.theta0(ib) * self.thick0(ib);
-            hcof += wc0 * hcellold * satderv;
-        }
+        let wc0 = f * self.theta0(ib) * self.thick0(ib);
+        let hcof = wcomp_newton_term(wc, wc0, hcell, hcellold, satderv, self.ieslag != 0);
         (hcof, hcof * hcell)
     }
 }

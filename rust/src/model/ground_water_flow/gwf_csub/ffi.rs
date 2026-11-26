@@ -64,6 +64,7 @@ pub struct CsubArgs {
     idelay: *const i32,
     ielastic: *const i32,
     iconvert: *mut i32,
+    iconvert_nr: *mut i32,
     ci: *mut f64,
     rci: *mut f64,
     pcs: *mut f64,
@@ -160,6 +161,7 @@ unsafe fn csub<'a>(a: &'a CsubArgs, g: &'a GridArgs) -> Csub<'a> {
             idelay: values(a.idelay, nib),
             ielastic: values(a.ielastic, nib),
             iconvert: values_mut(a.iconvert, nib),
+            iconvert_nr: values_mut(a.iconvert_nr, nib),
             ci: values_mut(a.ci, nib),
             rci: values_mut(a.rci, nib),
             pcs: values_mut(a.pcs, nib),
@@ -356,7 +358,7 @@ pub unsafe extern "C" fn csub_rs_interbed(
         let v = if newton == 0 {
             c.interbed_fc(cell(ib), cell(node), area, hcell, hcellold)
         } else {
-            c.interbed_fn(cell(ib), cell(node), hcell, hcellold)
+            c.interbed_fn(cell(ib), cell(node), area, hcell, hcellold)
         };
         put2(hcof, rhs, v);
     }

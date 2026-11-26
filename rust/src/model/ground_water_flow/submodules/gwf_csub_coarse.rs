@@ -1,7 +1,7 @@
 //! CSUB coarse-grained storage (gwf-csub-coarse.f90).
 
 use crate::model::ground_water_flow::gwf_csub::{Csub, ERR_CG_THETA, ERR_CG_THICK, calc_znode};
-use crate::utilities::compaction_util::compact_layer;
+use crate::utilities::compaction_util::{compact_layer, storage_newton_term, wcomp_newton_term};
 use crate::utilities::constants::{DONE, DZERO};
 use crate::utilities::smoothing_functions::{s_quadratic0sp, s_quadratic0sp_derivative};
 
@@ -47,11 +47,17 @@ impl Csub<'_> {
             let hbarderv = s_quadratic0sp_derivative(hcell, bot, Some(self.satomega));
             let sske = self.cg_calc_sske(node, hcell);
             let rho1 = sske * area * tthk * tled;
-            hcof =
-                rho1 * snnew * (DONE - hbarderv) + rho1 * (self.cg_gs[node] - hbar + bot) * satderv;
-            if self.ieslag != 0 {
-                hcof -= rho1 * self.cg_es0[node] * satderv;
-            }
+            hcof = storage_newton_term(
+                rho1,
+                rho1,
+                snnew,
+                satderv,
+                hbarderv,
+                self.cg_gs[node] + bot - hbar,
+                self.cg_es0[node],
+                DZERO,
+                self.ieslag != 0,
+            );
             rhs = hcof * hcell;
         }
         (hcof, rhs)
@@ -130,11 +136,8 @@ impl Csub<'_> {
         let satderv = self.calc_sat_derivative(node, hcell);
         let f = self.brg * area * tled;
         let wc = f * tthk * self.cg_theta(node);
-        let mut hcof = -wc * hcell * satderv;
-        if self.ieslag != 0 {
-            // the Fortran uses the current, not the previous, term here
-            hcof += wc * hcellold * satderv;
-        }
+        let wc0 = f * self.cg_thick0(node) * self.cg_theta0(node);
+        let hcof = wcomp_newton_term(wc, wc0, hcell, hcellold, satderv, self.ieslag != 0);
         (hcof, hcof * hcell)
     }
 }

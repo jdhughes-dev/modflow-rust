@@ -80,6 +80,7 @@ module GwfCsubModule
                    cg_theta = c_null_ptr, cg_theta0 = c_null_ptr
     type(c_ptr) :: nodelist = c_null_ptr, idelay = c_null_ptr, &
                    ielastic = c_null_ptr, iconvert = c_null_ptr, &
+                   iconvert_nr = c_null_ptr, &
                    ci = c_null_ptr, rci = c_null_ptr, pcs = c_null_ptr, &
                    rnb = c_null_ptr, kv = c_null_ptr, comp = c_null_ptr, &
                    tcomp = c_null_ptr, ske = c_null_ptr, sk = c_null_ptr, &
@@ -193,6 +194,7 @@ module GwfCsubModule
     integer(I4B), dimension(:), pointer, contiguous :: idelay => null() !< delay interbed flag - 0 = nodelay, > 0 = delay
     integer(I4B), dimension(:), pointer, contiguous :: ielastic => null() !< elastic interbed equation - 0 = inelastic and elastic, > 0 = elastic
     integer(I4B), dimension(:), pointer, contiguous :: iconvert => null() !< convertible cell flag - 0 = elastic, > 0 = inelastic
+    integer(I4B), dimension(:), pointer, contiguous :: iconvert_nr => null() !< iconvert at the last Newton-Raphson term (-1 = not yet set)
     real(DP), dimension(:), pointer, contiguous :: ci => null() !< compression index
     real(DP), dimension(:), pointer, contiguous :: rci => null() !< recompression index
     real(DP), dimension(:), pointer, contiguous :: pcs => null() !< preconsolidation stress
@@ -884,10 +886,12 @@ module GwfCsubModule
       real(DP), intent(inout) :: rhs !< interbed right-hand side
     end subroutine csub_interbed_fc
 
-    module subroutine csub_interbed_fn(this, ib, node, hcell, hcellold, hcof, rhs)
+    module subroutine csub_interbed_fn(this, ib, node, area, hcell, hcellold, &
+                                       hcof, rhs)
       class(GwfCsubType) :: this
       integer(I4B), intent(in) :: ib !< interbed number
       integer(I4B), intent(in) :: node !< cell node number
+      real(DP), intent(in) :: area !< horizontal cell area
       real(DP), intent(in) :: hcell !< current head in a cell
       real(DP), intent(in) :: hcellold !< previous head in a cell
       real(DP), intent(inout) :: hcof !< interbed A matrix entry
@@ -1721,7 +1725,7 @@ contains
           ! -- calculate interbed newton terms
           idiag = this%dis%con%ia(node)
           area = this%dis%get_area(node)
-          call this%csub_interbed_fn(ib, node, hnew(node), hold(node), &
+          call this%csub_interbed_fn(ib, node, area, hnew(node), hold(node), &
                                      hcof, rhsterm)
           !
           ! -- add interbed newton terms to amat and rhs
@@ -1839,6 +1843,7 @@ contains
       if (associated(this%idelay)) a%idelay = c_loc(this%idelay)
       if (associated(this%ielastic)) a%ielastic = c_loc(this%ielastic)
       if (associated(this%iconvert)) a%iconvert = c_loc(this%iconvert)
+      if (associated(this%iconvert_nr)) a%iconvert_nr = c_loc(this%iconvert_nr)
       if (associated(this%ci)) a%ci = c_loc(this%ci)
       if (associated(this%rci)) a%rci = c_loc(this%rci)
       if (associated(this%pcs)) a%pcs = c_loc(this%pcs)
