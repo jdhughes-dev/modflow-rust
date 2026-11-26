@@ -286,13 +286,15 @@ pub struct PcFactors<'a> {
 }
 
 /// Factor the preconditioner `ipc` of `a` (ims_base_pcu). A factorization
-/// with a bad pivot is retried with a larger diagonal, up to 10 times.
+/// with a bad pivot is retried first without relaxation, then with a larger
+/// diagonal, up to 10 times.
 /// Return the number of retries and the first ILUT error code (0 if none).
 pub fn pcu(ipc: i32, relax: f64, level: i32, droptol: f64, a: &Csr, f: PcFactors) -> (i32, i32) {
     let mut ipcflag = 0;
     let mut icount = 0;
     let mut delta = DZERO;
     let mut ierr = 0;
+    let mut relax_used = relax;
     loop {
         match ipc {
             IPC_ILU0 | IPC_MILU0 => pcilu0(
@@ -302,7 +304,7 @@ pub fn pcu(ipc: i32, relax: f64, level: i32, droptol: f64, a: &Csr, f: PcFactors
                 f.apc,
                 f.iw,
                 f.w,
-                relax,
+                relax_used,
                 &mut ipcflag,
                 delta,
             ),
@@ -316,7 +318,7 @@ pub fn pcu(ipc: i32, relax: f64, level: i32, droptol: f64, a: &Csr, f: PcFactors
                     f.iw,
                     f.wlu,
                     f.jw,
-                    relax,
+                    relax_used,
                     &mut ipcflag,
                     delta,
                 );
@@ -328,6 +330,13 @@ pub fn pcu(ipc: i32, relax: f64, level: i32, droptol: f64, a: &Csr, f: PcFactors
         }
         if ipcflag < 1 {
             break;
+        }
+        // a modified factorization can break down where the unmodified one
+        // does not: first retry without relaxation
+        if relax_used > DZERO {
+            relax_used = DZERO;
+            ipcflag = 0;
+            continue;
         }
         delta = 1.5 * delta + DEM3;
         ipcflag = 0;
@@ -1139,5 +1148,96 @@ mod tests {
         assert_eq!((innerit, icnvg), (1, 1));
         assert!((x[0] - 2.0).abs() < 1.0e-12);
         assert_eq!((s.locdv[0], s.iter_cnt), (1, 1));
+    }
+
+    /// Newton matrix of a wetting front on a 3 x 3 grid, an M-matrix whose
+    /// rows just ahead of the front have negative row sums (the upstream
+    /// TestImsLinear setup_wetting_front).
+    fn wetting_front() -> (Vec<i32>, Vec<i32>, Vec<f64>) {
+        const NF: usize = 3;
+        let h: [f64; 9] = [0.0, 0.0, -1.0, -1.0, -1.0, -2.0, -2.0, -2.0, -3.0];
+        let kr = [
+            1.0, 1.0, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2, 1.0e-2,
+        ];
+        let dkr = [1.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0];
+        let (mut ia, mut ja, mut a) = (Vec::new(), Vec::new(), Vec::new());
+        for n in 0..NF * NF {
+            ia.push(ja.len() as i32 + 1);
+            let idiag = a.len();
+            ja.push(n as i32 + 1);
+            a.push(1.0e-3);
+            for m in 0..NF * NF {
+                let adjacent = m.abs_diff(n) == NF || (m.abs_diff(n) == 1 && m / NF == n / NF);
+                if m == n || !adjacent {
+                    continue;
+                }
+                let nup = if h[n] > h[m] { n } else { m };
+                ja.push(m as i32 + 1);
+                a.push(-kr[nup]);
+                a[idiag] += kr[nup];
+                let k = a.len() - 1;
+                if nup == n {
+                    a[idiag] += dkr[n] * (h[n] - h[m]).abs();
+                } else {
+                    a[k] -= dkr[m] * (h[n] - h[m]).abs();
+                }
+            }
+        }
+        ia.push(ja.len() as i32 + 1);
+        (ia, ja, a)
+    }
+
+    #[test]
+    fn relaxed_factorization_that_breaks_down_is_redone_without_relaxation() {
+        let (ia, ja, a) = wetting_front();
+        let (neq, nja) = (ia.len() - 1, ja.len());
+        let m = Csr {
+            ia: &ia,
+            ja: &ja,
+            a: &a,
+        };
+        let (mut iapc, mut japc) = (vec![0; neq + 1], vec![0; nja]);
+        pccrs(&ia, &ja, &mut iapc, &mut japc);
+        let (mut iw, mut w) = (vec![0; neq], vec![0.0; neq]);
+        let mut apc_ilu0 = vec![0.0; nja];
+        let mut ipcflag = 0;
+        pcilu0(
+            &m,
+            &iapc,
+            &japc,
+            &mut apc_ilu0,
+            &mut iw,
+            &mut w,
+            0.97,
+            &mut ipcflag,
+            0.0,
+        );
+        assert_eq!(ipcflag, 1);
+        ipcflag = 0;
+        pcilu0(
+            &m,
+            &iapc,
+            &japc,
+            &mut apc_ilu0,
+            &mut iw,
+            &mut w,
+            0.0,
+            &mut ipcflag,
+            0.0,
+        );
+        assert_eq!(ipcflag, 0);
+        let mut apc = vec![0.0; nja];
+        let f = PcFactors {
+            apc: &mut apc,
+            iapc: &iapc,
+            japc: &japc,
+            iw: &mut iw,
+            w: &mut w,
+            jlu: &mut [0],
+            jw: &mut [0],
+            wlu: &mut [0.0],
+        };
+        assert_eq!(pcu(IPC_MILU0, 0.97, 0, 0.0, &m, f), (0, 0));
+        assert_eq!(apc, apc_ilu0);
     }
 }
