@@ -613,6 +613,16 @@ on each side is found with Brent's or Chandrupatla's method
 (`utilities/math_util.rs`). The vertical travel time is Pollock's. The
 events are returned to the Fortran as for a rectangular subcell.
 
+The cell methods load these subcells. For a polygonal cell
+(`method_cell_ternary.rs`), Rust finds the velocity at each corner of the
+triangles: the normal velocities across the faces come from the face
+flows, the divergence is uniform, and the corner velocities are chosen so
+that the curl of the head gradient around the cell is zero. It also finds
+the triangle a particle starts in. A rectangular cell with a refined
+neighbor (`method_cell_pollock_quad.rs`) is divided into four rectangular
+subcells, and Rust gives each the flows across its half faces. Which
+subcell or cell face the particle moves to next stays in the Fortran.
+
 ## Transport kernels
 
 Advection: `tsp_adv.rs` adds the advection terms and flows of each
