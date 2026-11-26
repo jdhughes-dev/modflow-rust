@@ -70,6 +70,7 @@ src/Model/ModelUtilities/SwfCxsUtils.f90                                  c05fef
 src/Model/ModelUtilities/TimeStepSelect.f90                               8368b7b0e8a741388e4e629bc41a5455b3739690  src/Model/ModelUtilities/TimeStepSelect.f90
 src/Model/ModelUtilities/UzfCellGroup.f90                                 78ca8caafbfb4aa2dce1910f7f00ec18b8d62e76  src/Model/ModelUtilities/UzfCellGroup.f90
 src/Model/ModelUtilities/UzfEtUtil.f90                                    cb6cb868a6c0131c78ea25e0c68913f39d573732  rust/src/model/model_utilities/uzf_et_util.rs
+src/Model/ModelUtilities/VectorInterpolation.f90                          0bc7165aab085208e8ea678d274e1cc1cab80396  rust/src/model/model_utilities/vector_interpolation.rs
 src/Model/ModelUtilities/Xt3dAlgorithm.f90                                ffb55a2e651faec9701629437b1a196682fd9ce2  rust/src/model/model_utilities/xt3d_algorithm.rs
 src/Model/ModelUtilities/Xt3dInterface.f90                                1e6fe407454f51b8ad70036a2ea2d552c0759edd  src/Model/ModelUtilities/Xt3dInterface.f90
 src/Model/ModelUtilities/submodules/uzf-et.f90                            446178049845f82b0c39490a595c1825129efe9c  src/Model/ModelUtilities/submodules/uzf-et.f90
@@ -79,6 +80,7 @@ src/Model/SurfaceWaterFlow/swf-cxs.f90                                    590508
 src/Model/SurfaceWaterFlow/swf-dfw.f90                                    ea2a847e803bc88188dd8bbf27587dcfb01e0cc9  src/Model/SurfaceWaterFlow/swf-dfw.f90
 src/Model/SurfaceWaterFlow/swf-evp.f90                                    b9ff69d0695ed7544410d48b487f7aaae57d22af  src/Model/SurfaceWaterFlow/swf-evp.f90
 src/Model/SurfaceWaterFlow/swf-flw.f90                                    2207efb8ec1c44eba78e65b2bf280377a50ae4dc  src/Model/SurfaceWaterFlow/swf-flw.f90
+src/Model/SurfaceWaterFlow/swf-ic.f90                                     59d54d97638244eb724e5a234a41183e1b3ad2f0  src/Model/SurfaceWaterFlow/swf-ic.f90
 src/Model/SurfaceWaterFlow/swf-pcp.f90                                    ac574e02b521414e106fe6fa18cc108979f5a03c  src/Model/SurfaceWaterFlow/swf-pcp.f90
 src/Model/SurfaceWaterFlow/swf-sto.f90                                    11ba91c77c43e8d3d3e55b211575f6335e74aa05  src/Model/SurfaceWaterFlow/swf-sto.f90
 src/Model/SurfaceWaterFlow/swf-zdg.f90                                    a9b627660b83e20148895310659fbf0cb9110a64  src/Model/SurfaceWaterFlow/swf-zdg.f90

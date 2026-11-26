@@ -15,5 +15,6 @@ pub mod swf_cxs_utils;
 pub mod time_step_select;
 pub mod uzf_cell_group;
 pub mod uzf_et_util;
+pub mod vector_interpolation;
 pub mod xt3d_algorithm;
 pub mod xt3d_interface;

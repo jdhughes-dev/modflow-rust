@@ -2,11 +2,12 @@
 //!
 //! The flow through each face is divided by its wetted area, and the face
 //! velocities are weighted by the distance from the cell center to the
-//! face. The geometry of each connection (its length and horizontal unit
+//! face (see vector_interpolation). The geometry of each connection (its length and horizontal unit
 //! normal) depends on the grid type, so the Fortran computes it once and
 //! passes it in.
 
 use crate::model::model_utilities::gwf_conductance_utils::thksatnm;
+use crate::model::model_utilities::vector_interpolation::Faces;
 use crate::utilities::constants::{C3D_VERTICAL, DEM10, DONE, DZERO};
 use crate::utilities::guarded_div::guarded_div;
 
@@ -43,53 +44,27 @@ pub struct SpdisInput<'a> {
     pub propsedge: &'a [[f64; 5]],
 }
 
-/// Face velocity, distance, and normal of the faces of one cell, with the
-/// weights computed from them.
+/// Vertical faces of one cell, and its horizontal faces.
 #[derive(Default)]
 struct Work {
-    vi: Vec<f64>,
-    di: Vec<f64>,
     viz: Vec<f64>,
     diz: Vec<f64>,
-    nix: Vec<f64>,
-    niy: Vec<f64>,
-    wix: Vec<f64>,
-    wiy: Vec<f64>,
     wiz: Vec<f64>,
-    bix: Vec<f64>,
-    biy: Vec<f64>,
+    faces: Faces,
 }
 
 impl Work {
     fn clear(&mut self) {
-        for v in [
-            &mut self.vi,
-            &mut self.di,
-            &mut self.viz,
-            &mut self.diz,
-            &mut self.nix,
-            &mut self.niy,
-            &mut self.wix,
-            &mut self.wiy,
-            &mut self.wiz,
-            &mut self.bix,
-            &mut self.biy,
-        ] {
-            v.clear();
-        }
+        self.viz.clear();
+        self.diz.clear();
+        self.wiz.clear();
+        self.faces.clear();
     }
 
     fn push_vertical(&mut self, v: f64, d: f64) {
         self.viz.push(v);
         self.diz.push(d);
         self.wiz.push(DZERO);
-    }
-
-    fn push_horizontal(&mut self, v: f64, d: f64, nx: f64, ny: f64) {
-        self.vi.push(v);
-        self.di.push(d);
-        self.nix.push(nx);
-        self.niy.push(ny);
     }
 
     /// Weighted vertical velocity.
@@ -123,63 +98,6 @@ impl Work {
             vz += self.wiz[iz] * self.viz[iz];
         }
         vz
-    }
-
-    /// Weighted horizontal velocity.
-    fn vxy(&mut self) -> (f64, f64) {
-        let nc = self.vi.len();
-        // distance-based weights
-        let mut dsumx = DZERO;
-        let mut dsumy = DZERO;
-        for ic in 0..nc {
-            self.wix.push(self.di[ic] * self.nix[ic].abs());
-            self.wiy.push(self.di[ic] * self.niy[ic].abs());
-            dsumx += self.wix[ic];
-            dsumy += self.wiy[ic];
-        }
-        // a little more than the sum, so one face weighs (nearly) one
-        dsumx += DEM10 * dsumx;
-        dsumy += DEM10 * dsumy;
-        for ic in 0..nc {
-            self.wix[ic] = (dsumx - self.wix[ic]) * self.nix[ic].abs();
-            self.wiy[ic] = (dsumy - self.wiy[ic]) * self.niy[ic].abs();
-        }
-        // B weights
-        dsumx = DZERO;
-        dsumy = DZERO;
-        for ic in 0..nc {
-            self.bix.push(self.wix[ic] * DONE.copysign(self.nix[ic]));
-            self.biy.push(self.wiy[ic] * DONE.copysign(self.niy[ic]));
-            dsumx += self.wix[ic] * self.nix[ic].abs();
-            dsumy += self.wiy[ic] * self.niy[ic].abs();
-        }
-        if dsumx > DZERO {
-            dsumx = guarded_div(DONE, dsumx, dsumx > DZERO);
-        }
-        if dsumy > DZERO {
-            dsumy = guarded_div(DONE, dsumy, dsumy > DZERO);
-        }
-        let mut axy = DZERO;
-        let mut ayx = DZERO;
-        for ic in 0..nc {
-            self.bix[ic] *= dsumx;
-            self.biy[ic] *= dsumy;
-            axy += self.bix[ic] * self.niy[ic];
-            ayx += self.biy[ic] * self.nix[ic];
-        }
-        // a cell with one face, such as a corner triangle, gets zero
-        let mut vx = DZERO;
-        let mut vy = DZERO;
-        for ic in 0..nc {
-            vx += (self.bix[ic] - axy * self.biy[ic]) * self.vi[ic];
-            vy += (self.biy[ic] - ayx * self.bix[ic]) * self.vi[ic];
-        }
-        let denom = DONE - axy * ayx;
-        if denom != DZERO {
-            vx = guarded_div(vx, denom, denom != DZERO);
-            vy = guarded_div(vy, denom, denom != DZERO);
-        }
-        (vx, vy)
     }
 }
 
@@ -231,7 +149,7 @@ pub fn calc_spdis(s: &SpdisInput, spdis: &mut [[f64; 3]]) {
                 } else {
                     DZERO
                 };
-                w.push_horizontal(v, d, -s.xnormal[ipos], -s.ynormal[ipos]);
+                w.faces.push(v, d, -s.xnormal[ipos], -s.ynormal[ipos]);
             }
         }
         // faces with flows from exchanges
@@ -248,12 +166,12 @@ pub fn calc_spdis(s: &SpdisInput, spdis: &mut [[f64; 3]]) {
                     } else {
                         DZERO
                     };
-                    w.push_horizontal(v, p[4], -p[2], -p[3]);
+                    w.faces.push(v, p[4], -p[2], -p[3]);
                 }
             }
         }
         let vz = w.vz();
-        let (vx, vy) = w.vxy();
+        let (vx, vy) = w.faces.vector();
         spdis[n] = [vx, vy, vz];
     }
 }

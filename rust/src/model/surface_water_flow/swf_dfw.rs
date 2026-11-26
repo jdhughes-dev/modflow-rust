@@ -7,8 +7,9 @@
 pub mod ffi;
 
 use crate::model::model_utilities::discretization_base::Grid;
+use crate::model::model_utilities::vector_interpolation::{Faces, Normals, face_distance};
 use crate::model::surface_water_flow::swf_cxs::Cxs;
-use crate::utilities::constants::{DEM10, DHALF, DONE, DPREC, DTWOTHIRDS, DZERO};
+use crate::utilities::constants::{DEM10, DHALF, DONE, DP9, DPREC, DTWOTHIRDS, DZERO};
 use crate::utilities::guarded_div::guarded_div;
 use crate::utilities::math_util::get_perturbation;
 use crate::utilities::smoothing_functions::s_quadratic;
@@ -294,6 +295,108 @@ pub fn calc_dhdsja(grid: &Grid, hnew: &[f64], dhdsja: &mut [f64]) {
                 } else {
                     DZERO
                 };
+            }
+        }
+    }
+}
+
+impl Dfw<'_> {
+    /// Velocity components and magnitude at each cell center: the flow
+    /// through each face divided by its flow area, interpolated with the
+    /// flows of any exchange edges (calc_velocity).
+    pub fn calc_velocity(
+        &self,
+        hnew: &[f64],
+        flowja: &[f64],
+        normals: &Normals,
+        edges: &Edges,
+        vcomp: &mut [[f64; 3]],
+        vmag: &mut [f64],
+    ) {
+        let grid = &self.grid;
+        let mut faces = Faces::default();
+        for n in 0..grid.nodes {
+            faces.clear();
+            for ipos in grid.ia[n] as usize..grid.ia[n + 1] as usize - 1 {
+                let m = grid.ja[ipos] as usize - 1;
+                let isym = grid.jas[ipos] as usize - 1;
+                let (cl1, cl2) = if m < n {
+                    (grid.cl2[isym], grid.cl1[isym])
+                } else {
+                    (grid.cl1[isym], grid.cl2[isym])
+                };
+                let d = face_distance(grid, n, ipos, normals.conlen[ipos]);
+                let area = self.flow_area_nm(n, m, hnew[n], hnew[m], cl1, cl2, ipos);
+                let v = if area > DZERO {
+                    guarded_div(flowja[ipos], area, area > DZERO)
+                } else {
+                    DZERO
+                };
+                faces.push(v, d, -normals.xnormal[ipos], -normals.ynormal[ipos]);
+            }
+            for (iedge, &node) in edges.nodedge.iter().enumerate() {
+                if node as usize == n + 1 {
+                    let p = &edges.propsedge[iedge];
+                    let area = p[1];
+                    let v = if area > DZERO {
+                        guarded_div(p[0], area, area > DZERO)
+                    } else {
+                        DZERO
+                    };
+                    faces.push(v, p[4], -p[2], -p[3]);
+                }
+            }
+            // there are no vertical connections
+            let vz = DZERO;
+            let (vx, vy) = faces.vector();
+            vcomp[n] = [vx, vy, vz];
+            vmag[n] = (vx * vx + vy * vy + vz * vz).sqrt();
+        }
+    }
+}
+
+/// Flows from exchanges: the cell (1-based) and the flow, area, x and y
+/// normal, and distance of each edge.
+pub struct Edges<'a> {
+    pub nodedge: &'a [i32],
+    pub propsedge: &'a [[f64; 5]],
+}
+
+/// Result of the Newton-Raphson under-relaxation.
+pub struct NurResult {
+    pub inewtonur: i32,
+    pub dxmax: f64,
+    pub locmax: i32,
+}
+
+/// Move a stage below the bottom of an active cell most of the way back
+/// toward the bottom (dfw_nur).
+#[allow(clippy::too_many_arguments)]
+pub fn nur(
+    ibound: &[i32],
+    icelltype: &[i32],
+    bot: &[f64],
+    x: &mut [f64],
+    xtemp: &[f64],
+    dx: &mut [f64],
+    r: &mut NurResult,
+) {
+    for n in 0..ibound.len() {
+        if ibound[n] < 1 {
+            continue;
+        }
+        if icelltype[n] > 0 {
+            let botm = bot[n];
+            if x[n] < botm {
+                r.inewtonur = 1;
+                let xx = xtemp[n] * (DONE - DP9) + botm * DP9;
+                let dxx = x[n] - xx;
+                if dxx.abs() > r.dxmax.abs() {
+                    r.locmax = n as i32 + 1;
+                    r.dxmax = dxx;
+                }
+                x[n] = xx;
+                dx[n] = DZERO;
             }
         }
     }

@@ -7,7 +7,7 @@ module SwfDfwModule
   use iso_c_binding, only: c_int, c_double, c_ptr, c_null_ptr, c_loc
   use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: LENMEMPATH, LINELENGTH, DZERO, DONE, DTWO, &
-                             DP9, DONETHIRD, DEM10
+                             DONETHIRD
   use MemoryHelperModule, only: create_mem_path
   use MemoryManagerModule, only: mem_allocate, mem_setptr, get_isize, &
                                  mem_reallocate
@@ -55,14 +55,48 @@ module SwfDfwModule
     type(CxsArgsType) :: cxs
   end type DfwArgsType
 
+  !> @brief Connection lengths and normals passed to Rust
+  type, bind(C) :: NormalsArgsType
+    type(c_ptr) :: conlen, xnormal, ynormal
+  end type NormalsArgsType
+
+  !> @brief Edge flows and velocity output passed to Rust
+  type, bind(C) :: VelocityArgsType
+    integer(c_int) :: nedges
+    type(c_ptr) :: nodedge = c_null_ptr, propsedge = c_null_ptr
+    type(c_ptr) :: vcomp, vmag
+  end type VelocityArgsType
+
   interface
-    subroutine swf_dfw_rs_dhdsja(g, hnew, dhdsja) &
-      bind(C, name='swf_dfw_rs_dhdsja')
-      import :: GridArgsType, c_double
+    subroutine swf_dfw_rs_dhds(g, na, hnew, dhdsja, grad_dhds_mag) &
+      bind(C, name='swf_dfw_rs_dhds')
+      import :: GridArgsType, NormalsArgsType, c_double
       type(GridArgsType), intent(in) :: g
+      type(NormalsArgsType), intent(in) :: na
       real(c_double), dimension(*), intent(in) :: hnew
-      real(c_double), dimension(*), intent(inout) :: dhdsja
-    end subroutine swf_dfw_rs_dhdsja
+      real(c_double), dimension(*), intent(inout) :: dhdsja, grad_dhds_mag
+    end subroutine swf_dfw_rs_dhds
+    subroutine swf_dfw_rs_velocity(g, a, na, va, hnew, flowja) &
+      bind(C, name='swf_dfw_rs_velocity')
+      import :: GridArgsType, DfwArgsType, NormalsArgsType, &
+        VelocityArgsType, c_double
+      type(GridArgsType), intent(in) :: g
+      type(DfwArgsType), intent(in) :: a
+      type(NormalsArgsType), intent(in) :: na
+      type(VelocityArgsType), intent(in) :: va
+      real(c_double), dimension(*), intent(in) :: hnew, flowja
+    end subroutine swf_dfw_rs_velocity
+    subroutine swf_dfw_rs_nur(nodes, ibound, icelltype, bot, x, xtemp, dx, &
+                              inewtonur, dxmax, locmax) &
+      bind(C, name='swf_dfw_rs_nur')
+      import :: c_int, c_double
+      integer(c_int), value :: nodes
+      integer(c_int), dimension(*), intent(in) :: ibound, icelltype
+      real(c_double), dimension(*), intent(in) :: bot, xtemp
+      real(c_double), dimension(*), intent(inout) :: x, dx
+      integer(c_int), intent(inout) :: inewtonur, locmax
+      real(c_double), intent(inout) :: dxmax
+    end subroutine swf_dfw_rs_nur
     function swf_dfw_rs_fc(g, a, stage, rhs, ipos, val, nadd) result(count) &
       bind(C, name='swf_dfw_rs_fc')
       import :: GridArgsType, DfwArgsType, c_int, c_double
@@ -83,16 +117,6 @@ module SwfDfwModule
       real(c_double), dimension(*), intent(in) :: stage
       real(c_double), dimension(*), intent(inout) :: flowja
     end subroutine swf_dfw_rs_cq
-    function swf_dfw_rs_flow_area_nm(g, a, n, m, stage_n, stage_m, cln, clm, &
-                                     ipos) result(area) &
-      bind(C, name='swf_dfw_rs_flow_area_nm')
-      import :: GridArgsType, DfwArgsType, c_int, c_double
-      type(GridArgsType), intent(in) :: g
-      type(DfwArgsType), intent(in) :: a
-      integer(c_int), value :: n, m, ipos
-      real(c_double), value :: stage_n, stage_m, cln, clm
-      real(c_double) :: area
-    end function swf_dfw_rs_flow_area_nm
   end interface
 
   type, extends(NumericalPackageType) :: SwfDfwType
@@ -134,6 +158,11 @@ module SwfDfwModule
     integer(I4B), dimension(:), allocatable :: addpos !< connection position of each addition
     real(DP), dimension(:), allocatable :: addval !< value of each addition
 
+    ! connection geometry passed to Rust
+    real(DP), dimension(:), allocatable :: conlen !< connection length at each position
+    real(DP), dimension(:), allocatable :: xnormal !< x component of the unit normal at each position
+    real(DP), dimension(:), allocatable :: ynormal !< y component of the unit normal at each position
+
   contains
 
     procedure :: dfw_df
@@ -160,7 +189,6 @@ module SwfDfwModule
     procedure :: dfw_df_obs
     procedure :: dfw_rp_obs
     procedure :: dfw_bd_obs
-    procedure :: get_flow_area_nm
     procedure :: calc_velocity
     procedure :: sav_velocity
     procedure, public :: increase_edge_count
@@ -168,6 +196,7 @@ module SwfDfwModule
     procedure :: calc_dhds
     procedure :: write_cxs_tables
     procedure :: dfw_args
+    procedure, private :: normals_args
 
   end type SwfDfwType
 
@@ -696,31 +725,6 @@ contains
 
   end subroutine dfw_fn
 
-  !> @brief Calculate flow area between cell n and m
-  !!
-  !! Calculate an average flow area between cell n and m.
-  !! First calculate a flow area for cell n and then for
-  !! cell m and linearly weight the areas using the connection
-  !< distances.
-  function get_flow_area_nm(this, n, m, stage_n, stage_m, cln, clm, &
-                            ipos) result(area_avg)
-    ! dummy
-    class(SwfDfwType) :: this !< this instance
-    integer(I4B), intent(in) :: n
-    integer(I4B), intent(in) :: m
-    real(DP), intent(in) :: stage_n
-    real(DP), intent(in) :: stage_m
-    real(DP), intent(in) :: cln
-    real(DP), intent(in) :: clm
-    integer(I4B), intent(in) :: ipos
-    ! return
-    real(DP) :: area_avg
-
-    area_avg = swf_dfw_rs_flow_area_nm(this%dis%rs_args(), this%dfw_args(), &
-                                       n, m, stage_n, stage_m, cln, clm, ipos)
-
-  end function get_flow_area_nm
-
   !> @brief Calculate average hydraulic gradient magnitude for each cell
   !!
   !! Go through each cell and calculate the average hydraulic gradient using
@@ -728,18 +732,14 @@ contains
   !! calculation of an effective conductance.  For 1D grids, gradients are
   !< calculated between cell centers.
   subroutine calc_dhds(this)
-    ! modules
-    use VectorInterpolationModule, only: vector_interpolation_2d
     ! dummy
     class(SwfDfwType) :: this !< this instance
 
     ! gradient of each connection, stored for n < m in the upper right
-    ! triangular part of the symmetric dhdsja array
-    call swf_dfw_rs_dhdsja(this%dis%rs_args(), this%hnew, this%dhdsja)
-
-    ! pass dhdsja into the vector interpolation to get the components
-    ! of the gradient at the cell center
-    call vector_interpolation_2d(this%dis, this%dhdsja, vmag=this%grad_dhds_mag)
+    ! triangular part of the symmetric dhdsja array, and its magnitude
+    ! interpolated to the cell center
+    call swf_dfw_rs_dhds(this%dis%rs_args(), this%normals_args(), this%hnew, &
+                         this%dhdsja, this%grad_dhds_mag)
 
   end subroutine calc_dhds
 
@@ -756,32 +756,10 @@ contains
     integer(I4B), intent(inout) :: inewtonur !< flag to indication relaxation was applied
     real(DP), intent(inout) :: dxmax !< max change in x
     integer(I4B), intent(inout) :: locmax !< location of max change
-    ! local
-    integer(I4B) :: n
-    real(DP) :: botm
-    real(DP) :: xx
-    real(DP) :: dxx
 
     ! Newton-Raphson under-relaxation
-    do n = 1, this%dis%nodes
-      if (this%ibound(n) < 1) cycle
-      if (this%icelltype(n) > 0) then
-        botm = this%dis%bot(n)
-        ! only apply Newton-Raphson under-relaxation if
-        ! solution head is below the bottom of the model
-        if (x(n) < botm) then
-          inewtonur = 1
-          xx = xtemp(n) * (DONE - DP9) + botm * DP9
-          dxx = x(n) - xx
-          if (abs(dxx) > abs(dxmax)) then
-            locmax = n
-            dxmax = dxx
-          end if
-          x(n) = xx
-          dx(n) = DZERO
-        end if
-      end if
-    end do
+    call swf_dfw_rs_nur(this%dis%nodes, this%ibound, this%icelltype, &
+                        this%dis%bot, x, xtemp, dx, inewtonur, dxmax, locmax)
 
   end subroutine dfw_nur
 
@@ -943,6 +921,13 @@ contains
     if (allocated(this%addpos)) deallocate (this%addpos)
     if (allocated(this%addval)) deallocate (this%addval)
 
+    ! connection geometry
+    if (allocated(this%conlen)) then
+      deallocate (this%conlen)
+      deallocate (this%xnormal)
+      deallocate (this%ynormal)
+    end if
+
   end subroutine dfw_da
 
   !> @brief Calculate the 3 components of velocity at the cell center
@@ -950,52 +935,11 @@ contains
   !! todo: duplicated from NPF; should consolidate
   !<
   subroutine calc_velocity(this, flowja)
-    ! modules
     ! dummy
-    class(SwfDfwType) :: this !< this instance
+    class(SwfDfwType), target :: this !< this instance
     real(DP), intent(in), dimension(:) :: flowja !< vector of flows in CSR format
     ! local
-    integer(I4B) :: n
-    integer(I4B) :: m
-    integer(I4B) :: ipos
-    integer(I4B) :: isympos
-    integer(I4B) :: ihc
-    integer(I4B) :: ic
-    integer(I4B) :: iz
-    integer(I4B) :: nc
-    integer(I4B) :: ncz
-    real(DP) :: vx
-    real(DP) :: vy
-    real(DP) :: vz
-    real(DP) :: xn
-    real(DP) :: yn
-    real(DP) :: zn
-    real(DP) :: xc
-    real(DP) :: yc
-    real(DP) :: zc
-    real(DP) :: cl1
-    real(DP) :: cl2
-    real(DP) :: dltot
-    real(DP) :: ooclsum
-    real(DP) :: dsumx
-    real(DP) :: dsumy
-    real(DP) :: dsumz
-    real(DP) :: denom
-    real(DP) :: area
-    real(DP) :: axy
-    real(DP) :: ayx
-    real(DP), allocatable, dimension(:) :: vi
-    real(DP), allocatable, dimension(:) :: di
-    real(DP), allocatable, dimension(:) :: viz
-    real(DP), allocatable, dimension(:) :: diz
-    real(DP), allocatable, dimension(:) :: nix
-    real(DP), allocatable, dimension(:) :: niy
-    real(DP), allocatable, dimension(:) :: wix
-    real(DP), allocatable, dimension(:) :: wiy
-    real(DP), allocatable, dimension(:) :: wiz
-    real(DP), allocatable, dimension(:) :: bix
-    real(DP), allocatable, dimension(:) :: biy
-    logical :: nozee = .true.
+    type(VelocityArgsType) :: va
 
     ! Ensure dis has necessary information
     ! todo: do we need this for SWF?
@@ -1005,208 +949,16 @@ contains
                        'calculation of velocity.', terminate=.TRUE.)
     end if
 
-    ! Find max number of connections and allocate weight arrays
-    nc = 0
-    do n = 1, this%dis%nodes
-
-      ! Count internal model connections
-      ic = this%dis%con%ia(n + 1) - this%dis%con%ia(n) - 1
-
-      ! Count edge connections
-      do m = 1, this%nedges
-        if (this%nodedge(m) == n) then
-          ic = ic + 1
-        end if
-      end do
-
-      ! Set max number of connections for any cell
-      if (ic > nc) nc = ic
-    end do
-
-    ! Allocate storage arrays needed for cell-centered calculation
-    allocate (vi(nc))
-    allocate (di(nc))
-    allocate (viz(nc))
-    allocate (diz(nc))
-    allocate (nix(nc))
-    allocate (niy(nc))
-    allocate (wix(nc))
-    allocate (wiy(nc))
-    allocate (wiz(nc))
-    allocate (bix(nc))
-    allocate (biy(nc))
-
-    ! Go through each cell and calculate specific discharge
-    do n = 1, this%dis%nodes
-
-      ! first calculate geometric properties for x and y directions and
-      !    the specific discharge at a face (vi)
-      ic = 0
-      iz = 0
-      vi(:) = DZERO
-      di(:) = DZERO
-      viz(:) = DZERO
-      diz(:) = DZERO
-      nix(:) = DZERO
-      niy(:) = DZERO
-      do ipos = this%dis%con%ia(n) + 1, this%dis%con%ia(n + 1) - 1
-        m = this%dis%con%ja(ipos)
-        isympos = this%dis%con%jas(ipos)
-        ihc = this%dis%con%ihc(isympos)
-        ic = ic + 1
-        call this%dis%connection_normal(n, m, ihc, xn, yn, zn, ipos)
-        call this%dis%connection_vector(n, m, nozee, DONE, DONE, &
-                                        ihc, xc, yc, zc, dltot)
-        cl1 = this%dis%con%cl1(isympos)
-        cl2 = this%dis%con%cl2(isympos)
-        if (m < n) then
-          cl1 = this%dis%con%cl2(isympos)
-          cl2 = this%dis%con%cl1(isympos)
-        end if
-        ooclsum = DONE / (cl1 + cl2)
-        nix(ic) = -xn
-        niy(ic) = -yn
-        di(ic) = dltot * cl1 * ooclsum
-        area = this%get_flow_area_nm(n, m, this%hnew(n), this%hnew(m), &
-                                     cl1, cl2, ipos)
-        if (area > DZERO) then
-          vi(ic) = flowja(ipos) / area
-        else
-          vi(ic) = DZERO
-        end if
-
-      end do
-
-      ! Look through edge flows that may have been provided by an exchange
-      ! and incorporate them into the averaging arrays
-      do m = 1, this%nedges
-        if (this%nodedge(m) == n) then
-
-          ! propsedge: (Q, area, nx, ny, distance)
-          ihc = this%ihcedge(m)
-          area = this%propsedge(2, m)
-
-          ic = ic + 1
-          nix(ic) = -this%propsedge(3, m)
-          niy(ic) = -this%propsedge(4, m)
-          di(ic) = this%propsedge(5, m)
-          if (area > DZERO) then
-            vi(ic) = this%propsedge(1, m) / area
-          else
-            vi(ic) = DZERO
-          end if
-
-        end if
-      end do
-
-      ! Assign number of vertical and horizontal connections
-      ncz = iz
-      nc = ic
-
-      ! calculate z weight (wiz) and z velocity
-      if (ncz == 1) then
-        wiz(1) = DONE
-      else
-        dsumz = DZERO
-        do iz = 1, ncz
-          dsumz = dsumz + diz(iz)
-        end do
-        denom = (ncz - DONE)
-        if (denom < DZERO) denom = DZERO
-        dsumz = dsumz + DEM10 * dsumz
-        do iz = 1, ncz
-          if (dsumz > DZERO) wiz(iz) = DONE - diz(iz) / dsumz
-          if (denom > 0) then
-            wiz(iz) = wiz(iz) / denom
-          else
-            wiz(iz) = DZERO
-          end if
-        end do
-      end if
-      vz = DZERO
-      do iz = 1, ncz
-        vz = vz + wiz(iz) * viz(iz)
-      end do
-
-      ! distance-based weighting
-      nc = ic
-      dsumx = DZERO
-      dsumy = DZERO
-      dsumz = DZERO
-      do ic = 1, nc
-        wix(ic) = di(ic) * abs(nix(ic))
-        wiy(ic) = di(ic) * abs(niy(ic))
-        dsumx = dsumx + wix(ic)
-        dsumy = dsumy + wiy(ic)
-      end do
-
-      ! Finish computing omega weights.  Add a tiny bit
-      ! to dsum so that the normalized omega weight later
-      ! evaluates to (essentially) 1 in the case of a single
-      ! relevant connection, avoiding 0/0.
-      dsumx = dsumx + DEM10 * dsumx
-      dsumy = dsumy + DEM10 * dsumy
-      do ic = 1, nc
-        wix(ic) = (dsumx - wix(ic)) * abs(nix(ic))
-        wiy(ic) = (dsumy - wiy(ic)) * abs(niy(ic))
-      end do
-
-      ! compute B weights
-      dsumx = DZERO
-      dsumy = DZERO
-      do ic = 1, nc
-        bix(ic) = wix(ic) * sign(DONE, nix(ic))
-        biy(ic) = wiy(ic) * sign(DONE, niy(ic))
-        dsumx = dsumx + wix(ic) * abs(nix(ic))
-        dsumy = dsumy + wiy(ic) * abs(niy(ic))
-      end do
-      if (dsumx > DZERO) dsumx = DONE / dsumx
-      if (dsumy > DZERO) dsumy = DONE / dsumy
-      axy = DZERO
-      ayx = DZERO
-      do ic = 1, nc
-        bix(ic) = bix(ic) * dsumx
-        biy(ic) = biy(ic) * dsumy
-        axy = axy + bix(ic) * niy(ic)
-        ayx = ayx + biy(ic) * nix(ic)
-      end do
-
-      ! Calculate specific discharge.  The divide by zero checking below
-      ! is problematic for cells with only one flow, such as can happen
-      ! with triangular cells in corners.  In this case, the resulting
-      ! cell velocity will be calculated as zero.  The method should be
-      ! improved so that edge flows of zero are included in these
-      ! calculations.  But this needs to be done with consideration for LGR
-      ! cases in which flows are submitted from an exchange.
-      vx = DZERO
-      vy = DZERO
-      do ic = 1, nc
-        vx = vx + (bix(ic) - axy * biy(ic)) * vi(ic)
-        vy = vy + (biy(ic) - ayx * bix(ic)) * vi(ic)
-      end do
-      denom = DONE - axy * ayx
-      if (denom /= DZERO) then
-        vx = vx / denom
-        vy = vy / denom
-      end if
-
-      this%vcomp(1, n) = vx
-      this%vcomp(2, n) = vy
-      this%vcomp(3, n) = vz
-      this%vmag(n) = sqrt(vx**2 + vy**2 + vz**2)
-
-    end do
-
-    ! cleanup
-    deallocate (vi)
-    deallocate (di)
-    deallocate (nix)
-    deallocate (niy)
-    deallocate (wix)
-    deallocate (wiy)
-    deallocate (wiz)
-    deallocate (bix)
-    deallocate (biy)
+    ! velocity of each cell
+    va%nedges = this%nedges
+    if (this%nedges > 0) then
+      va%nodedge = c_loc(this%nodedge)
+      va%propsedge = c_loc(this%propsedge)
+    end if
+    va%vcomp = c_loc(this%vcomp)
+    va%vmag = c_loc(this%vmag)
+    call swf_dfw_rs_velocity(this%dis%rs_args(), this%dfw_args(), &
+                             this%normals_args(), va, this%hnew, flowja)
 
   end subroutine calc_velocity
 
@@ -1452,5 +1204,47 @@ contains
     a%cxs = this%cxs%cxs_args()
 
   end function dfw_args
+
+  !> @brief Connection lengths and normals passed to Rust
+  !!
+  !! They depend only on the grid and are computed on the first call.
+  !<
+  function normals_args(this) result(na)
+    ! dummy
+    class(SwfDfwType), target :: this !< this instance
+    ! return
+    type(NormalsArgsType) :: na
+    ! local
+    integer(I4B) :: n, m, ipos, ihc, nja
+    real(DP) :: xn, yn, zn, xc, yc, zc, dltot
+    logical :: nozee = .true.
+
+    if (.not. allocated(this%conlen)) then
+      nja = this%dis%con%nja
+      allocate (this%conlen(nja))
+      allocate (this%xnormal(nja))
+      allocate (this%ynormal(nja))
+      do ipos = 1, nja
+        this%conlen(ipos) = DZERO
+        this%xnormal(ipos) = DZERO
+        this%ynormal(ipos) = DZERO
+      end do
+      do n = 1, this%dis%nodes
+        do ipos = this%dis%con%ia(n) + 1, this%dis%con%ia(n + 1) - 1
+          m = this%dis%con%ja(ipos)
+          ihc = this%dis%con%ihc(this%dis%con%jas(ipos))
+          call this%dis%connection_normal(n, m, ihc, xn, yn, zn, ipos)
+          call this%dis%connection_vector(n, m, nozee, DONE, DONE, &
+                                          ihc, xc, yc, zc, dltot)
+          this%conlen(ipos) = dltot
+          this%xnormal(ipos) = xn
+          this%ynormal(ipos) = yn
+        end do
+      end do
+    end if
+    na%conlen = c_loc(this%conlen)
+    na%xnormal = c_loc(this%xnormal)
+    na%ynormal = c_loc(this%ynormal)
+  end function normals_args
 
 end module SwfDfwModule

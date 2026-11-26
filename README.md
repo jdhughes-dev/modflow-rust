@@ -139,9 +139,11 @@ against `bin/`.
    flow model terms, the advanced package terms (LKT, SFT, MWT, UZT, LKE,
    SFE, MWE, and UZE), and the mover terms.
    The surface-water flow kernels the CHF and OLF models share follow (see
-   Surface-water flow kernels); done: the cross sections, the diffusive
-   wave flow between cells, storage, the FLW, CDB, ZDG, EVP, and PCP
-   boundaries, and the CHF-GWF and OLF-GWF exchange terms.
+   Surface-water flow kernels); done: the starting stages, the cross
+   sections, the diffusive wave flow between cells, the stage gradients and
+   velocities at cell centers, the Newton-Raphson under-relaxation, storage,
+   the FLW, CDB, ZDG, EVP, and PCP boundaries, and the CHF-GWF and OLF-GWF
+   exchange terms.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -558,10 +560,15 @@ reach at a depth; the Fortran CXS package calls them, so every SWF package
 uses the Rust geometry. The diffusive wave package
 (`surface_water_flow/swf_dfw.rs`) computes the conductance and flow of
 each connection, with the harmonic or the SWR formulation, the
-Newton-Raphson terms found by perturbing each stage, and the stage
-gradient of each connection. The Fortran interpolates the gradients of a
-2D model to the cell centers, makes the matrix additions Rust lists, in
-order, and computes the velocities, budgets, and observations.
+Newton-Raphson terms found by perturbing each stage, the stage gradient of
+each connection and its magnitude at the cell centers of a 2D model, the
+cell-center velocities, and the under-relaxation of a stage below the cell
+bottom. The gradients and velocities are interpolated from the faces with
+the weights GWF specific discharge uses
+(`model_utilities/vector_interpolation.rs`); the Fortran computes the
+length and normal of each connection, which depend on the grid type, once.
+It makes the matrix additions Rust lists, in order, and writes the
+budgets and observations.
 
 Storage (`swf_sto.rs`) is the change in cross-section area times the reach
 length of a channel cell, or in depth times the area of an overland cell,
