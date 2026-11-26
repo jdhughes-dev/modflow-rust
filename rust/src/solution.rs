@@ -2,3 +2,4 @@
 
 pub mod linear_methods;
 pub mod numerical_solution;
+pub mod particle_tracker;

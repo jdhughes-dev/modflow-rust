@@ -106,6 +106,8 @@ src/Solution/LinearMethods/ImsLinearBase.f90                              6739d7
 src/Solution/LinearMethods/ImsLinearMisc.f90                              8b2d3d0bef5f13bf02d3da18879e84c06f012b26  rust/src/solution/numerical_solution.rs
 src/Solution/LinearMethods/ImsReordering.f90                              81b5bfa6bba9de6c9b329b3543c64d7541193494  rust/src/solution/linear_methods/ims_reordering.rs
 src/Solution/NumericalSolution.f90                                        5a1583d6598969097450f4c38143c1f87ed56f9f  src/Solution/NumericalSolution.f90
+src/Solution/ParticleTracker/Method/ExitSolution.f90                      db906eeb490e858cd156ffd55b13223a0a4a75d1  rust/src/solution/particle_tracker/method/exit_solution.rs
+src/Solution/ParticleTracker/Method/MethodSubcellPollock.f90              46edf222e018942b136e31576b5294cfb1a7dfdf  src/Solution/ParticleTracker/Method/MethodSubcellPollock.f90
 src/Timing/ats.f90                                                        ae58e38db0d2bba49ea15d63414912e74b72f622  src/Timing/ats.f90
 src/Timing/tdis.f90                                                       61a2ad75d07ecfb869efd52741e88ae6a95fa191  src/Timing/tdis.f90
 src/Utilities/ArrayRead/ArrayReaderBase.f90                               fbac684d7ac4d624cb5dfe8fc196c8320d79f34f  rust/src/utilities/array_read/array_reader_base.rs

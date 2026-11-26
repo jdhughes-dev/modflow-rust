@@ -380,7 +380,7 @@ modflow_sources = files(
     upstream_src / 'Solution' / 'ParticleTracker' / 'Method' / 'MethodDisv.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Method' / 'MethodCellPassToBot.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Method' / 'MethodSubcell.f90',
-    upstream_src / 'Solution' / 'ParticleTracker' / 'Method' / 'MethodSubcellPollock.f90',
+    'Solution' / 'ParticleTracker' / 'Method' / 'MethodSubcellPollock.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Method' / 'MethodSubcellTernary.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Method' / 'TernarySolveUtils.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Particle' / 'Particle.f90',

@@ -144,6 +144,8 @@ against `bin/`.
    velocities at cell centers, the Newton-Raphson under-relaxation, storage,
    the FLW, CDB, ZDG, EVP, and PCP boundaries, and the CHF-GWF and OLF-GWF
    exchange terms.
+   The particle tracking kernels of the PRT model follow (see Particle
+   tracking kernels); done: Pollock's method in a rectangular subcell.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -589,6 +591,19 @@ the Fortran adds them to the matrix and writes the budgets.
 The Fortran evaluates `x**0.5` with the libm `pow`, which LLVM would
 replace with `sqrt`; the Rust hides the exponent from the compiler so
 both call `pow`.
+
+## Particle tracking kernels
+
+A PRT particle is tracked by nested methods: one for the grid, one for
+the cell, and one for the subcells a cell is divided into. In a
+rectangular subcell (`particle_tracker/method/method_subcell_pollock.rs`)
+the velocity varies linearly between opposite faces, so Pollock's method
+gives the travel time to each face and the position at any time
+analytically. Rust finds the face the particle reaches first and returns,
+in order, the positions at the user tracking times it passes and where it
+leaves the subcell, stops at the end of the time step, or terminates. The
+Fortran moves the particle between model and subcell coordinates and
+writes each event to the track output.
 
 ## Transport kernels
 
