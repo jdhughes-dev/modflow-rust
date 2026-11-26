@@ -1,6 +1,8 @@
 //! Conductance between two cells (GwfConductanceUtils.f90).
 
-use crate::utilities::constants::{C3D_STAGGERED, DHALF, DLNHIGH, DLNLOW, DONE, DZERO};
+use crate::utilities::constants::{
+    C3D_STAGGERED, C3D_VERTICAL, DHALF, DLNHIGH, DLNLOW, DONE, DZERO,
+};
 use crate::utilities::guarded_div::guarded_div;
 
 /// Cell averaging methods (CCOND_*): harmonic mean, logarithmic mean,
@@ -190,6 +192,22 @@ pub fn staggered_thkfrac(top: f64, bot: f64, sat: f64, topc: f64, botc: f64) -> 
     (tp.min(sill_top) - sill_bot).max(DZERO)
 }
 
+/// Saturated flow area of a cell for a connection: the connection area for a
+/// vertical connection, otherwise the width times the saturated thickness
+/// (limited to the sill for a staggered connection).
+pub fn flow_area(ihc: i32, hwva: f64, top: f64, bot: f64, sat: f64, topc: f64, botc: f64) -> f64 {
+    if ihc == C3D_VERTICAL {
+        hwva
+    } else {
+        let thksat = if ihc == C3D_STAGGERED {
+            staggered_thkfrac(top, bot, sat, topc, botc)
+        } else {
+            (top - bot) * sat
+        };
+        thksat * hwva
+    }
+}
+
 /// Wetted thickness of the connection between cells n and m (thksatnm):
 /// zero if either is inactive, the mean of the cell thicknesses if both
 /// are confined, the upstream wetted thickness with `iupstream` 1, and
@@ -301,5 +319,21 @@ mod tests {
             1, 1, 1, 1, 1, 0, 9.0, 5.0, 2.0, 1.0, 1.0, 0.5, 1.0, 10.0, 0.0, 0.0, -10.0, 1.0,
         );
         assert_eq!(c, 1.0 / (0.5 * 10.0 * 0.5 + 10.0 * 0.5));
+    }
+
+    #[test]
+    fn flow_area_by_connection_type() {
+        // vertical: the connection area
+        assert_eq!(
+            flow_area(C3D_VERTICAL, 4.0, 10.0, 0.0, 0.5, 0.0, -10.0),
+            4.0
+        );
+        // horizontal: width 2 times half of a 10 thick cell
+        assert_eq!(flow_area(1, 2.0, 10.0, 0.0, 0.5, 20.0, -10.0), 10.0);
+        // staggered: the water table at 5 within a sill from 2 to 10
+        assert_eq!(
+            flow_area(C3D_STAGGERED, 2.0, 10.0, 0.0, 0.5, 12.0, 2.0),
+            6.0
+        );
     }
 }

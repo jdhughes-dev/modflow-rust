@@ -11,10 +11,10 @@
 
 use super::{Conduction, calc_cond_ellipse};
 use crate::model::ground_water_transport::gwt_dsp::Dispersivity;
-use crate::model::ground_water_transport::gwt_dsp::calc_disp_coef;
 use crate::model::ground_water_transport::gwt_dsp::ffi::{DspArgs, ellipse};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, grid};
+use crate::model::transport_model::tsp_dispersion_utils::calc_dispcoef;
 
 #[repr(C)]
 pub struct CndArgs {
@@ -28,7 +28,7 @@ pub struct CndArgs {
 
 /// Conduction and dispersion tensor of each cell, then, when `icoef` is
 /// set, the coefficient of each connection (calcdispellipse and
-/// calcdispcoef). The coefficient takes the saturation of each cell as 1
+/// calc_dispcoef). The coefficient takes the saturation of each cell as 1
 /// when it is wet and 0 when it is dry.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwe_cnd_rs_ad(
@@ -76,7 +76,7 @@ pub unsafe extern "C" fn gwe_cnd_rs_ad(
         );
         if icoef != 0 {
             let wet: Vec<f64> = ibdgwfsat0.iter().map(|&i| i as f64).collect();
-            calc_disp_coef(
+            calc_dispcoef(
                 &grid,
                 ibdgwfsat0,
                 &wet,

@@ -10,9 +10,10 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{Dispersivity, Ellipse, MatrixAdds, calc_disp_coef, calc_disp_ellipse, cq, fc};
+use super::{Dispersivity, Ellipse, MatrixAdds, calc_disp_ellipse, cq, fc};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, grid, size};
+use crate::model::transport_model::tsp_dispersion_utils::calc_dispcoef;
 
 #[repr(C)]
 pub struct DspArgs {
@@ -55,7 +56,7 @@ pub(crate) unsafe fn ellipse<'a>(a: &'a DspArgs, nodes: usize) -> Ellipse<'a> {
 
 /// Dispersion tensor of each cell, then, when `icoef` is set, the
 /// dispersion coefficient of each connection (calcdispellipse and
-/// calcdispcoef).
+/// calc_dispcoef).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwt_dsp_rs_ad(g: *const GridArgs, a: *const DspArgs, icoef: i32) {
     unsafe {
@@ -80,7 +81,7 @@ pub unsafe extern "C" fn gwt_dsp_rs_ad(g: *const GridArgs, a: *const DspArgs, ic
         let mut e = ellipse(a, nodes);
         calc_disp_ellipse(ibdgwfsat0, values(a.spdis, nodes), &p, &mut e);
         if icoef != 0 {
-            calc_disp_coef(
+            calc_dispcoef(
                 &grid,
                 ibdgwfsat0,
                 values(a.gwfsat, nodes),

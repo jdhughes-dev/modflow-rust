@@ -158,7 +158,7 @@ contains
       end do
       !
       ! -- write calculated compression indices
-      if (this%istoragec == 1) then
+      if (this%istoragec == STORAGE_INPUT_SPECIFIC_STORAGE) then
         if (this%lhead_based .EQV. .FALSE.) then
           ! -- set title
           title = trim(adjustl(this%packName))// &
