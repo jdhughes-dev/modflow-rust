@@ -130,8 +130,8 @@ against `bin/`.
    the budget table and output control decisions, HFB, BUY, VSC, the
    water mover, the UZF unsaturated-zone cells, the SFR reaches, the
    LAK stage solution, the MAW wells, the CSUB stresses and storage, the
-   TVK and TVS property changes, and the ghost-node correction (see
-   below).
+   TVK and TVS property changes, the ghost-node correction, and the
+   GWF-GWF exchange terms (see below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
    done: advection, source and sink mixing, GWT dispersion and GWE
    conduction, GWT mobile and immobile storage, decay, and sorption, GWE
@@ -530,6 +530,19 @@ and computes the correction flows, for a single model and for a GWF-GWF
 exchange. The Fortran still finds the matrix positions, reads the saturated
 conductances out of the matrix for a single model, and makes the matrix
 additions Rust lists, in order.
+
+## GWF-GWF exchange
+
+The GWF-GWF exchange (`exchange/exg_gwfgwf.rs`) computes the saturated and
+current conductance of each connection (with the effective conductivity in
+the ANGLDEGX direction for a model with K22), the Newton terms, the flow
+between the models and its share of each model's flowja diagonal, and the
+specific discharge edges it adds to each model's NPF. The Fortran fills
+the matrix with the conductances, makes the Newton additions Rust lists,
+in order, adds the ghost-node correction to the flows, rewets cells, and
+writes the budgets, tables, and observations. With XT3D or BUY, or when a
+model is not local, the interface model, a GWF model whose terms are
+already ported, solves the connection instead.
 
 ## Transport kernels
 
