@@ -9,6 +9,7 @@ use crate::utilities::smoothing_functions::{
     s_q_saturation, s_q_saturation_derivative, s_quadratic_saturation,
     s_quadratic_saturation_derivative, s_quadratic0sp, s_quadratic0sp_derivative,
 };
+use std::hint::black_box;
 
 /// Error flags of a saturated conductance.
 pub const SATCOND_TCONTRAST: i32 = 1;
@@ -315,7 +316,9 @@ impl Maw<'_> {
             let xy4 = (txx / tyy).powf(DQUARTER);
             let a = yx4 * dx;
             let b = xy4 * dy;
-            0.28 * (a * a + b * b).powf(DHALF) / (yx4 + xy4)
+            // the exponent is hidden so the compiler keeps the libm pow the
+            // Fortran calls instead of substituting sqrt
+            0.28 * (a * a + b * b).powf(black_box(DHALF)) / (yx4 + xy4)
         } else {
             (g.area[node] / (DEIGHT * DPI)).sqrt()
         };
