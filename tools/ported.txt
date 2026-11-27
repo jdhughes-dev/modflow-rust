@@ -106,9 +106,14 @@ src/Solution/LinearMethods/ImsLinearBase.f90                              6739d7
 src/Solution/LinearMethods/ImsLinearMisc.f90                              8b2d3d0bef5f13bf02d3da18879e84c06f012b26  rust/src/solution/numerical_solution.rs
 src/Solution/LinearMethods/ImsReordering.f90                              81b5bfa6bba9de6c9b329b3543c64d7541193494  rust/src/solution/linear_methods/ims_reordering.rs
 src/Solution/NumericalSolution.f90                                        5a1583d6598969097450f4c38143c1f87ed56f9f  src/Solution/NumericalSolution.f90
+src/Solution/ParticleTracker/Domain/CellRectQuad.f90                      91888b031360b3fdbf6c3533148948a503fb3a69  src/Solution/ParticleTracker/Domain/CellRectQuad.f90
+src/Solution/ParticleTracker/Domain/CellUtil.f90                          fdb9f72cfb8ed4c57c29a3c0e8e6841d1f13aec2  src/Solution/ParticleTracker/Domain/CellUtil.f90
 src/Solution/ParticleTracker/Method/ExitSolution.f90                      db906eeb490e858cd156ffd55b13223a0a4a75d1  rust/src/solution/particle_tracker/method/exit_solution.rs
 src/Solution/ParticleTracker/Method/MethodCellPollockQuad.f90             da0ac5d708a6d705603461833d74af74ffabdfca  src/Solution/ParticleTracker/Method/MethodCellPollockQuad.f90
 src/Solution/ParticleTracker/Method/MethodCellTernary.f90                 467c2e26b648eb0ce52917f17366e7c5df4066cd  src/Solution/ParticleTracker/Method/MethodCellTernary.f90
+src/Solution/ParticleTracker/Method/MethodDis.f90                         b2f2cd6947a087d4ff1bcd4c7847b8c450a1404e  src/Solution/ParticleTracker/Method/MethodDis.f90
+src/Solution/ParticleTracker/Method/MethodDisv.f90                        c00d9006259ad2c375b209577cf0c04e4ac0daf8  src/Solution/ParticleTracker/Method/MethodDisv.f90
+src/Solution/ParticleTracker/Method/MethodModel.f90                       c675ec93872e27c7039de343d6d49b11f10f9811  src/Solution/ParticleTracker/Method/MethodModel.f90
 src/Solution/ParticleTracker/Method/MethodSubcellPollock.f90              46edf222e018942b136e31576b5294cfb1a7dfdf  src/Solution/ParticleTracker/Method/MethodSubcellPollock.f90
 src/Solution/ParticleTracker/Method/MethodSubcellTernary.f90              94610d8a106978c0e9be72be4848c7665aa51f03  src/Solution/ParticleTracker/Method/MethodSubcellTernary.f90
 src/Solution/ParticleTracker/Method/TernarySolveUtils.f90                 12997124049ece12418942c1a155a03a4e9968ab  rust/src/solution/particle_tracker/method/ternary_solve_utils.rs

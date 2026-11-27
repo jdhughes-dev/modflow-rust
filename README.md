@@ -623,6 +623,19 @@ neighbor (`method_cell_pollock_quad.rs`) is divided into four rectangular
 subcells, and Rust gives each the flows across its half faces. Which
 subcell or cell face the particle moves to next stays in the Fortran.
 
+The grid methods load each cell from the flow model. Rust adds the
+boundary and intercell flows across each face, removes upward flow
+through a water table that is not a boundary face, and finds the net
+distributed flow (`method_model.rs`). It classifies the corners of a
+vertex grid cell to decide whether the cell is a rectangle, a rectangle
+with refined faces, or a polygon (`method_disv.rs`), and puts a
+rectangular cell in local coordinates with its southwest corner at the
+origin, with the velocity across each face (`method_dis.rs`,
+`domain/cell_util.rs`, `domain/cell_rect_quad.rs`). Rust also maps a
+particle's elevation into the next cell at the same fraction of the
+saturated thickness. Finding the neighbors and the saturation status
+stays in the Fortran.
+
 ## Transport kernels
 
 Advection: `tsp_adv.rs` adds the advection terms and flows of each
