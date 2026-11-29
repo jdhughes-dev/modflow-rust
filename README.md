@@ -602,7 +602,7 @@ gives the travel time to each face and the position at any time
 analytically. Rust finds the face the particle reaches first and returns,
 in order, the positions at the user tracking times it passes and where it
 leaves the subcell, stops at the end of the time step, or terminates. The
-Fortran writes each event to the track output. The particle moves into a
+particle moves into a
 cell's or subcell's local coordinates and back by translation and
 rotation (`utilities/geom_util.rs`); Rust also keeps the combined
 transform, so an event at any level can be reported in model coordinates.
@@ -648,6 +648,13 @@ release schedule (`particle/particle_release_schedule.rs`) merges release
 times closer than the release time tolerance, or than the precision of the
 times themselves, into one. Reading the input, reporting invalid points, and
 storing the particles stay in the Fortran.
+
+Each event selected for the track output is held by Rust
+(`particle/particle_tracks.rs`), in memory or in a scratch file, until the
+time step is solved for the last time, so a step that is retried writes
+nothing. Rust then passes each event once to every file it belongs in, the
+model's and its PRP package's, as a CSV line or a binary record, and the
+Fortran writes it to the open file. The event log stays in the Fortran.
 
 ## Transport kernels
 

@@ -388,7 +388,7 @@ modflow_sources = files(
     upstream_src / 'Solution' / 'ParticleTracker' / 'Particle' / 'ParticleTrackEventBuffer.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Particle' / 'MemoryBuffer.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Particle' / 'ScratchFileBuffer.f90',
-    upstream_src / 'Solution' / 'ParticleTracker' / 'Particle' / 'ParticleTracks.f90',
+    'Solution' / 'ParticleTracker' / 'Particle' / 'ParticleTracks.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Particle' / 'Events' / 'ParticleEvents.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Particle' / 'Events' / 'ParticleEvent.f90',
     upstream_src / 'Solution' / 'ParticleTracker' / 'Particle' / 'Events' / 'ReleaseEvent.f90',
