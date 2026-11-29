@@ -1,6 +1,45 @@
-//! Geometry utilities (GeomUtil.f90); only clamp_bary and skew are ported.
+//! Geometry utilities (GeomUtil.f90); only point_in_polygon, clamp_bary,
+//! and skew are ported.
 
-use crate::utilities::constants::{DHALF, DONE, DTWO};
+use crate::utilities::constants::{DHALF, DONE, DTWO, DZERO};
+
+/// Whether `x` lies between `a` and `b`, inclusive (between).
+fn between(x: f64, a: f64, b: f64) -> bool {
+    (x >= a && x <= b) || (x <= a && x >= b)
+}
+
+/// Whether (x, y) is in the polygon `poly`, counting points on or within
+/// `tol` of an edge (point_in_polygon).
+pub fn point_in_polygon(x: f64, y: f64, poly: &[[f64; 2]], tol: f64) -> bool {
+    let mut inside = false;
+    let [mut xa, mut ya] = poly[poly.len() - 1];
+    for &[xb, yb] in poly {
+        if (x == xa && y == ya) || (x == xb && y == yb) {
+            // on a vertex
+            return true;
+        } else if ya == yb && (y - ya).abs() * (xb - xa).abs() <= tol && between(x, xa, xb) {
+            // on (or within tol of) a horizontal edge
+            return true;
+        } else if between(y, ya, yb) {
+            if (y == ya && yb >= ya) || (y == yb && ya >= yb) {
+                xa = xb;
+                ya = yb;
+                continue;
+            }
+            let c = (xa - x) * (yb - y) - (xb - x) * (ya - y);
+            if c.abs() <= tol {
+                // on (or within tol of) an edge
+                return true;
+            } else if (ya < yb) == (c > DZERO) {
+                // the ray crosses the edge
+                inside = !inside;
+            }
+        }
+        xa = xb;
+        ya = yb;
+    }
+    inside
+}
 
 /// Clamp barycentric coordinates (alpha, beta) to the triangle, at least
 /// `pad` inside each edge; returns (alpha, beta, gamma) (clamp_bary).

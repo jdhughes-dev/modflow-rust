@@ -1,4 +1,5 @@
-//! Math utilities (MathUtil.f90): get_perturbation and the root finders.
+//! Math utilities (MathUtil.f90): get_perturbation, is_close, arange, and
+//! the root finders.
 
 use crate::utilities::constants::{DHALF, DONE, DPREC, DTHREE, DTWO, DZERO};
 use crate::utilities::guarded_div::guarded_div;
@@ -181,6 +182,32 @@ pub fn zero_br(ax: f64, bx: f64, f: &dyn Fn(f64) -> f64, tol: f64) -> f64 {
         fb = f(b);
         rs = (fb * (fc / fc.abs())) > DZERO;
     }
+}
+
+/// Whether `a` and `b` are within `rtol` relative to the larger magnitude
+/// or `atol`, whichever is larger (is_close, symmetric).
+pub fn is_close(a: f64, b: f64, rtol: f64, atol: f64) -> bool {
+    if a == b {
+        return true;
+    }
+    let m = if b.abs() > a.abs() { b.abs() } else { a.abs() };
+    let rt = rtol * m;
+    let tol = if atol > rt { atol } else { rt };
+    (a - b).abs() <= tol
+}
+
+/// Values from `start` by `step` up to but not including `stop`; none if
+/// `step` is not positive (arange).
+pub fn arange(start: f64, stop: f64, step: f64) -> Vec<f64> {
+    if step <= DZERO {
+        return Vec::new();
+    }
+    let n = ((stop - start) / step).ceil() as i64;
+    let mut array = Vec::new();
+    for i in 0..n {
+        array.push(start + step * i as f64);
+    }
+    array
 }
 
 #[cfg(test)]

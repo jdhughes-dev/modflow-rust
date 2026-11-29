@@ -636,6 +636,17 @@ particle's elevation into the next cell at the same fraction of the
 saturated thickness. Finding the neighbors and the saturation status
 stays in the Fortran.
 
+Particles are released by the PRP package (`model/particle_tracking/prt_prp.rs`).
+Rust checks that each release point lies in its cell, within a tolerance
+scaled to the cell's size, and finds the release elevation: the water
+table for a particle draped down to the first active cell, or a fraction
+of the saturated thickness for a local z. It also finds when the particle
+stops, and the release times at a fixed frequency. Each time step, the
+release schedule (`particle/particle_release_schedule.rs`) merges release
+times closer than the release time tolerance, or than the precision of the
+times themselves, into one. Reading the input, reporting invalid points, and
+storing the particles stay in the Fortran.
+
 ## Transport kernels
 
 Advection: `tsp_adv.rs` adds the advection terms and flows of each
