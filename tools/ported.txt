@@ -126,6 +126,7 @@ src/Utilities/BlockParser.f90                                             9a4571
 src/Utilities/Budget.f90                                                  70181f4ed2331c3a9b85749de92570b8d4a839c1  src/Utilities/Budget.f90
 src/Utilities/CompactionUtil.f90                                          f0910eca9720d935b45c1bb572983f1b402cb99b  rust/src/utilities/compaction_util.rs
 src/Utilities/GeomUtil.f90                                                e271766cee7c566184934a1f56ea63cc4f83d658  rust/src/utilities/geom_util.rs
+src/Utilities/GeomUtil.f90                                                e271766cee7c566184934a1f56ea63cc4f83d658  src/Utilities/GeomUtil.f90
 src/Utilities/HGeoUtil.f90                                                780d498d8df54e63f1656ccc0b222db77f2346d4  rust/src/utilities/h_geo_util.rs
 src/Utilities/Idm/LoadContext.f90                                         1a7811506bfe88e7f10b19632e6bc01e3db3303c  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/Idm/ModelPackageInputs.f90                                  9e53a811ee9a70cd3c1e35d4421935da177e06b2  rust/src/utilities/idm/idm_load.rs

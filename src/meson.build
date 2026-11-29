@@ -483,7 +483,7 @@ modflow_sources = files(
     upstream_src / 'Utilities' / 'defmacro.F90',
     upstream_src / 'Utilities' / 'FeatureFlags.f90',
     upstream_src / 'Utilities' / 'ErrorUtil.f90',
-    upstream_src / 'Utilities' / 'GeomUtil.f90',
+    'Utilities' / 'GeomUtil.f90',
     upstream_src / 'Utilities' / 'GridFileReader.f90',
     upstream_src / 'Utilities' / 'HashTable.f90',
     upstream_src / 'Utilities' / 'HeadFileReader.f90',
