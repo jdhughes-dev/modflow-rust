@@ -78,12 +78,18 @@ impl Grid<'_> {
         n
     }
 
-    /// Volume of water in cell n at head x (get_cell_volume).
-    pub fn cell_volume(&self, n: usize, x: f64) -> f64 {
+    /// Volume of water in cell n at head x, or of the full cell without x
+    /// (get_cell_volume).
+    pub fn cell_volume(&self, n: usize, x: Option<f64>) -> f64 {
         let tp = self.top[n];
         let bt = self.bot[n];
-        let sat = s_quadratic_saturation(tp, bt, x, None);
-        let thick = (tp - bt) * sat;
+        let thick = match x {
+            Some(x) => {
+                let sat = s_quadratic_saturation(tp, bt, x, None);
+                (tp - bt) * sat
+            }
+            None => tp - bt,
+        };
         self.area[n] * thick
     }
 

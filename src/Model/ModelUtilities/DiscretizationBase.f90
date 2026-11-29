@@ -55,12 +55,13 @@ module BaseDisModule
       real(c_double), dimension(*), intent(in) :: sat
       integer(c_int) :: nhigh
     end function dis_rs_highest_saturated
-    function dis_rs_cell_volume(args, n, x) result(v) &
+    function dis_rs_cell_volume(args, n, x, ix) result(v) &
       bind(C, name='dis_rs_cell_volume')
       import :: GridArgsType, c_int, c_double
       type(GridArgsType), intent(in) :: args
       integer(c_int), value :: n
       real(c_double), value :: x
+      integer(c_int), value :: ix
       real(c_double) :: v
     end function dis_rs_cell_volume
     subroutine dis_rs_anglex_normal(args, n, m, ihc, ipos, normal) &
@@ -717,16 +718,24 @@ contains
                      terminate=.true.)
   end function get_ncpl
 
-  !> @brief Return volume of cell n based on x value passed.
+  !> @brief Return volume of cell n.
+  !!
+  !! If x is present, return the saturated volume for head x,
+  !! otherwise the full cell volume.
+  !<
   function get_cell_volume(this, n, x)
     ! -- return
     real(DP) :: get_cell_volume
     ! -- dummy
     class(DisBaseType) :: this
     integer(I4B), intent(in) :: n
-    real(DP), intent(in) :: x
+    real(DP), intent(in), optional :: x
     !
-    get_cell_volume = dis_rs_cell_volume(this%rs_args(), n, x)
+    if (present(x)) then
+      get_cell_volume = dis_rs_cell_volume(this%rs_args(), n, x, 1)
+    else
+      get_cell_volume = dis_rs_cell_volume(this%rs_args(), n, DZERO, 0)
+    end if
   end function get_cell_volume
 
   !> @brief Get a 2D array of cell polygon vertices, in

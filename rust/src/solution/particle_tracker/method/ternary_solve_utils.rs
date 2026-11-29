@@ -423,7 +423,7 @@ impl Ternary {
         let texit0 = self.find_exit_bary(isolv, 0, itrifaceenter, alpi, beti, tol);
         let texit1 = self.find_exit_bary(isolv, 1, itrifaceenter, alpi, beti, tol);
         let texit2 = self.find_exit_bary(isolv, 2, itrifaceenter, alpi, beti, tol);
-        let texit = texit0.min(texit1).min(texit2);
+        let mut texit = texit0.min(texit1).min(texit2);
 
         // the exit face is 1-based
         let mut itrifaceexit = -1;
@@ -436,10 +436,39 @@ impl Ternary {
         }
         if texit == f64::MAX {
             itrifaceexit = 0;
+            if let Some((t, iface)) = self.exit_at_vertex(beti) {
+                texit = t;
+                itrifaceexit = iface;
+            }
         }
         TriExit {
             texit,
             itrifaceexit,
+        }
+    }
+
+    /// Exit time and face (1-based) through a vertex when no face finds an
+    /// exit; none if the path approaches a stagnation point
+    /// (exit_at_vertex).
+    fn exit_at_vertex(&self, beti: f64) -> Option<(f64, i32)> {
+        // Roundoff has put the crossing just past a vertex. Beta is
+        // monotone along the path, so if it reaches 0 the particle exits
+        // through face 0 (beta = 0), and if it reaches 1 at vertex 2.
+        let (betsollo, betsolhi, ibettrend) = self.get_bet_soln_limits(beti);
+        if ibettrend < 0 && betsollo < DZERO {
+            let (t, _) = self.get_t_alpt(DZERO);
+            if t <= DZERO {
+                return None;
+            }
+            Some((t, 1))
+        } else if ibettrend > 0 && betsolhi > DONE {
+            let (t, _) = self.get_t_alpt(DONE);
+            if t <= DZERO {
+                return None;
+            }
+            Some((t, 2))
+        } else {
+            None
         }
     }
 }

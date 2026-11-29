@@ -21,6 +21,7 @@ pub unsafe extern "C" fn prt_msp_rs_track(
     y: f64,
     z: f64,
     ttrack: f64,
+    tusertime: f64,
     tmax: f64,
     times: *const f64,
     ntimes: i32,
@@ -30,6 +31,6 @@ pub unsafe extern "C" fn prt_msp_rs_track(
     unsafe {
         let times = values(times, size(ntimes));
         let events = values_mut(events, size(nevents));
-        (*subcell).track(x, y, z, ttrack, tmax, times, events) as i32
+        (*subcell).track(x, y, z, ttrack, tusertime, tmax, times, events) as i32
     }
 }

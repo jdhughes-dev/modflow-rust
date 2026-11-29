@@ -167,7 +167,7 @@ impl Adv<'_> {
                 continue;
             }
             // the division follows the test
-            let cell_volume = g.cell_volume(n, g.top[n]);
+            let cell_volume = g.cell_volume(n, None);
             let mut dt = guarded_div(cell_volume * gwfsat[n] * thetam[n], flowmax, true);
             dt *= ats_percel;
             if dt < dtmax {

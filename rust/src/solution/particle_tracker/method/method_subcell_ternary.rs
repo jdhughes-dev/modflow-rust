@@ -51,6 +51,8 @@ pub struct TriParticle {
     pub y: f64,
     pub z: f64,
     pub ttrack: f64,
+    /// last user tracking time reported
+    pub tusertime: f64,
     /// exit solution tolerance
     pub extol: f64,
     /// subcell face the particle entered through, 0 if none
@@ -102,13 +104,23 @@ pub fn calculate_dt(v1: f64, v2: f64, dx: f64, xl: f64) -> (LinearExit, i32) {
             e.dt = guarded_div(-x, v1, v1 < zrom);
             itopbotexit = -1;
         }
+        if e.dt < DZERO {
+            e.dt = DZERO;
+        }
         e.status = OK_EXIT_CONSTANT;
         return (e, itopbotexit);
     }
 
-    // linear variation; the velocity at the particle
+    // linear variation; the velocity at the particle, exactly the face
+    // velocity on a face
     e.dvdx = dv / dx;
-    e.v = (DONE - xl) * v1 + xl * v2;
+    e.v = if xl <= DZERO {
+        v1
+    } else if xl >= DONE {
+        v2
+    } else {
+        (DONE - xl) * v1 + xl * v2
+    };
 
     // flow into the subcell from both sides
     if v1 >= DZERO && v2 <= DZERO {
@@ -147,7 +159,14 @@ pub fn calculate_dt(v1: f64, v2: f64, dx: f64, xl: f64) -> (LinearExit, i32) {
         }
     }
 
-    e.dt = vr.abs().ln() / e.dvdx;
+    // a particle on the face it moves towards exits immediately
+    if (xl <= DZERO && e.v < DZERO) || (xl >= DONE && e.v > DZERO) {
+        e.dt = DZERO;
+    } else {
+        // max(dt, 0), as in the Fortran
+        let dt = vr.abs().ln() / e.dvdx;
+        e.dt = if dt > DZERO { dt } else { DZERO };
+    }
     e.status = OK_EXIT;
     (e, itopbotexit)
 }
@@ -277,14 +296,16 @@ impl SubcellTri {
         let texit = t0 + dtexit;
 
         // positions at the user tracking times before the exit
+        let mut tusertime = p.tusertime;
         for &t in times {
-            if t < t0 {
+            if t <= tusertime || t < t0 {
                 continue;
             }
             if t > texit || t > tmax {
                 break;
             }
             let [x, y, z] = self.position(&e, t - t0, 0);
+            tusertime = t;
             events[n] = Event {
                 kind: EVENT_USERTIME,
                 face: 0,
@@ -348,6 +369,7 @@ mod tests {
             y,
             z: 0.5,
             ttrack: 0.0,
+            tusertime: -f64::MAX,
             extol: 1.0e-10,
             iboundary: 0,
             iexmeth: 0,

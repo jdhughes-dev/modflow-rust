@@ -20,6 +20,7 @@ pub fn load_cell_flags(polyvert: &[[f64; 2]], ispv180: &mut [bool]) -> CellShape
     let epsang = 1.0e-5;
     let mut num90 = 0;
     let mut num180 = 0;
+    let mut offmid = false;
     for f in ispv180.iter_mut() {
         *f = false;
     }
@@ -49,6 +50,9 @@ pub fn load_cell_flags(polyvert: &[[f64; 2]], ispv180: &mut [bool]) -> CellShape
             if dotprod < DZERO {
                 num180 += 1;
                 ispv180[m - 1] = true;
+                if (s0mag - s2mag).abs() > epsang * (s0mag + s2mag) {
+                    offmid = true;
+                }
             }
         } else if cosang.abs() < epsang {
             num90 += 1;
@@ -56,12 +60,21 @@ pub fn load_cell_flags(polyvert: &[[f64; 2]], ispv180: &mut [bool]) -> CellShape
     }
     ispv180[npolyverts] = ispv180[0];
 
+    // a quad cell's sides are each whole or divided once at the midpoint
+    let mut adjacent180 = false;
+    for m in 0..npolyverts {
+        if ispv180[m] && ispv180[m + 1] {
+            adjacent180 = true;
+        }
+    }
     if num90 != 4 {
         CellShape::Polygon
     } else if num180 == 0 {
         CellShape::Rect
-    } else {
+    } else if !offmid && !adjacent180 {
         CellShape::Quad
+    } else {
+        CellShape::Polygon
     }
 }
 
@@ -87,6 +100,29 @@ mod tests {
         let mut f = [false; 6];
         assert_eq!(load_cell_flags(&refined, &mut f), CellShape::Quad);
         assert_eq!(f, [false, false, false, true, false, false]);
+
+        // a side divided off its midpoint, or twice, is not quad-refined
+        let offmid = [
+            [0.0, 0.0],
+            [0.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 0.25],
+            [1.0, 0.0],
+            [0.0, 0.0],
+        ];
+        let mut f = [false; 6];
+        assert_eq!(load_cell_flags(&offmid, &mut f), CellShape::Polygon);
+        let twice = [
+            [0.0, 0.0],
+            [0.0, 1.0],
+            [1.0, 1.0],
+            [1.0, 2.0 / 3.0],
+            [1.0, 1.0 / 3.0],
+            [1.0, 0.0],
+            [0.0, 0.0],
+        ];
+        let mut f = [false; 7];
+        assert_eq!(load_cell_flags(&twice, &mut f), CellShape::Polygon);
 
         let triangle = [[0.0, 0.0], [0.0, 1.0], [1.0, 0.0], [0.0, 0.0]];
         let mut f = [false; 4];

@@ -113,9 +113,10 @@ pub unsafe extern "C" fn dis_rs_highest_saturated(
     }
 }
 
-/// Volume of water in cell n at head x.
+/// Volume of water in cell n at head x, or of the full cell if `ix` is 0.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn dis_rs_cell_volume(args: *const GridArgs, n: i32, x: f64) -> f64 {
+pub unsafe extern "C" fn dis_rs_cell_volume(args: *const GridArgs, n: i32, x: f64, ix: i32) -> f64 {
+    let x = if ix != 0 { Some(x) } else { None };
     unsafe { grid(&*args).cell_volume(cell(n), x) }
 }
 

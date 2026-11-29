@@ -83,12 +83,22 @@ pub fn calculate_dt(v1: f64, v2: f64, dx: f64, xl: f64) -> (i32, f64, f64, f64) 
         if v1 < zrom {
             dt = guarded_div(-x, v1, v1 < zrom);
         }
+        if dt < DZERO {
+            dt = DZERO;
+        }
         return (OK_EXIT_CONSTANT, v1, DZERO, dt);
     }
 
-    // linear variation; the velocity at the particle
+    // linear variation; the velocity at the particle, exactly the face
+    // velocity on a face
     let dvdx = dv / dx;
-    let mut v = (DONE - xl) * v1 + xl * v2;
+    let mut v = if xl <= DZERO {
+        v1
+    } else if xl >= DONE {
+        v2
+    } else {
+        (DONE - xl) * v1 + xl * v2
+    };
 
     // flow into the subcell from both sides
     if v1 >= DZERO && v2 <= DZERO {
@@ -127,7 +137,14 @@ pub fn calculate_dt(v1: f64, v2: f64, dx: f64, xl: f64) -> (i32, f64, f64, f64) 
         return (NO_EXIT_STATIONARY, DZERO, DZERO, dt);
     }
 
-    dt = vr.ln() / dvdx;
+    // a particle on the face it moves towards exits immediately
+    if (xl <= DZERO && v < DZERO) || (xl >= DONE && v > DZERO) {
+        dt = DZERO;
+    } else {
+        // max(dt, 0), as in the Fortran
+        dt = vr.ln() / dvdx;
+        dt = if dt > DZERO { dt } else { DZERO };
+    }
     (OK_EXIT, v, dvdx, dt)
 }
 
@@ -221,7 +238,7 @@ impl SubcellRect {
 
     /// Track a particle at (x, y, z) and time `ttrack` until it leaves the
     /// subcell or `tmax`, passing the user tracking `times` (in increasing
-    /// order); the events are written to `events` in the order they occur
+    /// order) after `tusertime`, the last one reported; the events are written to `events` in the order they occur
     /// and their number returned (track_subcell).
     #[allow(clippy::too_many_arguments)]
     pub fn track(
@@ -230,11 +247,13 @@ impl SubcellRect {
         y: f64,
         z: f64,
         ttrack: f64,
+        tusertime: f64,
         tmax: f64,
         times: &[f64],
         events: &mut [Event],
     ) -> usize {
         let t0 = ttrack;
+        let mut tusertime = tusertime;
         let mut ttrack = ttrack;
         let mut n = 0;
         let (x0, y0, z0) = (x / self.dx, y / self.dy, z / self.dz);
@@ -262,7 +281,7 @@ impl SubcellRect {
 
         // positions at the user tracking times before the exit
         for &t in times {
-            if t < ttrack {
+            if t <= tusertime || t < ttrack {
                 continue;
             }
             if t > texit || t > tmax {
@@ -270,6 +289,7 @@ impl SubcellRect {
             }
             let [xn, yn, zn] = self.position(&exits, t - t0, x0, y0, z0);
             ttrack = t;
+            tusertime = t;
             events[n] = Event {
                 kind: EVENT_USERTIME,
                 face: 0,
@@ -368,7 +388,16 @@ mod tests {
     fn particle_passes_a_user_time_and_exits_the_high_x_face() {
         let s = subcell(0.5, 0.5);
         let mut events = [Event::default(); 3];
-        let n = s.track(0.0, 0.5, 0.5, 0.0, 10.0, &[2.0, 5.0], &mut events);
+        let n = s.track(
+            0.0,
+            0.5,
+            0.5,
+            0.0,
+            -f64::MAX,
+            10.0,
+            &[2.0, 5.0],
+            &mut events,
+        );
         assert_eq!(n, 2);
         assert_eq!(
             (events[0].kind, events[0].x, events[0].t),
@@ -382,7 +411,10 @@ mod tests {
     fn time_step_ends_before_the_exit() {
         let s = subcell(0.5, 0.5);
         let mut events = [Event::default(); 1];
-        assert_eq!(s.track(0.0, 0.5, 0.5, 0.0, 1.0, &[], &mut events), 1);
+        assert_eq!(
+            s.track(0.0, 0.5, 0.5, 0.0, -f64::MAX, 1.0, &[], &mut events),
+            1
+        );
         assert_eq!(
             (events[0].kind, events[0].x, events[0].t),
             (EVENT_TIMESTEP, 0.5, 1.0)
@@ -393,7 +425,10 @@ mod tests {
     fn stagnant_subcell_terminates() {
         let s = subcell(0.0, 0.0);
         let mut events = [Event::default(); 1];
-        assert_eq!(s.track(1.0, 0.5, 0.5, 3.0, 10.0, &[], &mut events), 1);
+        assert_eq!(
+            s.track(1.0, 0.5, 0.5, 3.0, -f64::MAX, 10.0, &[], &mut events),
+            1
+        );
         assert_eq!((events[0].kind, events[0].t), (EVENT_TERMINATE, 3.0));
     }
 }

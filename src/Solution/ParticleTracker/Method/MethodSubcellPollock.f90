@@ -36,12 +36,12 @@ module MethodSubcellPollockModule
   end type SubcellEventType
 
   interface
-    function prt_msp_rs_track(subcell, x, y, z, ttrack, tmax, times, ntimes, &
-                              events, nevents) result(n) &
+    function prt_msp_rs_track(subcell, x, y, z, ttrack, tusertime, tmax, &
+                              times, ntimes, events, nevents) result(n) &
       bind(C, name='prt_msp_rs_track')
       import :: SubcellRectArgsType, SubcellEventType, c_int, c_double
       type(SubcellRectArgsType), intent(in) :: subcell
-      real(c_double), value :: x, y, z, ttrack, tmax
+      real(c_double), value :: x, y, z, ttrack, tusertime, tmax
       real(c_double), dimension(*), intent(in) :: times
       integer(c_int), value :: ntimes
       type(SubcellEventType), dimension(*), intent(inout) :: events
@@ -172,7 +172,7 @@ contains
 
     ! Track the particle across the subcell and fire the events in order
     nsteps = prt_msp_rs_track(a, particle%x, particle%y, particle%z, &
-                              particle%ttrack, tmax, &
+                              particle%ttrack, particle%tusertime, tmax, &
                               this%tracktimes%times(i0:), ntimes, &
                               this%steps, size(this%steps))
     do i = 1, nsteps

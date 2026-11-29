@@ -33,7 +33,7 @@ module MethodSubcellTernaryModule
 
   !> @brief Particle state at the start of a track
   type, bind(C) :: TriParticleArgsType
-    real(c_double) :: x, y, z, ttrack, extol
+    real(c_double) :: x, y, z, ttrack, tusertime, extol
     integer(c_int) :: iboundary, iexmeth
   end type TriParticleArgsType
 
@@ -139,6 +139,7 @@ contains
     p%y = particle%y
     p%z = particle%z
     p%ttrack = particle%ttrack
+    p%tusertime = particle%tusertime
     p%extol = particle%extol
     p%iboundary = particle%iboundary(LEVEL_SUBFEATURE)
     p%iexmeth = particle%iexmeth
