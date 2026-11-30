@@ -158,8 +158,8 @@ against `bin/`.
    outer iteration loop calls the models and stays Fortran until step 6.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
    Done: the time discretization and adaptive time stepping, the tables
-   of the list file and CSV output, and the summary of flows of the
-   advanced package budget objects (see below).
+   of the list file and CSV output, the summary of flows of the advanced
+   package budget objects, and output control (see below).
    The run loop calls the models, exchanges, and solutions, so it moves
    once they do.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -822,6 +822,17 @@ difference that the summary of flows table reports; the rates in and out
 of each term come from the budget's rate accumulator. The budget terms
 stay Fortran arrays, which the packages fill and read directly, and
 reading and saving them in budget files stays in Fortran with the units.
+
+Output control: `rust/src/utilities/output_control/print_save_manager.rs`
+holds the steps each output variable is printed and saved at, read from
+the PRINT and SAVE settings of the OC period block and logged to the list
+file (`time_step_select.rs` parses the ALL, FIRST, LAST, FREQUENCY, and
+STEPS settings), and decides at each step whether to print and where to
+save, with the overrides a package can give. `output_control.rs` adds the
+printing forced at the end of a period and after a failed step. The
+Fortran keeps the variables, the save files it opens, the print formats,
+and the array writers, and holds a Rust manager in each print/save
+manager. `TimeStepSelect.f90` stays for the particle release schedule.
 
 ## Notes
 

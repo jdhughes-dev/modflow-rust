@@ -28,6 +28,47 @@ pub fn parse_line(line: &[u8]) -> Vec<String> {
     Tokens::new(&s).map(str::to_string).collect()
 }
 
+/// The next word of `line` from the 1-based column `icol`, as its 1-based
+/// first and last columns, and `icol` moved past it (URWORD). The last
+/// character of the line is taken as a blank; words are separated by
+/// blanks, commas, and tabs, and a word in quotes keeps its blanks.
+pub fn urword(line: &[u8], icol: &mut usize) -> Option<(usize, usize)> {
+    let is_sep = |c: u8| c == b' ' || c == b',' || c == b'\t';
+    let linlen = line.len().saturating_sub(1);
+    if *icol < 1 || *icol > linlen {
+        return None;
+    }
+    let Some(mut i) = (*icol..=linlen).find(|&k| !is_sep(line[k - 1])) else {
+        *icol = linlen + 1;
+        return None;
+    };
+    let c = line[i - 1];
+    let j = if c == b'"' || c == b'\'' {
+        i += 1;
+        (i..=linlen).find(|&k| line[k - 1] == c)
+    } else {
+        (i..=linlen).find(|&k| is_sep(line[k - 1]))
+    }
+    .unwrap_or(linlen + 1);
+    *icol = j + 1;
+    if j - 1 < i {
+        return None;
+    }
+    Some((i, j - 1))
+}
+
+/// The next word of `line` read as an integer, or 0 at the end of the line
+/// or if it is not one (URWORD with an integer and no error report).
+pub fn urword_int(line: &[u8], icol: &mut usize) -> i32 {
+    match urword(line, icol) {
+        Some((i, j)) => std::str::from_utf8(&line[i - 1..j])
+            .ok()
+            .and_then(|t| t.trim().parse::<i32>().ok())
+            .unwrap_or(0),
+        None => 0,
+    }
+}
+
 /// Write `w` into `line` in a field of `ilen` characters at the 1-based
 /// column `icol`, aligned by `alignment`, followed by `sep` if given, and
 /// advance `icol` past the field and separator (UWWORD). Reals are written
@@ -119,5 +160,11 @@ mod tests {
         assert_eq!(word(Word::Real(-1.5), 15, TABRIGHT), "     -1.5000000|");
         assert_eq!(parse_line(b"rate 'a b',c "), ["rate", "a b", "c"]);
         assert_eq!(parse_line(b"rate"), ["rat"]);
+        let line = b" print 'a b' 7x,";
+        let mut icol = 1;
+        assert_eq!(urword(line, &mut icol), Some((2, 6)));
+        assert_eq!(urword(line, &mut icol), Some((9, 11)));
+        assert_eq!(urword_int(line, &mut icol), 0);
+        assert_eq!(urword(line, &mut icol), None);
     }
 }
