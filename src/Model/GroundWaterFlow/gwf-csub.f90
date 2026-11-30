@@ -123,6 +123,15 @@ module GwfCsubModule
     type(c_ptr) :: nodelistsig0 = c_null_ptr, sig0 = c_null_ptr
   end type CsubArgsType
 
+  !> @brief Budget arrays of a GwfCsubType passed to Rust
+  type, bind(C) :: CsubBudgetArgsType
+    type(c_ptr) :: cg_stor = c_null_ptr, cell_wcstor = c_null_ptr, &
+                   cell_thick = c_null_ptr, storagee = c_null_ptr, &
+                   storagei = c_null_ptr, tcompe = c_null_ptr, &
+                   tcompi = c_null_ptr, dbflowtop = c_null_ptr, &
+                   dbflowbot = c_null_ptr
+  end type CsubBudgetArgsType
+
   ! CSUB type
   type, extends(NumericalPackageType) :: GwfCsubType
     ! -- characters scalars
@@ -396,6 +405,7 @@ module GwfCsubModule
     procedure, private :: csub_print_packagedata
     procedure, private :: csub_calc_sat
     procedure, private :: csub_args
+    procedure, private :: csub_budget_args
     procedure, private :: csub_calc_interbed_thickness
     !> @brief Calculate the flow from delay interbed top or bottom
     !!
@@ -750,6 +760,26 @@ module GwfCsubModule
       integer(c_int), value :: ib
       real(c_double), intent(out) :: hcof, rhs
     end subroutine csub_rs_delay_fc
+    subroutine csub_rs_cq(a, g, b, hnew, hold, gwfiss, isuppress_output, &
+                          flowja, nja) bind(C, name='csub_rs_cq')
+      import :: CsubArgsType, GridArgsType, CsubBudgetArgsType, c_int, &
+        c_double
+      type(CsubArgsType), intent(in) :: a
+      type(GridArgsType), intent(in) :: g
+      type(CsubBudgetArgsType), intent(in) :: b
+      real(c_double), dimension(*), intent(in) :: hnew, hold
+      integer(c_int), value :: gwfiss, isuppress_output
+      real(c_double), dimension(*), intent(inout) :: flowja
+      integer(c_int), value :: nja
+    end subroutine csub_rs_cq
+    subroutine csub_rs_cc(a, g, hnew, dmax, loc) bind(C, name='csub_rs_cc')
+      import :: CsubArgsType, GridArgsType, c_int, c_double
+      type(CsubArgsType), intent(in) :: a
+      type(GridArgsType), intent(in) :: g
+      real(c_double), dimension(*), intent(in) :: hnew
+      real(c_double), dimension(2), intent(inout) :: dmax
+      integer(c_int), dimension(2), intent(inout) :: loc
+    end subroutine csub_rs_cc
   end interface
 
   interface
@@ -1933,6 +1963,29 @@ contains
       if (associated(this%sig0)) a%sig0 = c_loc(this%sig0)
     end if
   end function csub_args
+
+  !> @brief Budget arrays of the package for Rust
+  !<
+  function csub_budget_args(this) result(b)
+    ! -- dummy variables
+    class(GwfCsubType) :: this
+    ! -- return
+    type(CsubBudgetArgsType) :: b
+    !
+    if (associated(this%cg_stor)) b%cg_stor = c_loc(this%cg_stor)
+    if (associated(this%cell_wcstor)) b%cell_wcstor = c_loc(this%cell_wcstor)
+    if (associated(this%cell_thick)) b%cell_thick = c_loc(this%cell_thick)
+    if (this%ninterbeds > 0) then
+      if (associated(this%storagee)) b%storagee = c_loc(this%storagee)
+      if (associated(this%storagei)) b%storagei = c_loc(this%storagei)
+      if (associated(this%tcompe)) b%tcompe = c_loc(this%tcompe)
+      if (associated(this%tcompi)) b%tcompi = c_loc(this%tcompi)
+    end if
+    if (this%ndelaybeds > 0) then
+      if (associated(this%dbflowtop)) b%dbflowtop = c_loc(this%dbflowtop)
+      if (associated(this%dbflowbot)) b%dbflowbot = c_loc(this%dbflowbot)
+    end if
+  end function csub_budget_args
 
   !> @brief Store an error reported by the Rust kernels
   !!

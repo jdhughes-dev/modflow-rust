@@ -238,7 +238,7 @@ modflow_sources = files(
     'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-coarse.f90',
     'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-nodelay.f90',
     'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-delay.f90',
-    upstream_src / 'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-budget.f90',
+    'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-budget.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-output.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-obs.f90',
     'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-lak-implicit.f90',

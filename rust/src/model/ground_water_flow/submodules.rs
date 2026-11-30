@@ -1,6 +1,7 @@
 //! Procedures of GroundWaterFlow types kept in Fortran submodules
 //! (modflow6/src/Model/GroundWaterFlow/submodules).
 
+pub mod gwf_csub_budget;
 pub mod gwf_csub_coarse;
 pub mod gwf_csub_delay;
 pub mod gwf_csub_nodelay;

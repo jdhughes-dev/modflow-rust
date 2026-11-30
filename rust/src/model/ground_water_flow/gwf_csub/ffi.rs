@@ -15,6 +15,7 @@
 use std::ffi::c_void;
 
 use super::{Csub, CsubError};
+use crate::model::ground_water_flow::submodules::gwf_csub_budget::CsubBudget;
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, cell, grid, size};
 
@@ -50,8 +51,8 @@ pub struct CsubArgs {
     cg_gs: *mut f64,
     cg_es: *mut f64,
     cg_es0: *mut f64,
-    cg_comp: *const f64,
-    cg_tcomp: *const f64,
+    cg_comp: *mut f64,
+    cg_tcomp: *mut f64,
     cg_ske: *mut f64,
     cg_sk: *mut f64,
     cg_thickini: *const f64,
@@ -71,7 +72,7 @@ pub struct CsubArgs {
     rnb: *const f64,
     kv: *const f64,
     comp: *mut f64,
-    tcomp: *const f64,
+    tcomp: *mut f64,
     ske: *mut f64,
     sk: *mut f64,
     thickini: *const f64,
@@ -98,7 +99,7 @@ pub struct CsubArgs {
     dbtheta: *mut f64,
     dbtheta0: *const f64,
     dbcomp: *mut f64,
-    dbtcomp: *const f64,
+    dbtcomp: *mut f64,
     dbal: *mut f64,
     dbad: *mut f64,
     dbau: *mut f64,
@@ -147,8 +148,8 @@ unsafe fn csub<'a>(a: &'a CsubArgs, g: &'a GridArgs) -> Csub<'a> {
             cg_gs: values_mut(a.cg_gs, nodes),
             cg_es: values_mut(a.cg_es, nodes),
             cg_es0: values_mut(a.cg_es0, nodes),
-            cg_comp: values(a.cg_comp, nodes),
-            cg_tcomp: values(a.cg_tcomp, nodes),
+            cg_comp: values_mut(a.cg_comp, nodes),
+            cg_tcomp: values_mut(a.cg_tcomp, nodes),
             cg_ske: values_mut(a.cg_ske, nodes),
             cg_sk: values_mut(a.cg_sk, nodes),
             cg_thickini: values(a.cg_thickini, nodes),
@@ -168,7 +169,7 @@ unsafe fn csub<'a>(a: &'a CsubArgs, g: &'a GridArgs) -> Csub<'a> {
             rnb: values(a.rnb, nib),
             kv: values(a.kv, nib),
             comp: values_mut(a.comp, nib),
-            tcomp: values(a.tcomp, nib),
+            tcomp: values_mut(a.tcomp, nib),
             ske: values_mut(a.ske, nib),
             sk: values_mut(a.sk, nib),
             thickini: values(a.thickini, nib),
@@ -195,7 +196,7 @@ unsafe fn csub<'a>(a: &'a CsubArgs, g: &'a GridArgs) -> Csub<'a> {
             dbtheta: values_mut(a.dbtheta, ndbc),
             dbtheta0: values(a.dbtheta0, ndbc),
             dbcomp: values_mut(a.dbcomp, ndbc),
-            dbtcomp: values(a.dbtcomp, ndbc),
+            dbtcomp: values_mut(a.dbtcomp, ndbc),
             dbal: values_mut(a.dbal, ndc),
             dbad: values_mut(a.dbad, ndc),
             dbau: values_mut(a.dbau, ndc),
@@ -468,4 +469,83 @@ pub unsafe extern "C" fn csub_rs_delay_fc(
     rhs: *mut f64,
 ) {
     unsafe { put2(hcof, rhs, csub(a, g).delay_fc(cell(ib))) }
+}
+
+/// Budget arrays (see `CsubBudget`): `cg_stor`, `cell_wcstor`, and
+/// `cell_thick` hold `nodes` values, `storagee` to `tcompi` `ninterbeds`,
+/// and the delay interbed flows `ndelaybeds`.
+#[repr(C)]
+pub struct CsubBudgetArgs {
+    cg_stor: *mut f64,
+    cell_wcstor: *mut f64,
+    cell_thick: *mut f64,
+    storagee: *mut f64,
+    storagei: *mut f64,
+    tcompe: *mut f64,
+    tcompi: *mut f64,
+    dbflowtop: *mut f64,
+    dbflowbot: *mut f64,
+}
+
+/// Storage and compaction rates (see `Csub::csub_cq`); `hnew` and `hold`
+/// hold `nodes` values and `flowja` `nja`.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn csub_rs_cq(
+    a: &CsubArgs,
+    g: &GridArgs,
+    bud: &CsubBudgetArgs,
+    hnew: *const f64,
+    hold: *const f64,
+    gwfiss: i32,
+    isuppress_output: i32,
+    flowja: *mut f64,
+    nja: i32,
+) {
+    unsafe {
+        let nodes = size(a.nodes);
+        let nib = size(a.ninterbeds);
+        let ndb = size(a.ndelaybeds);
+        let mut c = csub(a, g);
+        let mut b = CsubBudget {
+            cg_stor: values_mut(bud.cg_stor, nodes),
+            cell_wcstor: values_mut(bud.cell_wcstor, nodes),
+            cell_thick: values_mut(bud.cell_thick, nodes),
+            storagee: values_mut(bud.storagee, nib),
+            storagei: values_mut(bud.storagei, nib),
+            tcompe: values_mut(bud.tcompe, nib),
+            tcompi: values_mut(bud.tcompi, nib),
+            dbflowtop: values_mut(bud.dbflowtop, ndb),
+            dbflowbot: values_mut(bud.dbflowbot, ndb),
+        };
+        c.csub_cq(
+            &mut b,
+            values(hnew, nodes),
+            values(hold, nodes),
+            gwfiss,
+            isuppress_output != 0,
+            values_mut(flowja, size(nja)),
+        );
+    }
+}
+
+/// Largest delay interbed head change and storage difference, and their
+/// interbeds (see `Csub::csub_cc_changes`).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn csub_rs_cc(
+    a: &CsubArgs,
+    g: &GridArgs,
+    hnew: *const f64,
+    dmax: *mut f64,
+    loc: *mut i32,
+) {
+    unsafe {
+        let d = csub(a, g).csub_cc_changes(values(hnew, size(a.nodes)));
+        let dmax = values_mut(dmax, 2);
+        let loc = values_mut(loc, 2);
+        for k in 0..2 {
+            dmax[k] = d[k].0;
+            loc[k] = d[k].1;
+        }
+    }
 }

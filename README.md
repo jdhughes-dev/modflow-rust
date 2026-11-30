@@ -129,8 +129,9 @@ against `bin/`.
    also use), the CHD, WEL, DRN, RIV, GHB, RCH, and EVT terms and flows,
    the budget table and output control decisions, HFB, BUY, VSC, the
    water mover, the UZF unsaturated-zone cells, the SFR reaches, the
-   LAK stage solution, the MAW wells, the CSUB stresses and storage, the
-   TVK and TVS property changes, the ghost-node correction, and the
+   LAK stage solution, the MAW wells, the CSUB stresses, storage, and
+   budget rates, the TVK and TVS property changes, the ghost-node
+   correction, and the
    GWF-GWF exchange terms (see below).
    The transport kernels GWT and GWE share follow (see Transport kernels);
    done: advection, source and sink mixing, GWT dispersion and GWE
@@ -438,11 +439,14 @@ effective stresses, the initial preconsolidation stresses and storage
 coefficients, the coarse-grained, no-delay, and water compressibility
 storage terms, compaction and the update of thickness and porosity, and
 the delay interbeds (stresses, storage, and the head solution with the
-tridiagonal solve of `linear_algebra_utils.rs`). The compaction relations
-are in `compaction_util.rs`. The Fortran keeps input, the assembly of the
-terms into the matrix, the convergence check, the budget, output, and
-observations, and replaces the stress, coarse, nodelay, and delay
-submodules with wrappers. Thickness and porosity arrays that are not
+tridiagonal solve of `linear_algebra_utils.rs`). `gwf_csub_budget.rs`
+holds the storage and compaction rates of each step, with the compaction
+totals and the flows across the top and bottom of each delay interbed, and
+the delay interbed changes the convergence check compares. The compaction
+relations are in `compaction_util.rs`. The Fortran keeps input, the
+assembly of the terms into the matrix, the convergence check tolerances and
+report, the budget tables, output, and observations, and replaces the
+stress, coarse, nodelay, delay, and budget submodules with wrappers. Thickness and porosity arrays that are not
 updated alias their initial arrays in Fortran and are passed to Rust as
 null. Errors found in Rust (a compacted thickness or porosity at or below
 zero, a negative storage factor) are stored through a callback that holds
