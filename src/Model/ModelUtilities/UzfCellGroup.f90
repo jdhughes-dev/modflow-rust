@@ -24,7 +24,7 @@ module UzfCellGroupModule
 
   implicit none
   private
-  public :: UzfCellGroupType
+  public :: UzfCellGroupType, UzfCellArgsType
 
   !> @brief Snapshot of one cell's wave train
   !!

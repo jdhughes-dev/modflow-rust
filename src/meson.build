@@ -229,7 +229,7 @@ modflow_sources = files(
     'Model' / 'GroundWaterFlow' / 'TvBase.f90',
     'Model' / 'GroundWaterFlow' / 'gwf-tvk.f90',
     'Model' / 'GroundWaterFlow' / 'gwf-tvs.f90',
-    upstream_src / 'Model' / 'GroundWaterFlow' / 'gwf-uzf.f90',
+    'Model' / 'GroundWaterFlow' / 'gwf-uzf.f90',
     'Model' / 'GroundWaterFlow' / 'gwf-vsc.f90',
     'Model' / 'GroundWaterFlow' / 'gwf-wel.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-memory.f90',

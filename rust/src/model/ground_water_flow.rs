@@ -18,6 +18,7 @@ pub mod gwf_sfr;
 pub mod gwf_sto;
 pub mod gwf_tvk;
 pub mod gwf_tvs;
+pub mod gwf_uzf;
 pub mod gwf_vsc;
 pub mod gwf_wel;
 pub mod submodules;

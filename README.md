@@ -397,9 +397,15 @@ water table or the cell below. The kinematic-wave routing is in
 zone and the water table in `submodules/uzf_et.rs` and `uzf_et_util.rs`,
 as in the Fortran submodules. Waves keep their 1-based numbers, and the
 wave arrays the column-major layout of the Fortran. The Fortran cell group
-keeps its arrays in the memory manager and passes them on each call; the
-UZF package itself (input, the loop over cells, the convergence check, the
-budget, and observations) stays in Fortran.
+keeps its arrays in the memory manager and passes them on each call.
+The package (`gwf_uzf.rs`) solves the cells in order, so water passed to
+a cell below reaches it in the same pass, and sets each cell's terms in
+the groundwater equation, its recharge, rejected infiltration, and
+discharge, the water it offers the mover, and its change in storage. It
+also splits rejected infiltration and discharge between the mover and
+the rest in proportion, and finds the largest changes the convergence
+check compares. Input, the matrix fill, the budget, and observations stay
+in Fortran.
 
 SFR: `gwf_sfr.rs` solves each stream reach for the head in its cell:
 inflow from upstream reaches, rain, evaporation, and runoff, leakage to
