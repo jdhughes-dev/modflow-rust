@@ -7,7 +7,7 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{CellMass, mass_budget};
+use super::{CellMass, mass_budget, max_time, release_action, timed_out};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
 
@@ -54,4 +54,38 @@ pub unsafe extern "C" fn prt_rs_mass_budget(a: *const MassBudgetArgs) {
             },
         );
     }
+}
+
+/// What to do with a particle on release (see `release_action`).
+#[unsafe(no_mangle)]
+pub extern "C" fn prt_rs_release_action(
+    istatus: i32,
+    trelease: f64,
+    tstop: f64,
+    totimc: f64,
+) -> i32 {
+    release_action(istatus, trelease, tstop, totimc)
+}
+
+/// Time to track a particle to (see `max_time`).
+#[unsafe(no_mangle)]
+pub extern "C" fn prt_rs_max_time(
+    endofsimulation: i32,
+    extend: i32,
+    tstop: f64,
+    totimc: f64,
+    delt: f64,
+) -> f64 {
+    max_time(endofsimulation != 0, extend != 0, tstop, totimc, delt)
+}
+
+/// 1 if a particle timed out (see `timed_out`).
+#[unsafe(no_mangle)]
+pub extern "C" fn prt_rs_timed_out(
+    istatus: i32,
+    ttrack: f64,
+    tstop: f64,
+    endofsimulation: i32,
+) -> i32 {
+    timed_out(istatus, ttrack, tstop, endofsimulation != 0) as i32
 }

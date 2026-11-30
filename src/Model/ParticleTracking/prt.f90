@@ -58,6 +58,31 @@ module PrtModule
       import :: MassBudgetArgsType
       type(MassBudgetArgsType), intent(in) :: a
     end subroutine prt_rs_mass_budget
+
+    function prt_rs_release_action(istatus, trelease, tstop, totimc) &
+      result(iaction) bind(C, name='prt_rs_release_action')
+      import :: c_int, c_double
+      integer(c_int), value :: istatus
+      real(c_double), value :: trelease, tstop, totimc
+      integer(c_int) :: iaction
+    end function prt_rs_release_action
+
+    function prt_rs_max_time(iend, iextend, tstop, totimc, delt) &
+      result(tmax) bind(C, name='prt_rs_max_time')
+      import :: c_int, c_double
+      integer(c_int), value :: iend, iextend
+      real(c_double), value :: tstop, totimc, delt
+      real(c_double) :: tmax
+    end function prt_rs_max_time
+
+    function prt_rs_timed_out(istatus, ttrack, tstop, iend) &
+      result(itimeout) bind(C, name='prt_rs_timed_out')
+      import :: c_int, c_double
+      integer(c_int), value :: istatus
+      real(c_double), value :: ttrack, tstop
+      integer(c_int), value :: iend
+      integer(c_int) :: itimeout
+    end function prt_rs_timed_out
   end interface
 
   !> @brief Particle tracking (PRT) model
@@ -1082,11 +1107,15 @@ contains
     type(ParticleType), pointer :: particle
     real(DP) :: tmax
     integer(I4B) :: iprp
+    integer(I4B) :: iend, iextend
 
     ! Skip tracking during Picard iterations: PRT doesn't affect the flow
     ! solution, so tracking is only needed once on the final output rerun
     ! (or on the single call when mxiter=1, which also has isuppress_output=0).
     if (isuppress_output /= 0) return
+
+    iend = 0
+    if (endofsimulation) iend = 1
 
     ! A single particle is reused in the tracking loops
     ! to avoid allocating and deallocating it each time.
@@ -1114,35 +1143,33 @@ contains
             call packobj%particles_staging%put(particle, np)
           end if
           if (particle%istatus > ACTIVE) cycle ! Skip terminated particles
-          if (particle%istatus == 0) then
-            if (particle%trelease >= totimc) then
-              if (particle%trelease > particle%tstop) then
-                ! The package's stop time is earlier than the release time.
-                ! Terminate it permanently unreleased and show a warning.
-                write (warnmsg, '(a,g0,a,g0,a,g0,a)') &
-                  'Particle release point ', particle%irpt, ' has &
-                  &release time ', particle%trelease, ' after package &
-                  &stop time ', particle%tstop, '; particle will not &
-                  &be released.'
-                call store_warning(warnmsg)
-                call this%method%terminate(particle, status=TERM_UNRELEASED)
-              else
-                ! The particle was released this time step; emit a
-                ! release event.
-                call this%method%release(particle)
-              end if
-            end if
-          end if
+          select case (prt_rs_release_action(particle%istatus, &
+                                             particle%trelease, &
+                                             particle%tstop, totimc))
+          case (2)
+            ! The package's stop time is earlier than the release time.
+            ! Terminate it permanently unreleased and show a warning.
+            write (warnmsg, '(a,g0,a,g0,a,g0,a)') &
+              'Particle release point ', particle%irpt, ' has &
+              &release time ', particle%trelease, ' after package &
+              &stop time ', particle%tstop, '; particle will not &
+              &be released.'
+            call store_warning(warnmsg)
+            call this%method%terminate(particle, status=TERM_UNRELEASED)
+          case (1)
+            ! The particle was released this time step; emit a
+            ! release event.
+            call this%method%release(particle)
+          end select
           if (particle%istatus <= ACTIVE) then
             ! Maximum time is the end of the time step or the particle
             ! stop time, whichever comes first, unless it's the final
             ! time step and the extend option is on, in which case
             ! it's just the particle stop time.
-            if (endofsimulation .and. particle%extend) then
-              tmax = particle%tstop
-            else
-              tmax = min(totimc + delt, particle%tstop)
-            end if
+            iextend = 0
+            if (particle%extend) iextend = 1
+            tmax = prt_rs_max_time(iend, iextend, particle%tstop, totimc, &
+                                   delt)
             ! tmax should never be less than the particle's current
             ! tracked time: ttrack can't get ahead of totimc, the
             ! smaller of the two terms tmax is drawn from, and a
@@ -1165,8 +1192,8 @@ contains
             ! method because the method just receives the
             ! maximum time with no context on what it is.
             ! TODO maybe think about changing that?
-            if (particle%istatus <= ACTIVE .and. &
-                (particle%ttrack == particle%tstop .or. endofsimulation)) &
+            if (prt_rs_timed_out(particle%istatus, particle%ttrack, &
+                                 particle%tstop, iend) /= 0) &
               call this%method%terminate(particle, status=TERM_TIMEOUT)
           end if
           ! Return the particle to the staging store

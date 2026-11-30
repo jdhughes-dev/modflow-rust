@@ -147,7 +147,8 @@ against `bin/`.
    The particle tracking kernels of the PRT model follow (see Particle
    tracking kernels); done: the Pollock, quad-refined, and ternary cell
    methods, the grid cells and their flows, the coordinate transforms, the
-   particle releases, the track output, and the particle mass budget.
+   particle releases, the track output, the particle mass budget, and the
+   decisions of the tracking loop.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -664,6 +665,13 @@ of each particle terminated during the step and not counted before; Rust
 divides the mass moved between cells by the time step length, totals the
 mass stored and terminated in each cell, and adds the change in storage
 to the cell's budget.
+
+Each time step, the tracking loop decides in Rust what to do with each
+particle: release it, or terminate it unreleased if its release time is
+after its stop time; how far to track it, to the end of the step or its
+stop time, or to the stop time in the last step if tracking is extended;
+and whether a particle still active afterward has timed out. The Fortran
+loop still calls the tracking method and keeps the particles.
 
 ## Transport kernels
 
