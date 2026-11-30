@@ -184,7 +184,7 @@ contains
         call this%timestep(particle)
       case (EVENT_EXIT)
         particle%iboundary(LEVEL_SUBFEATURE) = this%steps(i)%face
-        call this%subcellexit(particle)
+        call this%subcellexit(particle, tmax)
       end select
     end do
 
