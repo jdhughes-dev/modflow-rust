@@ -148,8 +148,9 @@ against `bin/`.
    The particle tracking kernels of the PRT model follow (see Particle
    tracking kernels); done: the Pollock, quad-refined, and ternary cell
    methods, the grid cells and their flows, the coordinate transforms, the
-   particle releases, the track output, the particle mass budget, and the
-   decisions of the tracking loop.
+   particle releases, the track output, the particle mass budget, the
+   decisions of the tracking loop, and the decisions made as a particle
+   enters a cell.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -636,7 +637,18 @@ that the curl of the head gradient around the cell is zero. It also finds
 the triangle a particle starts in. A rectangular cell with a refined
 neighbor (`method_cell_pollock_quad.rs`) is divided into four rectangular
 subcells, and Rust gives each the flows across its half faces. Which
-subcell or cell face the particle moves to next stays in the Fortran.
+subcell or cell face the particle moves to next stays in the Fortran,
+except for the Pollock cell, whose one subcell face Rust maps to a cell
+face (`method_cell_pollock.rs`).
+
+As a particle enters a cell, Rust decides (`method_cell.rs`) whether it
+terminates in a stop zone, a weak sink, a dry cell, or a cell with no exit
+face, whether it leaves a weak sink, and whether a particle above the
+water table drops to it or stays in place until the end of the time
+step; Rust also numbers the face a particle leaves by. The methods
+themselves, which delegate from grid to cell to subcell, the events they
+report, and the history that detects a cyclic path stay in the Fortran
+until the simulation driver moves (step 6).
 
 The grid methods load each cell from the flow model. Rust adds the
 boundary and intercell flows across each face, removes upward flow

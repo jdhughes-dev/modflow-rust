@@ -1,6 +1,8 @@
 //! Tracking methods (modflow6/src/Solution/ParticleTracker/Method).
 
 pub mod exit_solution;
+pub mod method_cell;
+pub mod method_cell_pollock;
 pub mod method_cell_pollock_quad;
 pub mod method_cell_ternary;
 pub mod method_dis;
