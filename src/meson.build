@@ -445,7 +445,7 @@ modflow_sources = files(
     'Utilities' / 'Memory' / 'MemoryManager.f90',
     upstream_src / 'Utilities' / 'Memory' / 'MemoryManagerExt.f90',
     upstream_src / 'Utilities' / 'Memory' / 'MemorySetHandler.f90',
-    upstream_src / 'Utilities' / 'Observation' / 'Obs.f90',
+    'Utilities' / 'Observation' / 'Obs.f90',
     upstream_src / 'Utilities' / 'Observation' / 'ObsContainer.f90',
     upstream_src / 'Utilities' / 'Observation' / 'Observe.f90',
     upstream_src / 'Utilities' / 'Observation' / 'ObsOutput.f90',

@@ -1,4 +1,4 @@
-//! Numbers written as gfortran writes them with the F, E, ES, G0, and I
+//! Numbers written as gfortran writes them with the F, E, ES, G, G0, and I
 //! edit descriptors.
 //!
 //! Values are rounded exactly, ties to even, as gfortran does; a field too
@@ -81,6 +81,9 @@ pub fn es(w: usize, d: usize, x: f64, e: Option<usize>) -> String {
 /// the value is from 0.1 to 1e17 and in E form otherwise.
 pub fn g0(x: f64) -> String {
     const D: usize = 17;
+    if let Some(s) = not_finite(x, false) {
+        return s;
+    }
     let (dg, k) = digits(x, D);
     if x == 0.0 {
         return format!("{}0.{}", sign(x), &dg[1..]);
@@ -106,6 +109,38 @@ pub fn pg(w: usize, d: usize, x: f64) -> String {
         format!("{}    ", f(w - 4, d - k as usize, x))
     } else {
         es(w, d, x, None)
+    }
+}
+
+/// Gw.d, or Gw.dEe if `e` is given: F editing with d significant digits
+/// and four (or e + 2) trailing blanks when the value rounds to 0.1 or more
+/// and less than 10^d, or zero, and Ew.d (Ew.dEe) otherwise.
+pub fn g(w: usize, d: usize, e: Option<usize>, x: f64) -> String {
+    if let Some(s) = not_finite(x, true) {
+        return field(s, w);
+    }
+    let n = e.map_or(4, |e| e + 2);
+    if x == 0.0 {
+        return format!("{}{}", f(w - n, d - 1, x), " ".repeat(n));
+    }
+    let (dg, k) = digits(x, d);
+    if (0..=d as i32).contains(&k) {
+        format!("{}{}", f(w - n, d - k as usize, x), " ".repeat(n))
+    } else {
+        field(format!("{}0.{}{}", sign(x), dg, exponent(k, e)), w)
+    }
+}
+
+/// NaN or an infinity as gfortran writes it, in full (Infinity) when the
+/// field is given a width and abbreviated (Inf) for G0.
+fn not_finite(x: f64, full: bool) -> Option<String> {
+    if x.is_nan() {
+        Some("NaN".to_string())
+    } else if x.is_infinite() {
+        let inf = if full { "Infinity" } else { "Inf" };
+        Some(format!("{}{inf}", sign(x)))
+    } else {
+        None
     }
 }
 

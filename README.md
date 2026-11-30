@@ -159,7 +159,8 @@ against `bin/`.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
    Done: the time discretization and adaptive time stepping, the tables
    of the list file and CSV output, the summary of flows of the advanced
-   package budget objects, and output control (see below).
+   package budget objects, output control, and the output of observations
+   (see below).
    The run loop calls the models, exchanges, and solutions, so it moves
    once they do.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -833,6 +834,16 @@ printing forced at the end of a period and after a failed step. The
 Fortran keeps the variables, the save files it opens, the print formats,
 and the array writers, and holds a Rust manager in each print/save
 manager. `TimeStepSelect.f90` stays for the particle release schedule.
+
+Observations: `rust/src/utilities/observation/obs.rs` keeps the output
+files of each package's observations and writes them each time step: the
+running sums of cumulative observations, the time and values of a CSV line
+(G0, or the significant digits of the DIGITS option, formatted as gfortran
+formats them), and the records of a binary file, with the headers of both.
+The Fortran reads the observation input, finds the cells and features
+observed, and opens the files; it writes the records Rust returns, so the
+units stay with it. `ObsOutput.f90`, `ObsOutputList.f90`, and
+`ObsUtility.f90` are compiled but no longer used.
 
 ## Notes
 
