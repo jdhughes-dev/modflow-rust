@@ -157,7 +157,9 @@ against `bin/`.
    initial residual, and the nonlinear iteration kernels (see below). The
    outer iteration loop calls the models and stays Fortran until step 6.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
-   Done: the time discretization and adaptive time stepping (see below).
+   Done: the time discretization and adaptive time stepping, the tables
+   of the list file and CSV output, and the summary of flows of the
+   advanced package budget objects (see below).
    The run loop calls the models, exchanges, and solutions, so it moves
    once they do.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -802,6 +804,24 @@ modules read, and are copied to and from Rust on each call; the ATS input,
 its checks, and the listing messages are also still Fortran. A parallel
 simulation still takes the smallest step across processes in
 `ParallelAts.f90` before the Rust is called.
+
+Tables: `rust/src/utilities/table.rs` builds and fills the tables that
+packages write to the list file and to CSV files: the column headers, split
+into lines no wider than each column (`table_term.rs`), the title with the
+period and step, the separator lines, and each entry formatted as
+`UWWORD` in `InputOutput.f90` formats it (`input_output.rs`, with the
+1PGw.d edit descriptor in `fortran_format.rs`). The Fortran `TableType`
+keeps its interface and holds the Rust table; Rust passes back each record
+and the Fortran writes it to the table's unit, since the units are still
+opened in Fortran.
+
+Budget objects: `rust/src/utilities/budget_object.rs` sums, for each
+control volume of an advanced package, the flows of each budget term, the
+intercell flow as inflow and outflow, and the difference and percent
+difference that the summary of flows table reports; the rates in and out
+of each term come from the budget's rate accumulator. The budget terms
+stay Fortran arrays, which the packages fill and read directly, and
+reading and saving them in budget files stays in Fortran with the units.
 
 ## Notes
 

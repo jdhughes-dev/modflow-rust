@@ -94,6 +94,21 @@ pub fn g0(x: f64) -> String {
     }
 }
 
+/// 1PGw.d: F editing with d significant digits and four trailing blanks
+/// when the value rounds to 0.1 or more and less than 10^d, or zero, and
+/// 1PEw.d otherwise.
+pub fn pg(w: usize, d: usize, x: f64) -> String {
+    if x == 0.0 {
+        return format!("{}    ", f(w - 4, d - 1, x));
+    }
+    let (_, k) = digits(x, d);
+    if (0..=d as i32).contains(&k) {
+        format!("{}    ", f(w - 4, d - k as usize, x))
+    } else {
+        es(w, d, x, None)
+    }
+}
+
 /// Iw
 pub fn i(w: usize, n: i64) -> String {
     field(n.to_string(), w)
@@ -140,5 +155,10 @@ mod tests {
         assert_eq!(f(15, 2, -0.004), "          -0.00");
         assert_eq!(f(15, 2, 1e12), "***************");
         assert_eq!(i(5, 12), "   12");
+        assert_eq!(pg(15, 8, 0.0), "  0.0000000    ");
+        assert_eq!(pg(15, 8, -0.0), " -0.0000000    ");
+        assert_eq!(pg(15, 8, 99999999.4), "  99999999.    ");
+        assert_eq!(pg(14, 7, 99999999.4), " 9.9999999E+07");
+        assert_eq!(pg(15, 8, -2.345e-12), "-2.34500000E-12");
     }
 }
