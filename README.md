@@ -145,7 +145,9 @@ against `bin/`.
    the FLW, CDB, ZDG, EVP, and PCP boundaries, and the CHF-GWF and OLF-GWF
    exchange terms.
    The particle tracking kernels of the PRT model follow (see Particle
-   tracking kernels); done: Pollock's method in a rectangular subcell.
+   tracking kernels); done: the Pollock, quad-refined, and ternary cell
+   methods, the grid cells and their flows, the coordinate transforms, the
+   particle releases, the track output, and the particle mass budget.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
@@ -655,6 +657,13 @@ time step is solved for the last time, so a step that is retried writes
 nothing. Rust then passes each event once to every file it belongs in, the
 model's and its PRP package's, as a CSV line or a binary record, and the
 Fortran writes it to the open file. The event log stays in the Fortran.
+
+Each particle has unit mass, and the mass budget (`model/particle_tracking/prt.rs`)
+counts particles. The Fortran finds the cell of each active particle and
+of each particle terminated during the step and not counted before; Rust
+divides the mass moved between cells by the time step length, totals the
+mass stored and terminated in each cell, and adds the change in storage
+to the cell's budget.
 
 ## Transport kernels
 

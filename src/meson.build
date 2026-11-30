@@ -272,7 +272,7 @@ modflow_sources = files(
     'Model' / 'SurfaceWaterFlow' / 'swf-sto.f90',
     'Model' / 'SurfaceWaterFlow' / 'swf-cdb.f90',
     'Model' / 'SurfaceWaterFlow' / 'swf-zdg.f90',
-    upstream_src / 'Model' / 'ParticleTracking' / 'prt.f90',
+    'Model' / 'ParticleTracking' / 'prt.f90',
     upstream_src / 'Model' / 'ParticleTracking' / 'prt-fmi.f90',
     upstream_src / 'Model' / 'ParticleTracking' / 'prt-mip.f90',
     upstream_src / 'Model' / 'ParticleTracking' / 'prt-oc.f90',
