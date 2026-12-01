@@ -159,8 +159,8 @@ against `bin/`.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
    Done: the time discretization and adaptive time stepping, the tables
    of the list file and CSV output, the summary of flows of the advanced
-   package budget objects, output control, and the output of observations
-   (see below).
+   package budget objects, output control, the output of observations,
+   and the values of time series (see below).
    The run loop calls the models, exchanges, and solutions, so it moves
    once they do.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -844,6 +844,18 @@ The Fortran reads the observation input, finds the cells and features
 observed, and opens the files; it writes the records Rust returns, so the
 units stay with it. `ObsOutput.f90`, `ObsOutputList.f90`, and
 `ObsUtility.f90` are compiled but no longer used.
+
+Time series: `rust/src/utilities/time_series/time_series.rs` keeps the
+records of the time series in each time-series file and finds the value a
+stress package takes over a time step: the average of a STEPWISE or LINEAR
+series over the step, or the value of a LINEAREND series at its end,
+interpolated and integrated as the Fortran does. Records are read as they
+are needed, at the same points the Fortran list traversal read them, and
+those no longer needed are dropped. The Fortran reads the ATTRIBUTES block
+and parses each line of the TIMESERIES block for Rust, and the time-series
+manager still links series to package values. `TimeSeriesRecord.f90` is
+compiled but no longer used; the record-list procedures of the time series
+type, which nothing called, are gone.
 
 ## Notes
 

@@ -22,3 +22,4 @@ pub mod sin_cos;
 pub mod smoothing_functions;
 pub mod table;
 pub mod table_term;
+pub mod time_series;

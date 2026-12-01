@@ -459,7 +459,7 @@ modflow_sources = files(
     upstream_src / 'Utilities' / 'TimeSeries' / 'TimeArraySeries.f90',
     upstream_src / 'Utilities' / 'TimeSeries' / 'TimeArraySeriesLink.f90',
     upstream_src / 'Utilities' / 'TimeSeries' / 'TimeArraySeriesManager.f90',
-    upstream_src / 'Utilities' / 'TimeSeries' / 'TimeSeries.f90',
+    'Utilities' / 'TimeSeries' / 'TimeSeries.f90',
     upstream_src / 'Utilities' / 'TimeSeries' / 'TimeSeriesFileList.f90',
     upstream_src / 'Utilities' / 'TimeSeries' / 'TimeSeriesLink.f90',
     upstream_src / 'Utilities' / 'TimeSeries' / 'TimeSeriesManager.f90',
