@@ -18,7 +18,7 @@ pub type ReadLineFn =
     extern "C" fn(ctx: *mut c_void, n: i32, time: &mut f64, values: *mut f64) -> i32;
 
 /// The line reader for a file, from the Fortran routine and its context.
-fn reader(read: ReadLineFn, ctx: *mut c_void) -> impl FnMut(&mut [f64]) -> Option<f64> {
+pub fn reader(read: ReadLineFn, ctx: *mut c_void) -> impl FnMut(&mut [f64]) -> Option<f64> {
     move |vals: &mut [f64]| {
         let mut time = 0.0;
         let ok = read(ctx, vals.len() as i32, &mut time, vals.as_mut_ptr());

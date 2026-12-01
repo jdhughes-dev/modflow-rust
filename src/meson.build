@@ -456,7 +456,7 @@ modflow_sources = files(
     'Utilities' / 'OutputControl' / 'PrintSaveManager.f90',
     upstream_src / 'Utilities' / 'Performance' / 'Profiler.f90',
     upstream_src / 'Utilities' / 'TimeSeries' / 'TimeArray.f90',
-    upstream_src / 'Utilities' / 'TimeSeries' / 'TimeArraySeries.f90',
+    'Utilities' / 'TimeSeries' / 'TimeArraySeries.f90',
     upstream_src / 'Utilities' / 'TimeSeries' / 'TimeArraySeriesLink.f90',
     upstream_src / 'Utilities' / 'TimeSeries' / 'TimeArraySeriesManager.f90',
     'Utilities' / 'TimeSeries' / 'TimeSeries.f90',

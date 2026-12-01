@@ -160,7 +160,7 @@ against `bin/`.
    Done: the time discretization and adaptive time stepping, the tables
    of the list file and CSV output, the summary of flows of the advanced
    package budget objects, output control, the output of observations,
-   and the values of time series (see below).
+   and the values of time series and time-array series (see below).
    The run loop calls the models, exchanges, and solutions, so it moves
    once they do.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -856,6 +856,14 @@ and parses each line of the TIMESERIES block for Rust, and the time-series
 manager still links series to package values. `TimeSeriesRecord.f90` is
 compiled but no longer used; the record-list procedures of the time series
 type, which nothing called, are gone.
+
+Time-array series: `rust/src/utilities/time_series/time_array_series.rs`
+keeps the arrays of each time-array-series file and fills a package array
+(RCHA, EVTA) with the average of a STEPWISE or LINEAR series over the time
+step, or its values at the start of an empty step. Arrays are read and
+dropped at the same points as before. The Fortran reads the ATTRIBUTES block
+and each TIME block for Rust, and writes the original error messages.
+`TimeArray.f90` is compiled but no longer used.
 
 ## Notes
 

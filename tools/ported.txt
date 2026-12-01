@@ -171,6 +171,8 @@ src/Utilities/OutputControl/PrintSaveManager.f90                          addf26
 src/Utilities/SmoothingFunctions.f90                                      5f3b136dc1b141cffff987bb06fe42a30b69e006  src/Utilities/SmoothingFunctions.f90
 src/Utilities/Table.f90                                                   ab671a4efcae3e15c2e41783fdff59def017b022  src/Utilities/Table.f90
 src/Utilities/TableTerm.f90                                               d7432a9da5cb9d7c58c184f947eee7a38deb98d6  rust/src/utilities/table_term.rs
+src/Utilities/TimeSeries/TimeArray.f90                                    eb1cdc6919499ebaa3283774a3ebfe4be2f2368d  rust/src/utilities/time_series/time_array_series.rs
+src/Utilities/TimeSeries/TimeArraySeries.f90                              d4473b40590dc1ddd71bf555210ce59128f356d5  src/Utilities/TimeSeries/TimeArraySeries.f90
 src/Utilities/TimeSeries/TimeSeries.f90                                   3a72e70b4d79ef33c5e2dee93df06670ef97bbd1  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/TimeSeries/TimeSeries.f90                                   3a72e70b4d79ef33c5e2dee93df06670ef97bbd1  src/Utilities/TimeSeries/TimeSeries.f90
 src/Utilities/TimeSeries/TimeSeriesRecord.f90                             42f9502460dc6d7cd3cb4ad4270728d6330c3973  rust/src/utilities/time_series/time_series.rs
