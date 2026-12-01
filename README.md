@@ -865,6 +865,14 @@ dropped at the same points as before. The Fortran reads the ATTRIBUTES block
 and each TIME block for Rust, and writes the original error messages.
 `TimeArray.f90` is compiled but no longer used.
 
+Time-series manager: `rust/src/utilities/time_series/time_series_manager.rs`
+keeps the names of a package's time-series files and the index of each
+series name, and computes the value each time-series link stores (after a
+multiplier and the conversion of a flux to a flow) and its listing line. The
+links, which point into package arrays and are edited by the packages, stay
+in Fortran with the per-step loop over them. The time-array-series manager
+stays Fortran: it only links series to package arrays.
+
 ## Notes
 
 - Calls across the language boundary cannot be inlined (gfortran and rustc

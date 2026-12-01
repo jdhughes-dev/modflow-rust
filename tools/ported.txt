@@ -175,5 +175,6 @@ src/Utilities/TimeSeries/TimeArray.f90                                    eb1cdc
 src/Utilities/TimeSeries/TimeArraySeries.f90                              d4473b40590dc1ddd71bf555210ce59128f356d5  src/Utilities/TimeSeries/TimeArraySeries.f90
 src/Utilities/TimeSeries/TimeSeries.f90                                   3a72e70b4d79ef33c5e2dee93df06670ef97bbd1  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/TimeSeries/TimeSeries.f90                                   3a72e70b4d79ef33c5e2dee93df06670ef97bbd1  src/Utilities/TimeSeries/TimeSeries.f90
+src/Utilities/TimeSeries/TimeSeriesManager.f90                            7a1dc7d2d0b17725de3e95cd64b7c62753b23837  src/Utilities/TimeSeries/TimeSeriesManager.f90
 src/Utilities/TimeSeries/TimeSeriesRecord.f90                             42f9502460dc6d7cd3cb4ad4270728d6330c3973  rust/src/utilities/time_series/time_series.rs
 utils/idmloader/scripts/dfn2f90.py                                        6e2088d9ff0b3987c8c2b34c89a9220fc8a94bed  tools/dfn2rs.py
