@@ -49,7 +49,14 @@ pub fn ss_terms(
             rhsterm = -rho1old * snold * hold;
         }
     } else {
-        rhsterm = -rho1old * snold * hold;
+        // measure a change in specific storage from where a fully saturated
+        // convertible cell measures it
+        let zc = if iconf_ss == 0 {
+            bot + DHALF * (top - bot)
+        } else {
+            top
+        };
+        rhsterm = -rho1old * hold + (rho1old - rho1) * zc;
     }
     let rate = aterm * hnew - rhsterm;
     StorageTerms {
@@ -112,6 +119,14 @@ mod tests {
         assert_eq!(t.aterm, -2.0);
         assert_eq!(t.rhsterm, -8.0);
         assert_eq!(t.rate, -2.0);
+    }
+
+    #[test]
+    fn confined_storage_change_is_measured_from_the_cell_center() {
+        let t = ss_terms(0, 0, 0, 10.0, 0.0, 3.0, 2.0, 1.0, 1.0, 5.0, 4.0);
+        assert_eq!(t.rhsterm, -8.0 - 5.0);
+        let t = ss_terms(0, 0, 1, 10.0, 0.0, 3.0, 2.0, 1.0, 1.0, 5.0, 4.0);
+        assert_eq!(t.rhsterm, -8.0 - 10.0);
     }
 
     #[test]

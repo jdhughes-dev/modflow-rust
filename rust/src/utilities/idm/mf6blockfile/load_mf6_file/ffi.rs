@@ -610,7 +610,7 @@ fn grid(distype: i32, shape: &[i32]) -> Option<ModelGrid> {
         1 => DisKind::Dis,
         2 => DisKind::Disv,
         3 => DisKind::Disu,
-        // DISV1D and DISV2D, shaped [NODES]; DISV2D leaves DISENUM undefined
+        // DISV1D and DISV2D, shaped [NODES]
         102 | 202 => DisKind::Disv1d,
         0 if shape.len() == 1 => DisKind::Disv1d,
         201 => DisKind::Dis2d,
