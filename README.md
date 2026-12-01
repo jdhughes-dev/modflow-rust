@@ -160,7 +160,8 @@ against `bin/`.
    Done: the time discretization and adaptive time stepping, the tables
    of the list file and CSV output, the summary of flows of the advanced
    package budget objects, output control, the output of observations,
-   and the values of time series and time-array series (see below).
+   the values of time series and time-array series, and the binary head
+   and budget file readers (see below).
    The run loop calls the models, exchanges, and solutions, so it moves
    once they do.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -872,6 +873,16 @@ multiplier and the conversion of a flux to a flow) and its listing line. The
 links, which point into package arrays and are edited by the packages, stay
 in Fortran with the per-step loop over them. The time-array-series manager
 stays Fortran: it only links series to package arrays.
+
+Binary file readers: `rust/src/utilities/binary_file_reader.rs`,
+`head_file_reader.rs`, and `budget_file_reader.rs` decode the records of the
+head and budget files a transport or particle-tracking model reads its flows
+from, find the terms of a time step, and index the records. The bytes are
+still read from the Fortran unit, through routines Rust calls, so the
+Fortran keeps positioning the file (the unit tests read scratch files with
+no name). A scan of the whole file skips the head and flow values rather
+than reading them; the Fortran types keep their fields, copied from Rust
+after each call.
 
 ## Notes
 

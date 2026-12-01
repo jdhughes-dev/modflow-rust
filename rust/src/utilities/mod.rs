@@ -1,8 +1,10 @@
 //! Utilities (modflow6/src/Utilities).
 
 pub mod array_read;
+pub mod binary_file_reader;
 pub mod block_parser;
 pub mod budget;
+pub mod budget_file_reader;
 pub mod budget_object;
 pub mod compaction_util;
 pub mod constants;
@@ -10,6 +12,7 @@ pub mod fortran_format;
 pub mod geom_util;
 pub mod guarded_div;
 pub mod h_geo_util;
+pub mod head_file_reader;
 pub mod idm;
 pub mod input_output;
 pub mod linear_algebra_utils;
