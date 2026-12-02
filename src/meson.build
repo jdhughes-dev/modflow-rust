@@ -285,7 +285,7 @@ modflow_sources = files(
     'Model' / 'ModelUtilities' / 'DiscretizationBase.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'DisvGeom.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'Disv1dGeom.f90',
-    upstream_src / 'Model' / 'ModelUtilities' / 'FlowModelInterface.f90',
+    'Model' / 'ModelUtilities' / 'FlowModelInterface.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'FlowReductionInterface.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'GweInputData.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'GwfBuyInputData.f90',

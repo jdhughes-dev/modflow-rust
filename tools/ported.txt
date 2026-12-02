@@ -62,6 +62,7 @@ src/Model/ModelUtilities/BoundaryPackage.f90                              d0b1a1
 src/Model/ModelUtilities/Connections.f90                                  e2bb27552480a079a90d9ff1f42310457dc891cb  src/Model/ModelUtilities/Connections.f90
 src/Model/ModelUtilities/DiscretizationBase.f90                           6d6e82edddccad0471e6a88744d2f1295c510e94  src/Model/ModelUtilities/DiscretizationBase.f90
 src/Model/ModelUtilities/DisvGeom.f90                                     619e6676d9a9cef33bdeca11ad6fbf4c93f9a17f  rust/src/model/model_utilities/disv_geom.rs
+src/Model/ModelUtilities/FlowModelInterface.f90                           364a1368411dc6775e62afb48e69e41ef1a2030a  src/Model/ModelUtilities/FlowModelInterface.f90
 src/Model/ModelUtilities/GwfConductanceUtils.f90                          8d2b6e9518d8b6112e8185f8d93ade2b3642e57f  rust/src/model/model_utilities/gwf_conductance_utils.rs
 src/Model/ModelUtilities/GwfSfrCommon.f90                                 0e76180c7e512b8aa6c5c00136f88e7ed8c41a41  rust/src/model/model_utilities/gwf_sfr_common.rs
 src/Model/ModelUtilities/GwfStorageUtils.f90                              7bcc8188b9e7a60fa857d305abe978abe2294da3  rust/src/model/model_utilities/gwf_storage_utils.rs

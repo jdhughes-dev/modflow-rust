@@ -161,7 +161,8 @@ against `bin/`.
    of the list file and CSV output, the summary of flows of the advanced
    package budget objects, output control, the output of observations,
    the values of time series and time-array series, and the binary head,
-   budget, and grid file readers (see below).
+   budget, and grid file readers, and the flow model interface (see
+   below).
    The run loop calls the models, exchanges, and solutions, so it moves
    once they do.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -889,6 +890,14 @@ of the binary grid file a transport or particle-tracking model checks its
 grid against, and indexes where each variable's values start. The integer
 words of the header are converted by the Fortran word reader, so a bad
 value is reported as before, and the values are read by the Fortran.
+
+Flow model interface: `rust/src/model/model_utilities/flow_model_interface.rs`
+decides whether a transport or particle-tracking model reads the next
+record of the head and budget files or reuses the last one, checks the
+time step of each record against the model's, sorts the budget terms, and
+copies heads, specific discharge, saturation, and storage flows into the
+model's reduced cells. The Fortran keeps the links to the flow model and
+its packages, the check of the grid, and the error messages.
 
 ## Notes
 

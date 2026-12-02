@@ -4,6 +4,7 @@ pub mod boundary_package;
 pub mod connections;
 pub mod discretization_base;
 pub mod disv_geom;
+pub mod flow_model_interface;
 pub mod gwf_conductance_utils;
 pub mod gwf_sfr_common;
 pub mod gwf_storage_utils;
