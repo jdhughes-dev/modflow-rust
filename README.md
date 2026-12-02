@@ -898,6 +898,11 @@ time step of each record against the model's, sorts the budget terms, and
 copies heads, specific discharge, saturation, and storage flows into the
 model's reduced cells. The Fortran keeps the links to the flow model and
 its packages, the check of the grid, and the error messages.
+`rust/src/model/particle_tracking/prt_fmi.rs` sums the storage, source,
+sink, and boundary-face flows of each cell of a particle-tracking model,
+keeps the boundary faces of each cell, and makes cells that go dry
+inactive and rewet cells active again; `rust/src/utilities/package_budget.rs`
+copies a package's flows read from a budget file.
 
 ## Notes
 
