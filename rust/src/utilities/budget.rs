@@ -7,6 +7,7 @@ pub mod ffi;
 
 use crate::utilities::constants::{DHUNDRED, DTWO, DZERO};
 use crate::utilities::fortran_format::{es, f, g0, i};
+use crate::utilities::guarded_div::guarded_div;
 
 /// Sum of the inflows and of the outflows (rate_accumulator).
 pub fn rate_accumulator(flow: &[f64]) -> (f64, f64) {
@@ -34,7 +35,7 @@ pub fn finalize_step(vbvl: &mut [[f64; 4]], delt: f64) {
 fn percent_difference(totin: f64, totout: f64) -> f64 {
     let avg = (totin + totout) / DTWO;
     if avg != DZERO {
-        DHUNDRED * (totin - totout) / avg
+        guarded_div(DHUNDRED * (totin - totout), avg, avg != DZERO)
     } else {
         DZERO
     }
