@@ -149,6 +149,10 @@ module SfrModule
     real(DP), dimension(:), pointer, contiguous :: dsflowold => null() !< downstream reach flow for previous time step
     real(DP), dimension(:), pointer, contiguous :: usinflow => null() !< upstream reach flow for previous time step
     real(DP), dimension(:), pointer, contiguous :: usinflowold => null() !< upstream reach flow for previous time step
+    real(DP), dimension(:), pointer, contiguous :: xsaus => null() !< wetted area at the upstream inflow at the end of the last solve
+    real(DP), dimension(:), pointer, contiguous :: xsads => null() !< wetted area at the downstream flow at the end of the last solve
+    real(DP), dimension(:), pointer, contiguous :: xsausold => null() !< wetted area at the upstream inflow for previous time step
+    real(DP), dimension(:), pointer, contiguous :: xsadsold => null() !< wetted area at the downstream flow for previous time step
     real(DP), pointer :: ats_courant => null() !< target Courant number for ATS time step submission
     integer(I4B), dimension(:), pointer, contiguous :: itvd_upstream => null() !< upstream reach index for TVD limiter (0 = headwater or confluence)
     real(DP), dimension(:), pointer, contiguous :: crmin => null() !< simulation-wide minimum Courant number per reach
@@ -285,6 +289,7 @@ module SfrModule
     type(c_ptr) :: ncrosspts, iacross, station, xsheight, xsrough
     type(c_ptr) :: iadiv, divcprior, divflow, divq
     type(c_ptr) :: usflow, dsflow, dsflowold, usinflow, usinflowold
+    type(c_ptr) :: xsausold, xsadsold
     type(c_ptr) :: itvd_upstream, crmin, crmax, crsum, crcnt
     type(c_ptr) :: depth, stage, stageold, gwflow, simevap, simrunoff
     type(c_ptr) :: storage, denseterms, viscratios
@@ -528,6 +533,12 @@ contains
                         this%memoryPath)
       call mem_allocate(this%dsflowold, this%maxbound, 'DSFLOWOLD', &
                         this%memoryPath)
+      call mem_allocate(this%xsaus, this%maxbound, 'XSAUS', this%memoryPath)
+      call mem_allocate(this%xsads, this%maxbound, 'XSADS', this%memoryPath)
+      call mem_allocate(this%xsausold, this%maxbound, 'XSAUSOLD', &
+                        this%memoryPath)
+      call mem_allocate(this%xsadsold, this%maxbound, 'XSADSOLD', &
+                        this%memoryPath)
       call mem_allocate(this%storage, this%maxbound, 'STORAGE', &
                         this%memoryPath)
       call mem_allocate(this%crmin, this%maxbound, 'CRMIN', this%memoryPath)
@@ -612,6 +623,10 @@ contains
         this%usinflow(i) = DZERO
         this%usinflowold(i) = DZERO
         this%dsflowold(i) = DZERO
+        this%xsaus(i) = DZERO
+        this%xsads(i) = DZERO
+        this%xsausold(i) = DZERO
+        this%xsadsold(i) = DZERO
         this%storage(i) = DZERO
         this%crmin(i) = DEP20
         this%crmax(i) = -DEP20
@@ -2024,6 +2039,7 @@ contains
   subroutine sfr_ad(this)
     ! -- modules
     use ConstantsModule, only: LENVARNAME
+    use SimVariablesModule, only: iFailedStepRetry
     ! -- dummy
     class(SfrType) :: this !< SfrType object
     ! -- local
@@ -2038,12 +2054,15 @@ contains
     ! -- step auxvar period block overrides
     call this%BndExtType%bnd_ad()
     !
-    ! -- update previous values
-    if (this%istorage == 1) then
+    ! -- update previous values, unless this time step is repeated, when the
+    !    values are those the failed attempt ended with
+    if (this%istorage == 1 .and. iFailedStepRetry == 0) then
       do n = 1, this%maxbound
         this%stageold(n) = this%stage(n)
         this%usinflowold(n) = this%usinflow(n)
         this%dsflowold(n) = this%dsflow(n)
+        this%xsausold(n) = this%xsaus(n)
+        this%xsadsold(n) = this%xsads(n)
       end do
     end if
     !
@@ -2207,6 +2226,10 @@ contains
           this%stage(n) = this%strtop(n)
           v = DZERO
           call this%sfr_update_flows(n, v, v)
+          if (this%istorage == 1) then
+            this%usinflow(n) = DZERO
+            this%storage(n) = DZERO
+          end if
           hhcof = DZERO
           rrhs = DZERO
         end if
@@ -2266,6 +2289,9 @@ contains
     real(DP) :: q1
     real(DP) :: q2
     real(DP) :: hgwf
+    real(DP) :: storage
+    !
+    storage = DZERO
     !
     ! -- Copy package rhs and hcof into solution rhs and amat
     do j = 1, this%nbound
@@ -2279,7 +2305,10 @@ contains
       rterm = this%hcof(i) * this%xnew(n)
       ! -- calculate perturbed head
       hgwf = this%xnew(n) + DEM4
+      ! -- keep the storage term of the unperturbed head for the budget
+      if (this%istorage == 1) storage = this%storage(i)
       call this%sfr_solve(i, hgwf, hcof1, rhs1, update=.false.)
+      if (this%istorage == 1) this%storage(i) = storage
       q1 = rhs1 - hcof1 * hgwf
       ! -- calculate unperturbed head
       q2 = this%rhs(i) - this%hcof(i) * this%xnew(n)
@@ -2515,10 +2544,23 @@ contains
     real(DP) :: qoutflow
     real(DP) :: qfrommvr
     real(DP) :: qtomvr
+    real(DP) :: d
     !
     ! -- call base functionality in bnd_cq.  This will calculate sfr-gwf flows
     !    and put them into this%simvals
     call this%BndType%bnd_cq(x, flowja, iadv=1)
+    !
+    ! -- save the wetted areas at the end of the solve with the geometry of
+    !    this time step, so a change in geometry before the next time step
+    !    does not change the water stored in the reach
+    if (this%istorage == 1) then
+      do n = 1, this%maxbound
+        call this%sfr_calc_reach_depth(n, this%usinflow(n), d)
+        this%xsaus(n) = this%calc_area_wet(n, d)
+        call this%sfr_calc_reach_depth(n, this%dsflow(n), d)
+        this%xsads(n) = this%calc_area_wet(n, d)
+      end do
+    end if
     !
     ! -- Calculate qextoutflow and qoutflow for subsequent budgets
     do n = 1, this%maxbound
@@ -2888,6 +2930,10 @@ contains
       call mem_deallocate(this%storage)
       call mem_deallocate(this%usinflow)
       call mem_deallocate(this%usinflowold)
+      call mem_deallocate(this%xsaus)
+      call mem_deallocate(this%xsads)
+      call mem_deallocate(this%xsausold)
+      call mem_deallocate(this%xsadsold)
       call mem_deallocate(this%crmin)
       call mem_deallocate(this%crmax)
       call mem_deallocate(this%crsum)
@@ -4069,6 +4115,7 @@ contains
     character(len=5) :: crch
     integer(I4B) :: n
     real(DP) :: qman
+    real(DP) :: d
 
     ! skip check if storage is not activated
     if (this%istorage == 0) return
@@ -4099,6 +4146,9 @@ contains
       call this%sfr_calc_qman(n, this%depth(n), qman)
       this%usinflow(n) = qman
       this%dsflow(n) = qman
+      call this%sfr_calc_reach_depth(n, qman, d)
+      this%xsaus(n) = this%calc_area_wet(n, d)
+      this%xsads(n) = this%xsaus(n)
 
       ! add terms to the table
       if (this%iprpak /= 0) then
@@ -5131,6 +5181,12 @@ contains
     a%dsflowold = c_loc(this%dsflowold)
     a%usinflow = c_loc(this%usinflow)
     a%usinflowold = c_loc(this%usinflowold)
+    a%xsausold = c_null_ptr
+    a%xsadsold = c_null_ptr
+    if (this%istorage == 1) then
+      a%xsausold = c_loc(this%xsausold)
+      a%xsadsold = c_loc(this%xsadsold)
+    end if
     a%itvd_upstream = c_loc(this%itvd_upstream)
     a%crmin = c_loc(this%crmin)
     a%crmax = c_loc(this%crmax)

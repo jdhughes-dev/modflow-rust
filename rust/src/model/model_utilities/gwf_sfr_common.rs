@@ -1,6 +1,6 @@
 //! Kinematic-wave terms of a stream reach (GwfSfrCommon.f90).
 
-use crate::utilities::constants::{DHALF, DONE, DZERO};
+use crate::utilities::constants::{DHALF, DONE};
 
 /// Residual of the kinematic-wave equation for a reach, from the upstream
 /// (a, c) and downstream (b, d) flows and areas at the last (a, b) and
@@ -32,7 +32,8 @@ pub fn kinematic_residual(
     f11 + f12 - qsrc
 }
 
-/// Rate of storage change in a reach (kinematic_storage).
+/// Rate of storage change in a reach; water released from storage is
+/// positive, as in the reach budget (kinematic_storage).
 pub fn kinematic_storage(
     aa: f64,
     ab: f64,
@@ -42,11 +43,9 @@ pub fn kinematic_storage(
     delt: f64,
     courant: f64,
 ) -> f64 {
-    // the Fortran compares with DONE without importing it, so DONE is an
-    // uninitialized implicit real that gfortran takes as zero
-    if courant > DZERO {
+    if courant > DONE {
         (aa - ac) * length / delt
     } else {
-        DHALF * ((ac + ad) - (aa + ab)) * length / delt
+        DHALF * ((aa + ab) - (ac + ad)) * length / delt
     }
 }

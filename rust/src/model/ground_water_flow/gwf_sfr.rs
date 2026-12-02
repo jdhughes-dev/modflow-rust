@@ -69,6 +69,10 @@ pub struct Sfr<'a> {
     pub dsflowold: &'a [f64],
     pub usinflow: &'a mut [f64],
     pub usinflowold: &'a [f64],
+    /// wetted areas at the upstream inflow and downstream flow for the
+    /// previous time step
+    pub xsausold: &'a [f64],
+    pub xsadsold: &'a [f64],
     pub itvd_upstream: &'a [i32],
     pub crmin: &'a mut [f64],
     pub crmax: &'a mut [f64],
@@ -168,6 +172,12 @@ impl Sfr<'_> {
         adjust_ro_ev(&mut qsrc, qu, qi, qr, &mut qro, &mut qe, qfrommvr);
         self.simevap[n] = qe;
         self.simrunoff[n] = qro;
+        // inflow at the upstream end of the reach for the routing of the
+        // next time step; storage is set only by the transient methods
+        if self.istorage == 1 {
+            self.usinflow[n] = qu + qi + qfrommvr;
+            self.storage[n] = DZERO;
+        }
         if self.iboundpak[n] < 0 {
             self.calc_constant(n, &mut d1, hgwf, &mut qgwf, &mut qd);
         } else if self.gwfiss == 0 && self.istorage == 1 {

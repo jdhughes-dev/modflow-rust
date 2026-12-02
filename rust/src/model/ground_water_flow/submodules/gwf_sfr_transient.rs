@@ -32,15 +32,13 @@ impl Sfr<'_> {
         let mut lbisect = false;
         let mut qlat = qr + qro - qe;
         *qgwf = DZERO;
-        self.usinflow[n] = qu + qi + qfrommvr;
         let qa = self.usinflowold[n];
         let qb = self.dsflowold[n];
-        let da = self.calc_reach_depth(n, qa);
-        let db = self.calc_reach_depth(n, qb);
         let qc = self.usinflow[n];
         let dc = self.calc_reach_depth(n, qc);
-        let xsa_a = self.calc_area_wet(n, da);
-        let xsa_b = self.calc_area_wet(n, db);
+        // previous-step areas use the geometry of the previous step
+        let xsa_a = self.xsausold[n];
+        let xsa_b = self.xsadsold[n];
         let xsa_c = self.calc_area_wet(n, dc);
         *qd = self.dsflow[n];
         if *qd == DZERO {
