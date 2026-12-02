@@ -10,6 +10,7 @@ pub mod compaction_util;
 pub mod constants;
 pub mod fortran_format;
 pub mod geom_util;
+pub mod grid_file_reader;
 pub mod guarded_div;
 pub mod h_geo_util;
 pub mod head_file_reader;

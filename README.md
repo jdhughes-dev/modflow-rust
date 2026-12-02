@@ -160,8 +160,8 @@ against `bin/`.
    Done: the time discretization and adaptive time stepping, the tables
    of the list file and CSV output, the summary of flows of the advanced
    package budget objects, output control, the output of observations,
-   the values of time series and time-array series, and the binary head
-   and budget file readers (see below).
+   the values of time series and time-array series, and the binary head,
+   budget, and grid file readers (see below).
    The run loop calls the models, exchanges, and solutions, so it moves
    once they do.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
@@ -883,6 +883,12 @@ Fortran keeps positioning the file (the unit tests read scratch files with
 no name). A scan of the whole file skips the head and flow values rather
 than reading them; the Fortran types keep their fields, copied from Rust
 after each call.
+
+Grid file reader: `rust/src/utilities/grid_file_reader.rs` reads the header
+of the binary grid file a transport or particle-tracking model checks its
+grid against, and indexes where each variable's values start. The integer
+words of the header are converted by the Fortran word reader, so a bad
+value is reported as before, and the values are read by the Fortran.
 
 ## Notes
 
