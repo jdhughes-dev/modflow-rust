@@ -13,6 +13,8 @@ concurrency:
   cancel-in-progress: true
 env:
   PIXI_BETA_WARNING_OFF: true
+  # names the Rust line in the backtrace of a floating-point trap
+  CARGO_PROFILE_RELEASE_DEBUG: line-tables-only
 jobs:
   lint:
     name: Check format and generated files
