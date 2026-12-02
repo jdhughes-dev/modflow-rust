@@ -115,8 +115,11 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: pixi run get-exes
 
+      # test_cli.py looks for mf6 in modflow6/bin
       - name: Smoke test
-        run: pixi run autotest -n logical --smoke
+        run: |
+          ln -s ../bin modflow6/bin
+          pixi run autotest -n logical --smoke
 
       - name: Upload failed test output
         if: failure()
