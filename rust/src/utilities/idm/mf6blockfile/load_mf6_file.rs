@@ -756,7 +756,7 @@ impl<'a> Loader<'a> {
             Some(v) if p.timeseries && self.ts_active() => Ok(Value::TsDouble(TsDouble::Value(v))),
             Some(v) => Ok(Value::Double(v)),
             None if p.timeseries && self.ts_active() => {
-                Ok(Value::TsDouble(TsDouble::Series(s.to_ascii_uppercase())))
+                Ok(Value::TsDouble(TsDouble::Series(s.to_string())))
             }
             None => Err(self.rd.error(format!("invalid number '{s}'"))),
         }

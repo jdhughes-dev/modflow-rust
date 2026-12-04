@@ -153,7 +153,7 @@ END period
         t.column("HEAD"),
         Some(&Column::TsDouble(vec![
             TsDouble::Value(10.0),
-            TsDouble::Series("RISING".into())
+            TsDouble::Series("rising".into())
         ]))
     );
     assert_eq!(
