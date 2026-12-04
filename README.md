@@ -916,8 +916,12 @@ whether the last try failed, and the retry number), in a struct the Fortran
 the packages that read them are unchanged. `rust/src/utilities/sim.rs`
 resets and checks convergence at the end of a time step, and
 `rust/src/mf6core.rs` decides whether a time step that failed is tried
-again, with the shorter step adaptive time stepping gives. The Fortran
-writes the messages and calls the models, exchanges, and solutions.
+again, with the shorter step adaptive time stepping gives.
+`rust/src/solution/solution_group.rs` decides the Picard iterations of a
+solution group: whether to start another, whether a converged group is
+solved once more to write its output, and whether the group failed the
+time step. The Fortran writes the messages and calls the models,
+exchanges, and solutions.
 
 ## Notes
 
