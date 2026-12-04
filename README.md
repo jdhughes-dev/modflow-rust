@@ -161,10 +161,14 @@ against `bin/`.
    of the list file and CSV output, the summary of flows of the advanced
    package budget objects, output control, the output of observations,
    the values of time series and time-array series, and the binary head,
-   budget, and grid file readers, and the flow model interface (see
-   below).
-   The run loop calls the models, exchanges, and solutions, so it moves
-   once they do.
+   budget, and grid file readers, the flow model interface, and the
+   convergence and retry state of a time step (see below).
+   The run loop moves in two parts. First Rust decides when: the time
+   advance, the retry of a failed step, the convergence decisions, and the
+   order of the stages, while the Fortran still calls each stage of its
+   lists of models, exchanges, and solutions. Then each model type in turn
+   (GWF first) moves its stages and package state to a Rust struct behind
+   a thin Fortran type, until the stages call Rust directly.
 7. Parallel: MPI through `rsmpi`, PETSc through a bindgen layer over the C
    API. NetCDF input and export through the `netcdf` crate (libnetcdf).
 
@@ -903,6 +907,17 @@ sink, and boundary-face flows of each cell of a particle-tracking model,
 keeps the boundary faces of each cell, and makes cells that go dry
 inactive and rewet cells active again; `rust/src/utilities/package_budget.rs`
 copies a package's flows read from a budget file.
+
+Run loop control: `rust/src/utilities/sim_variables.rs` holds the
+convergence and retry state of the simulation (whether the time step
+converged, the CONTINUE option, the count of steps that did not converge,
+whether the last try failed, and the retry number), in a struct the Fortran
+`SimVariablesModule` owns; its variables of the old names point into it, so
+the packages that read them are unchanged. `rust/src/utilities/sim.rs`
+resets and checks convergence at the end of a time step, and
+`rust/src/mf6core.rs` decides whether a time step that failed is tried
+again, with the shorter step adaptive time stepping gives. The Fortran
+writes the messages and calls the models, exchanges, and solutions.
 
 ## Notes
 

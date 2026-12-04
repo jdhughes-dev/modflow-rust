@@ -23,6 +23,8 @@ pub mod memory;
 pub mod observation;
 pub mod output_control;
 pub mod package_budget;
+pub mod sim;
+pub mod sim_variables;
 pub mod sin_cos;
 pub mod smoothing_functions;
 pub mod table;
