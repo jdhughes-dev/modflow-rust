@@ -111,7 +111,7 @@ pub fn set_delt(c: &mut Clock, p: &Periods) {
 fn end_of_period(c: &Clock, p: &Periods, ats: Option<&AtsRecord>) -> bool {
     let k = (c.kper - 1) as usize;
     match ats {
-        Some(r) => ats::end_of_period(r, c.pertim, p.perlen[k]),
+        Some(_) => ats::period_ended(c.pertim, p.perlen[k]),
         None => c.kstp == p.nstp[k],
     }
 }

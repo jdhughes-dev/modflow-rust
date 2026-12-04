@@ -1,8 +1,9 @@
 //! Explicit reach solution with a TVD outflow (gwf-sfr-tvd.f90).
 
 use crate::model::ground_water_flow::gwf_sfr::Sfr;
-use crate::utilities::constants::{DEM30, DHALF, DONE, DZERO};
+use crate::utilities::constants::{DEM30, DHALF, DONE, DSAME, DZERO};
 use crate::utilities::guarded_div::guarded_div;
+use crate::utilities::math_util::is_close;
 
 impl Sfr<'_> {
     /// Depth, leakage, and downstream flow of a reach whose outflow is the
@@ -25,8 +26,14 @@ impl Sfr<'_> {
     ) {
         let delt = self.delt;
         let length = self.length[n];
-        let d_old = (self.stageold[n] - self.strtop[n]).max(DZERO);
-        let a_old = self.calc_area_wet(n, d_old);
+        // old area and depth from the start of the time step; the area has
+        // the geometry of the previous time step, so a geometry change keeps
+        // the water in the reach and changes only the depth it implies
+        let a_old = self.xsaold[n];
+        let mut d_old = (self.stageold[n] - self.strtop[n]).max(DZERO);
+        if !is_close(self.calc_area_wet(n, d_old), a_old, DSAME, DZERO) {
+            d_old = self.calc_depth_wet(n, a_old);
+        }
         let q_out_old = self.calc_qman(n, d_old);
         let q_in_old = self.usinflowold[n];
         let celerity = self.calc_celerity(n, q_out_old);

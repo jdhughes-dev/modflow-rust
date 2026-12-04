@@ -69,14 +69,8 @@ pub extern "C" fn prt_rs_release_action(
 
 /// Time to track a particle to (see `max_time`).
 #[unsafe(no_mangle)]
-pub extern "C" fn prt_rs_max_time(
-    endofsimulation: i32,
-    extend: i32,
-    tstop: f64,
-    totimc: f64,
-    delt: f64,
-) -> f64 {
-    max_time(endofsimulation != 0, extend != 0, tstop, totimc, delt)
+pub extern "C" fn prt_rs_max_time(endofsimulation: i32, extend: i32, tstop: f64, tend: f64) -> f64 {
+    max_time(endofsimulation != 0, extend != 0, tstop, tend)
 }
 
 /// 1 if a particle timed out (see `timed_out`).

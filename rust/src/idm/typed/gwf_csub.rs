@@ -40,6 +40,7 @@ pub struct GwfCsubOptions {
     pub package_convergence_filename: Option<String>,
     pub ts6_filename: Vec<String>,
     pub obs6_filename: Vec<String>,
+    pub export_array_netcdf: bool,
 }
 
 impl GwfCsubOptions {
@@ -77,6 +78,7 @@ impl GwfCsubOptions {
                 "PACKAGE_CONVERGENCE_FILENAME" => s.package_convergence_filename = Some(convert::string(v)?),
                 "TS6_FILENAME" => s.ts6_filename = convert::strings(v)?,
                 "OBS6_FILENAME" => s.obs6_filename = convert::strings(v)?,
+                "EXPORT_ARRAY_NETCDF" => s.export_array_netcdf = convert::keyword(v)?,
                 t => {
                     let _ = v;
                     return Err(convert::unknown("GwfCsubOptions", t));

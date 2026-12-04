@@ -15,6 +15,7 @@ module AdaptiveTimeStepModule
   private
 
   public :: AtsType
+  public :: ats_period_ended
   public :: AtsRecordType
 
   !> @brief Settings of one ATS PERIODDATA record, as passed to Rust
@@ -59,13 +60,12 @@ module AdaptiveTimeStepModule
       real(c_double), intent(inout) :: delt
       integer(c_int) :: retry
     end function ats_rs_reset_delt
-    function ats_rs_end_of_period(rec, pertim, perlen) result(eop) &
-      bind(C, name='ats_rs_end_of_period')
-      import :: AtsRecordType, c_int, c_double
-      type(AtsRecordType), intent(in) :: rec
+    pure function ats_rs_period_ended(pertim, perlen) result(ended) &
+      bind(C, name='ats_rs_period_ended')
+      import :: c_int, c_double
       real(c_double), value, intent(in) :: pertim, perlen
-      integer(c_int) :: eop
-    end function ats_rs_end_of_period
+      integer(c_int) :: ended
+    end function ats_rs_period_ended
   end interface
 
   type :: AtsType
@@ -671,6 +671,18 @@ contains
     end if
   end subroutine ats_reset_delt
 
+  !> @brief Determine if the period has ended
+  !!
+  !! The period ends when the period time is within roundoff of the period
+  !! length.
+  !<
+  pure function ats_period_ended(pertim, perlen) result(ended)
+    real(DP), intent(in) :: pertim !< period time at the end of the step
+    real(DP), intent(in) :: perlen !< length of the period
+    logical(LGP) :: ended
+    ended = ats_rs_period_ended(pertim, perlen) /= 0
+  end function ats_period_ended
+
   !> @brief Set end of period indicator
   !!
   !! Determine if it is the end of the stress period and set the endofperiod
@@ -684,8 +696,7 @@ contains
     real(DP), intent(in) :: perlencurrent !< length of current stress period
     logical(LGP), intent(inout) :: endofperiod !< flag indicating end of stress period
     !
-    if (ats_rs_end_of_period(this%period_record(kper), pertim, &
-                             perlencurrent) /= 0) then
+    if (ats_period_ended(pertim, perlencurrent)) then
       endofperiod = .true.
     end if
   end subroutine ats_set_endofperiod

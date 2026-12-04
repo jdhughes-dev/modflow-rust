@@ -110,7 +110,7 @@ pub struct GwfSfrPackagedataRows {
     pub ifno: Vec<Option<u32>>,
     pub cellid: Vec<Option<CellId>>,
     pub rlen: Vec<f64>,
-    pub rwid: Vec<f64>,
+    pub rwid: Vec<TsDouble>,
     pub rgrd: Vec<f64>,
     pub rtp: Vec<f64>,
     pub rbth: Vec<f64>,
@@ -131,7 +131,7 @@ impl GwfSfrPackagedataRows {
                 "IFNO" => s.ifno = convert::col_index(c)?,
                 "CELLID" => s.cellid = convert::col_cellid(c)?,
                 "RLEN" => s.rlen = convert::col_double(c)?,
-                "RWID" => s.rwid = convert::col_double(c)?,
+                "RWID" => s.rwid = convert::col_ts_double(c)?,
                 "RGRD" => s.rgrd = convert::col_double(c)?,
                 "RTP" => s.rtp = convert::col_double(c)?,
                 "RBTH" => s.rbth = convert::col_double(c)?,
@@ -448,6 +448,7 @@ pub enum GwfSfrSfrsetting {
     Status(String),
     Bedk(TsDouble),
     Manning(TsDouble),
+    Width(TsDouble),
     Stage(TsDouble),
     Inflow(TsDouble),
     Rainfall(TsDouble),
@@ -468,6 +469,7 @@ impl GwfSfrSfrsetting {
             "STATUS" => { let v = convert::first(values)?; Self::Status(convert::string(v)?) }
             "BEDK" => { let v = convert::first(values)?; Self::Bedk(convert::ts_double(v)?) }
             "MANNING" => { let v = convert::first(values)?; Self::Manning(convert::ts_double(v)?) }
+            "WIDTH" => { let v = convert::first(values)?; Self::Width(convert::ts_double(v)?) }
             "STAGE" => { let v = convert::first(values)?; Self::Stage(convert::ts_double(v)?) }
             "INFLOW" => { let v = convert::first(values)?; Self::Inflow(convert::ts_double(v)?) }
             "RAINFALL" => { let v = convert::first(values)?; Self::Rainfall(convert::ts_double(v)?) }

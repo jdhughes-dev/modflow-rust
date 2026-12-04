@@ -370,11 +370,14 @@ impl TernaryCell {
     }
 }
 
-/// The triangle (1-based) holding the point (xi, yi), of those with
-/// corners at each vertex, the next one, and the centroid `ctr`; 0 if none
-/// does (load_subcell). `verts` holds x, y, next x, and next y.
+/// The triangle (1-based) closest to holding the point (xi, yi), the one
+/// with the largest min(alpha, gamma), of those with corners at each
+/// vertex, the next one, and the centroid `ctr`; 0 if there are none
+/// (load_subcell). `verts` holds x, y, next x, and next y.
 pub fn find_subcell(verts: [&[f64]; 4], ctr: [f64; 2], xi: f64, yi: f64) -> i32 {
     let [xvert, yvert, xvertnext, yvertnext] = verts;
+    let mut isc = 0;
+    let mut dmax = -f64::MAX;
     for iv0 in 0..xvert.len() {
         let (x0, y0) = (xvert[iv0], yvert[iv0]);
         let (x1, y1) = (xvertnext[iv0], yvertnext[iv0]);
@@ -391,11 +394,13 @@ pub fn find_subcell(verts: [&[f64]; 4], ctr: [f64; 2], xi: f64, yi: f64) -> i32 
         let alphai = (di2 - d02) / d12;
         let betai = -(di1 - d01) / d12;
         // the particle is in the cell, so beta needs no check
-        if alphai >= DZERO && alphai + betai <= DONE {
-            return iv0 as i32 + 1;
+        let dmin = alphai.min(DONE - alphai - betai);
+        if dmin > dmax {
+            dmax = dmin;
+            isc = iv0 as i32 + 1;
         }
     }
-    0
+    isc
 }
 
 #[cfg(test)]

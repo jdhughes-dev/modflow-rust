@@ -3,6 +3,7 @@ module MethodCellModule
   use iso_c_binding, only: c_int, c_double
   use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: DONE, DZERO
+  use MathUtilModule, only: is_close
   use MethodModule, only: MethodType, LEVEL_FEATURE
   use ParticleModule, only: ParticleType, ParticleExitType, ACTIVE, &
                             TERM_NO_EXITS, TERM_BOUNDARY, TERM_NO_EXITS_SUB
@@ -24,7 +25,7 @@ module MethodCellModule
     procedure, public :: assess
     procedure, public :: cellexit
     procedure, public :: cycles
-    procedure, public :: terminate_stalled
+    procedure, public :: terminate_loop
     procedure, public :: get_level
     procedure, public :: try_pass
     procedure :: iboundary_to_icellface
@@ -121,7 +122,6 @@ contains
     real(DP), intent(in) :: tmax
     ! local
     integer(I4B) :: status, iweaksink, action, iptb
-    real(DP) :: ttrackmax
 
     iptb = 0
     if (this%name == "passtobottom") iptb = 1
@@ -139,12 +139,11 @@ contains
       particle%z = cell_defn%top
       call this%dropped(particle)
     case (ASSESS_STAY)
-      call this%stay(particle, tmax, ttrackmax)
+      call this%stay(particle, tmax)
     case (ASSESS_STAY_TERMINATE)
-      call this%stay(particle, tmax, ttrackmax)
+      call this%stay(particle, tmax)
       ! terminate if last period/step
       if (endofsimulation) then
-        particle%ttrack = ttrackmax
         call this%terminate(particle, status=TERM_NO_EXITS)
         return
       end if
@@ -156,49 +155,37 @@ contains
 
   !> @brief Keep the particle in place until the end of the time step
   !!
-  !! Report the time step end and the user tracking times within it;
-  !! ttrackmax is the latest time reported.
+  !! Report the user tracking times from the particle's time on, then the
+  !! time step end, when tracking ends.
   !<
-  subroutine stay(this, particle, tmax, ttrackmax)
-    ! modules
-    use TdisModule, only: totimc, totim
+  subroutine stay(this, particle, tmax)
     ! dummy
     class(MethodCellType), intent(inout) :: this
     type(ParticleType), pointer, intent(inout) :: particle
     real(DP), intent(in) :: tmax
-    real(DP), intent(out) :: ttrackmax
     ! local
     integer(I4B) :: i
-    real(DP) :: t
+    real(DP) :: t, t0
 
     particle%advancing = .false.
 
-    ! we might report tracking times
-    ! out of order here, but we want
-    ! the particle termination event
-    ! (if this is the last time step)
-    ! to have the maximum tracking t,
-    ! so we need to keep tabs on it.
-    ttrackmax = totim
-
-    ! update tracking time to time
-    ! step end time and save record
-    particle%ttrack = totim
-    call this%timestep(particle)
-
-    ! record user tracking times
+    ! report tracking times from the particle's time on
+    t0 = particle%ttrack
     call this%tracktimes%advance()
     if (this%tracktimes%any()) then
       do i = this%tracktimes%selection(1), this%tracktimes%selection(2)
         t = this%tracktimes%times(i)
-        if (t < totimc) cycle
+        if (t < t0) cycle
         if (t <= particle%tusertime) cycle ! already reported
         if (t > tmax) exit
         particle%ttrack = t
         call this%usertime(particle)
-        if (t > ttrackmax) ttrackmax = t
       end do
     end if
+
+    ! then the time step event, when tracking ends
+    particle%ttrack = tmax
+    call this%timestep(particle)
   end subroutine stay
 
   !> @brief Particle exits a cell.
@@ -207,6 +194,7 @@ contains
     type(ParticleType), pointer, intent(inout) :: particle
     real(DP), intent(in) :: tmax
     class(ParticleEventType), pointer :: event
+    real(DP) :: lap
 
     allocate (CellExitEventType :: event)
     select type (event)
@@ -215,44 +203,49 @@ contains
     end select
     call this%events%broadcast(particle, event)
     deallocate (event)
-    if (this%cycles(particle, 0, particle%iboundary(LEVEL_FEATURE), tmax)) &
-      call this%terminate_stalled(particle)
+    if (this%cycles(particle, 0, particle%iboundary(LEVEL_FEATURE), tmax, &
+                    lap)) call this%terminate_loop(particle, lap)
   end subroutine cellexit
 
-  !> @brief Terminate a particle going round a loop of cells or
-  !! subcells too fast to reach the end of the time step.
-  subroutine terminate_stalled(this, particle)
+  !> @brief Terminate a particle going round a closed loop of cells or
+  !! subcells too often to reach the end of the time step.
+  subroutine terminate_loop(this, particle, lap)
     use SimModule, only: store_warning
     use SimVariablesModule, only: warnmsg
     class(MethodCellType), intent(inout) :: this
     type(ParticleType), pointer, intent(inout) :: particle
+    real(DP), intent(in) :: lap !< time to go round the loop once
 
     call this%terminate(particle, status=TERM_NO_EXITS_SUB)
-    write (warnmsg, '(a,i0,a,i0,a,i0,a,g0,a)') &
+    write (warnmsg, '(a,i0,a,i0,a,i0,a,g0,a,i0,a,g0,a)') &
       'Particle from release point ', particle%irpt, &
       ' of release package ', particle%iprp, &
-      ' stalled (terminated with status 9) in cell ', particle%icu, &
-      ' at time ', particle%ttrack, '.'
+      ' repeats a closed loop through cell ', particle%icu, &
+      ' every ', lap, ' time units, more than ', MAX_LAPS, &
+      ' times before the end of the time step. Terminated with status 9 &
+      &at time ', particle%ttrack, '.'
     call store_warning(warnmsg)
-  end subroutine terminate_stalled
+  end subroutine terminate_loop
 
   !> @brief Check whether the particle is cycling: it repeats a recent
   !! exit fast enough to do so more than MAX_LAPS times before tmax.
   !! If not, record the exit.
   !<
-  function cycles(this, particle, isc, iface, tmax) result(cycling)
+  function cycles(this, particle, isc, iface, tmax, lap) result(cycling)
     ! dummy
     class(MethodCellType), intent(inout) :: this
     type(ParticleType), pointer, intent(inout) :: particle
     integer(I4B), intent(in) :: isc !< subcell number, 0 for a cell exit
     integer(I4B), intent(in) :: iface !< exit face
     real(DP), intent(in) :: tmax !< end of the time step
+    real(DP), intent(out) :: lap !< time since the repeated exit
     logical(LGP) :: cycling
     ! local
     integer(I4B) :: i, n
     real(DP) :: tlast
 
     cycling = .false.
+    lap = DZERO
     n = size(particle%exits)
     if (n == 0 .or. iface == 0) return
     tlast = -huge(DONE)
@@ -266,7 +259,8 @@ contains
       end associate
     end do
     if (tlast > -huge(DONE)) then
-      cycling = tmax - particle%ttrack >= MAX_LAPS * (particle%ttrack - tlast)
+      lap = particle%ttrack - tlast
+      cycling = tmax - particle%ttrack >= MAX_LAPS * lap
       if (cycling) return
     end if
     particle%nexits = particle%nexits + 1

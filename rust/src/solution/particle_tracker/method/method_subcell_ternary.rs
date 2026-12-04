@@ -20,6 +20,7 @@ use super::ternary_solve_utils::{Ternary, TriExit};
 use crate::utilities::constants::{DEP3, DONE, DSAME, DZERO};
 use crate::utilities::geom_util::{clamp_bary, skew};
 use crate::utilities::guarded_div::guarded_div;
+use crate::utilities::math_util::is_close;
 
 /// Corners, corner velocities, and vertical extent and velocities of a
 /// triangular subcell (SubcellTriType).
@@ -280,11 +281,15 @@ impl SubcellTri {
             return n + 1;
         }
 
-        // earliest exit
+        // earliest exit; times within roundoff of each other are tied, and
+        // ties go to the lateral face, as z comes last in the Pollock
+        // method (pick_exit)
         let lateral_face = e.lateral.itrifaceexit;
+        let top_or_bottom_first =
+            e.z.dt < e.lateral.texit && !is_close(e.z.dt, e.lateral.texit, DSAME, DZERO);
         let (mut exit_face, dtexit) = if e.itopbotexit == 0 {
             (lateral_face, e.lateral.texit)
-        } else if e.lateral.itrifaceexit == 0 || e.z.dt < e.lateral.texit {
+        } else if e.lateral.itrifaceexit == 0 || top_or_bottom_first {
             (e.z.iboundary, e.z.dt)
         } else {
             (lateral_face, e.lateral.texit)
@@ -293,18 +298,32 @@ impl SubcellTri {
             events[n] = terminate;
             return n + 1;
         }
-        let texit = t0 + dtexit;
+        let mut texit = t0 + dtexit;
+
+        // snap an exit within tolerance of the step end
+        if t0 != tmax && is_close(texit, tmax, DSAME, DZERO) {
+            texit = tmax;
+        }
 
         // positions at the user tracking times before the exit
         let mut tusertime = p.tusertime;
+        let mut snap = !is_close(texit, t0, DSAME, DZERO);
         for &t in times {
             if t <= tusertime || t < t0 {
                 continue;
             }
+            // snap the exit to the first tracking time after it, if within
+            // tolerance and the subcell isn't crossed within tolerance
+            if t > texit {
+                if snap && t <= tmax && is_close(t, texit, DSAME, DZERO) {
+                    texit = t;
+                }
+                snap = false;
+            }
             if t > texit || t > tmax {
                 break;
             }
-            let [x, y, z] = self.position(&e, t - t0, 0);
+            let [x, y, z] = self.position(&e, (t - t0).min(dtexit), 0);
             tusertime = t;
             events[n] = Event {
                 kind: EVENT_USERTIME,

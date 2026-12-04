@@ -18,6 +18,7 @@ pub struct GweEstOptions {
     pub density_water: Option<f64>,
     pub heat_capacity_water: Option<f64>,
     pub latent_heat_vaporization: Option<f64>,
+    pub export_array_netcdf: bool,
 }
 
 impl GweEstOptions {
@@ -33,6 +34,7 @@ impl GweEstOptions {
                 "DENSITY_WATER" => s.density_water = Some(convert::double(v)?),
                 "HEAT_CAPACITY_WATER" => s.heat_capacity_water = Some(convert::double(v)?),
                 "LATENT_HEAT_VAPORIZATION" => s.latent_heat_vaporization = Some(convert::double(v)?),
+                "EXPORT_ARRAY_NETCDF" => s.export_array_netcdf = convert::keyword(v)?,
                 t => {
                     let _ = v;
                     return Err(convert::unknown("GweEstOptions", t));

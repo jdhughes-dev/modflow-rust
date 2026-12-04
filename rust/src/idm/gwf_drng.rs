@@ -250,7 +250,7 @@ static PARAMS: &[ParamDef] = &[
         preserve_case: false,
         layered: false,
         timeseries: false,
-        developmode: false,
+        developmode: true,
         block_qualified: false,
         netcdf: false,
         default: None,

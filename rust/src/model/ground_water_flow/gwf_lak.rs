@@ -446,10 +446,17 @@ impl Lak<'_> {
         (flow, idry, gwfhcof, gwfrhs)
     }
 
+    /// Whether lake n is embedded: its first (and only) connection is an
+    /// embedded connection; a lake with no connections is not
+    /// (lak_is_embedded).
+    pub fn is_embedded(&self, n: usize) -> bool {
+        let c = self.conns(n);
+        !c.is_empty() && (self.ictype[c.start] == 2 || self.ictype[c.start] == 3)
+    }
+
     /// Rainfall on lake n (lak_calculate_rainfall).
     pub fn calculate_rainfall(&self, n: usize, stage: f64) -> f64 {
-        let iconn = self.conns(n).start;
-        let sa = if self.ictype[iconn] == 2 || self.ictype[iconn] == 3 {
+        let sa = if self.is_embedded(n) {
             self.sareamax[n]
         } else {
             self.calculate_sarea(n, stage)

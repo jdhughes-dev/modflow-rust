@@ -9,7 +9,7 @@
 
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-use super::{AtsRecord, end_of_period, process_input, reset_delt, set_delt, submit_delt};
+use super::{AtsRecord, period_ended, process_input, reset_delt, set_delt, submit_delt};
 
 /// Record of each period into `kperats`.
 #[unsafe(no_mangle)]
@@ -70,10 +70,6 @@ pub unsafe extern "C" fn ats_rs_reset_delt(
 
 /// 1 when the adaptive period ends at `pertim`, otherwise 0.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn ats_rs_end_of_period(
-    r: *const AtsRecord,
-    pertim: f64,
-    perlen: f64,
-) -> i32 {
-    unsafe { end_of_period(&*r, pertim, perlen) as i32 }
+pub extern "C" fn ats_rs_period_ended(pertim: f64, perlen: f64) -> i32 {
+    period_ended(pertim, perlen) as i32
 }

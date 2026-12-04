@@ -12,8 +12,9 @@ pub mod ffi;
 use super::exit_solution::{
     LinearExit, NO_EXIT_NO_OUTFLOW, NO_EXIT_STATIONARY, OK_EXIT, OK_EXIT_CONSTANT,
 };
-use crate::utilities::constants::{DONE, DZERO};
+use crate::utilities::constants::{DONE, DSAME, DZERO};
 use crate::utilities::guarded_div::guarded_div;
+use crate::utilities::math_util::is_close;
 
 /// Size and face velocities of a rectangular subcell (SubcellRectType).
 #[repr(C)]
@@ -194,11 +195,18 @@ fn find_exits(s: &SubcellRect, x0: f64, y0: f64, z0: f64) -> [LinearExit; 3] {
 
 /// Direction (1 to 3) of the exit with the shortest travel time, 0 if
 /// there is none (pick_exit).
+///
+/// Travel times within roundoff of each other (is_close) are tied, and
+/// ties go to the first direction: x, then y, then z. A particle aimed
+/// exactly at a corner or edge reaches its faces at the same time, but the
+/// times come from different velocity components and can differ in the
+/// last bits, which would let roundoff decide the neighbor it enters.
 fn pick_exit(exits: &[LinearExit; 3]) -> usize {
     let mut exit_soln = 0;
     let mut dtmin = 1.0e+30;
     for (i, e) in exits.iter().enumerate() {
-        if e.status < 2 && (i == 0 || e.dt < dtmin) {
+        let shorter = e.dt < dtmin && !is_close(e.dt, dtmin, DSAME, DZERO);
+        if e.status < 2 && (i == 0 || shorter) {
             exit_soln = i + 1;
             dtmin = e.dt;
         }
@@ -264,7 +272,12 @@ impl SubcellRect {
         } else {
             (exits[exit_soln - 1].iboundary, exits[exit_soln - 1].dt)
         };
-        let texit = ttrack + dtexit;
+        let mut texit = ttrack + dtexit;
+
+        // snap an exit within tolerance of the step end
+        if t0 != tmax && is_close(texit, tmax, DSAME, DZERO) {
+            texit = tmax;
+        }
 
         // no exit in any direction
         if exits.iter().all(|e| e.status >= NO_EXIT_STATIONARY) {
@@ -280,14 +293,23 @@ impl SubcellRect {
         }
 
         // positions at the user tracking times before the exit
+        let mut snap = !is_close(texit, t0, DSAME, DZERO);
         for &t in times {
             if t <= tusertime || t < ttrack {
                 continue;
             }
+            // snap the exit to the first tracking time after it, if within
+            // tolerance and the subcell isn't crossed within tolerance
+            if t > texit {
+                if snap && t <= tmax && is_close(t, texit, DSAME, DZERO) {
+                    texit = t;
+                }
+                snap = false;
+            }
             if t > texit || t > tmax {
                 break;
             }
-            let [xn, yn, zn] = self.position(&exits, t - t0, x0, y0, z0);
+            let [xn, yn, zn] = self.position(&exits, (t - t0).min(dtexit), x0, y0, z0);
             ttrack = t;
             tusertime = t;
             events[n] = Event {

@@ -2,7 +2,7 @@
 
 use crate::model::ground_water_flow::gwf_sfr::Sfr;
 use crate::model::model_utilities::gwf_sfr_common::{kinematic_residual, kinematic_storage};
-use crate::utilities::constants::{DEM5, DEM30, DHALF, DTWO, DZERO};
+use crate::utilities::constants::{DEM5, DEM30, DHALF, DONE, DTWO, DZERO};
 use crate::utilities::guarded_div::guarded_div;
 
 impl Sfr<'_> {
@@ -145,5 +145,8 @@ impl Sfr<'_> {
             }
         }
         self.storage[n] = kinematic_storage(xsa_a, xsa_b, xsa_c, ad, length, delt, courant);
+        if courant > DONE {
+            self.ikinup[n] = 1;
+        }
     }
 }

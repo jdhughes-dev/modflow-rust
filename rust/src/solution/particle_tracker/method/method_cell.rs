@@ -2,6 +2,9 @@
 
 pub mod ffi;
 
+use crate::utilities::constants::{DSAME, DZERO};
+use crate::utilities::math_util::is_close;
+
 /// Particle status: terminated in a weak sink cell.
 pub const TERM_WEAKSINK: i32 = 3;
 /// Particle status: terminated in a cell with no exit face.
@@ -55,7 +58,9 @@ pub struct Assessment {
 /// (assess).
 pub fn assess(c: &CellState) -> Assessment {
     let dry_cell = c.isatstat == SATURATION_DRY;
-    let dry_particle = c.z > c.top;
+    // a particle slightly above the saturated top due to numerical error
+    // is wet
+    let dry_particle = c.z > c.top && !is_close(c.z, c.top, DSAME, DZERO);
     let mut no_exit_face = c.inoexitface > 0;
     let stop_zone = c.izone > 0 && c.istopzone == c.izone;
     let weak_sink = c.iweaksink > 0;

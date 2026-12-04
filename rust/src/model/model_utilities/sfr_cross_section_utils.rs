@@ -5,7 +5,7 @@
 //! value for each segment and then sums it; here each segment is computed
 //! as it is added, in the same order.
 
-use crate::utilities::constants::{DHALF, DTWO, DTWOTHIRDS, DZERO};
+use crate::utilities::constants::{DHALF, DONE, DTWO, DTWOTHIRDS, DZERO};
 use crate::utilities::guarded_div::guarded_div;
 
 /// Width of the cross section (get_saturated_topwidth).
@@ -16,6 +16,47 @@ pub fn saturated_topwidth(stations: &[f64]) -> f64 {
     } else {
         stations[0]
     }
+}
+
+/// Depth at which the cross section has area a: bisection on
+/// cross_section_area; direct for a single-station (rectangular) reach
+/// (get_depth_for_area).
+pub fn depth_for_area(stations: &[f64], heights: &[f64], a: f64) -> f64 {
+    const MAXITER: usize = 200;
+    if a <= DZERO {
+        return DZERO;
+    }
+    if stations.len() < 2 {
+        return if stations[0] > DZERO {
+            guarded_div(a, stations[0], stations[0] > DZERO)
+        } else {
+            DZERO
+        };
+    }
+    // bracket the depth; the area grows without bound above the highest
+    // station, so doubling the upper bound ends
+    let mut dlo = DZERO;
+    let mut dhi = DONE;
+    for _ in 0..MAXITER {
+        if cross_section_area(stations, heights, dhi) >= a {
+            break;
+        }
+        dlo = dhi;
+        dhi *= DTWO;
+    }
+    // bisect until the bracket cannot be narrowed
+    for _ in 0..MAXITER {
+        let d = DHALF * (dlo + dhi);
+        if d <= dlo || d >= dhi {
+            break;
+        }
+        if cross_section_area(stations, heights, d) < a {
+            dlo = d;
+        } else {
+            dhi = d;
+        }
+    }
+    DHALF * (dlo + dhi)
 }
 
 /// Wetted top width at depth d (get_wetted_topwidth).
@@ -179,5 +220,17 @@ mod tests {
         let (st, ht) = ([0.0, 0.0, 2.0, 2.0], [1.0, 0.0, 0.0, 1.0]);
         assert_eq!(wetted_perimeter(&st, &ht, 0.5), 4.0);
         assert_eq!(hydraulic_radius(&st, &ht, 0.5), 0.25);
+    }
+
+    #[test]
+    fn depth_inverts_area() {
+        let (st, ht) = ([0.0, 2.0, 4.0], [2.0, 0.0, 2.0]);
+        let d = depth_for_area(&st, &ht, 1.0);
+        assert!((d - 1.0).abs() < 1.0e-12);
+        // above the highest station
+        let a = cross_section_area(&st, &ht, 3.5);
+        assert!((depth_for_area(&st, &ht, a) - 3.5).abs() < 1.0e-12);
+        assert_eq!(depth_for_area(&[4.0], &[0.0], 2.0), 0.5);
+        assert_eq!(depth_for_area(&st, &ht, 0.0), 0.0);
     }
 }

@@ -7,7 +7,8 @@
 pub mod ffi;
 
 use crate::model::model_utilities::sfr_cross_section_utils::{
-    cross_section_area, mannings_section, saturated_topwidth, wetted_perimeter, wetted_topwidth,
+    cross_section_area, depth_for_area, mannings_section, saturated_topwidth, wetted_perimeter,
+    wetted_topwidth,
 };
 use crate::utilities::constants::{
     DEM5, DEM30, DHALF, DHNOFLO, DNODATA, DONE, DP6, DTWO, DTWOTHIRDS, DZERO,
@@ -73,6 +74,10 @@ pub struct Sfr<'a> {
     /// previous time step
     pub xsausold: &'a [f64],
     pub xsadsold: &'a [f64],
+    /// wetted area at the reach stage for the previous time step
+    pub xsaold: &'a [f64],
+    /// 1 if the kinematic storage term used the upstream area only
+    pub ikinup: &'a mut [i32],
     pub itvd_upstream: &'a [i32],
     pub crmin: &'a mut [f64],
     pub crmax: &'a mut [f64],
@@ -177,6 +182,7 @@ impl Sfr<'_> {
         if self.istorage == 1 {
             self.usinflow[n] = qu + qi + qfrommvr;
             self.storage[n] = DZERO;
+            self.ikinup[n] = 0;
         }
         if self.iboundpak[n] < 0 {
             self.calc_constant(n, &mut d1, hgwf, &mut qgwf, &mut qd);
@@ -514,6 +520,12 @@ impl Sfr<'_> {
         } else {
             self.width(n) * depth
         }
+    }
+
+    /// Depth at which reach n has a wetted area (calc_depth_wet).
+    pub fn calc_depth_wet(&self, n: usize, area: f64) -> f64 {
+        let (st, ht, _) = self.xs(n);
+        depth_for_area(st, ht, area)
     }
 
     /// Wetted perimeter of reach n (calc_perimeter_wet).

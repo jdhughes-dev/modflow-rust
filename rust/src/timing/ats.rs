@@ -6,7 +6,7 @@
 
 pub mod ffi;
 
-use crate::utilities::constants::{DNODATA, DONE, DZERO};
+use crate::utilities::constants::{DNODATA, DONE, DSAME, DZERO};
 
 /// Settings of one ATS PERIODDATA record.
 #[repr(C)]
@@ -99,10 +99,10 @@ pub fn reset_delt(r: &AtsRecord, last_step_failed: i32, delt: &mut f64) -> bool 
     false
 }
 
-/// Whether the period ends: within `dtmin` of its length
-/// (ats_set_endofperiod).
-pub fn end_of_period(r: &AtsRecord, pertim: f64, perlen: f64) -> bool {
-    (pertim - perlen).abs() < r.dtmin
+/// Whether the period ends: its time is within roundoff of its length
+/// (ats_period_ended).
+pub fn period_ended(pertim: f64, perlen: f64) -> bool {
+    perlen - pertim < DSAME * DONE.max(perlen.abs())
 }
 
 #[cfg(test)]
@@ -136,7 +136,8 @@ mod tests {
         // less than dtmin would remain, so the step ends the period
         set_delt(&R, 3, 8.0, 10.0, &mut dtstable, &mut delt);
         assert_eq!(delt, 2.0);
-        assert!(end_of_period(&R, 10.0 - 0.05, 10.0));
+        assert!(period_ended(8.0 + delt, 10.0));
+        assert!(!period_ended(10.0 - 0.05, 10.0));
     }
 
     #[test]

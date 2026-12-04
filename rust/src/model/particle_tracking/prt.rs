@@ -84,15 +84,14 @@ pub fn release_action(istatus: i32, trelease: f64, tstop: f64, totimc: f64) -> i
     }
 }
 
-/// Time to track a particle to: the end of the time step or the particle
-/// stop time, whichever comes first, or the stop time in the last step if
-/// the particle's tracking is extended.
-pub fn max_time(endofsimulation: bool, extend: bool, tstop: f64, totimc: f64, delt: f64) -> f64 {
-    if endofsimulation && extend {
+/// Time to track a particle to: the end of tracking this time step `tend`
+/// or the particle stop time, whichever comes first, or the stop time in
+/// the last step if the particle's tracking is extended.
+pub fn max_time(endofsimulation: bool, extend: bool, tstop: f64, tend: f64) -> f64 {
+    if (endofsimulation && extend) || tstop < tend {
         tstop
     } else {
-        let tend = totimc + delt;
-        if tstop < tend { tstop } else { tend }
+        tend
     }
 }
 
@@ -141,9 +140,9 @@ mod tests {
         assert_eq!(release_action(0, 3.0, 2.0, 1.0), RELEASE_NEVER);
         assert_eq!(release_action(0, 0.5, 2.0, 1.0), RELEASE_NONE);
         assert_eq!(release_action(1, 1.0, 2.0, 1.0), RELEASE_NONE);
-        assert_eq!(max_time(false, true, 5.0, 1.0, 2.0), 3.0);
-        assert_eq!(max_time(false, false, 2.5, 1.0, 2.0), 2.5);
-        assert_eq!(max_time(true, true, 5.0, 1.0, 2.0), 5.0);
+        assert_eq!(max_time(false, true, 5.0, 3.0), 3.0);
+        assert_eq!(max_time(false, false, 2.5, 3.0), 2.5);
+        assert_eq!(max_time(true, true, 5.0, 3.0), 5.0);
         assert!(timed_out(1, 2.5, 2.5, false));
         assert!(timed_out(1, 2.0, 2.5, true));
         assert!(!timed_out(1, 2.0, 2.5, false));

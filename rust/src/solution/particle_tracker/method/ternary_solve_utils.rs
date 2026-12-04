@@ -361,7 +361,7 @@ impl Ternary {
                             if waa.abs() > zerotol {
                                 let alplim = guarded_div(-v0alpstar, waa, true);
                                 texit = guarded_div(
-                                    (alpexit - guarded_div(alplim, alpi - alplim, true)).ln(),
+                                    guarded_div(alpexit - alplim, alpi - alplim, true).ln(),
                                     waa,
                                     true,
                                 );
