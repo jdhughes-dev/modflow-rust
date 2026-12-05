@@ -358,7 +358,9 @@ memory manager (`AMAT`, or `AMAT_PETSC` for PETSc), and `add_value_pos`
 adds to a position of them, so a kernel can add its terms in Rust:
 `MatrixBaseType%get_values` (in the replacement `MatrixBase.f90`) returns
 them. The NPF conductances and Newton-Raphson terms, the storage terms
-(`default_storage_fc` and `default_storage_fn`), and the terms of the
+(`default_storage_fc` and `default_storage_fn`), the HFB barrier
+conductances without XT3D or Newton-Raphson (which read the conductance
+NPF added and replace it), and the terms of the
 boundary packages (`bnd_fc`; EVT and RCH, which leave out wet lake cells;
 and DRN, RIV, WEL, and GHB without the mover, which is still fed from the
 Fortran loop) are added this way. This is the first part of moving a

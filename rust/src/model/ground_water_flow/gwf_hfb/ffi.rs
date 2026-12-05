@@ -232,3 +232,44 @@ pub unsafe extern "C" fn gwf_hfb_rs_cq(
         );
     }
 }
+
+/// Replace the conductance of each barrier's connection in the matrix
+/// values `amat` (`namat` entries) with the conductance combined with the
+/// barrier; `isym` and `idxglo` hold `nja` values.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_hfb_rs_assemble_fc(
+    args: *const GridArgs,
+    icelltype: *const i32,
+    ibound: *const i32,
+    nhfb: i32,
+    noden: *const i32,
+    nodem: *const i32,
+    idxloc: *const i32,
+    hydchr: *const f64,
+    ivsc: i32,
+    hnew: *const f64,
+    viscratio: *const f64,
+    isym: *const i32,
+    idxglo: *const i32,
+    namat: i32,
+    amat: *mut f64,
+    condsav: *mut f64,
+) {
+    unsafe {
+        let a = &*args;
+        let (nodes, nja, _) = sizes(a);
+        let n = size(nhfb);
+        super::assemble_fc(
+            &hfb_grid(a, icelltype),
+            &barriers(nhfb, noden, nodem, idxloc, hydchr),
+            values(ibound, nodes),
+            ivsc,
+            values(hnew, nodes),
+            values(viscratio, n),
+            values(isym, nja),
+            values(idxglo, nja),
+            values_mut(amat, size(namat)),
+            values_mut(condsav, n),
+        );
+    }
+}

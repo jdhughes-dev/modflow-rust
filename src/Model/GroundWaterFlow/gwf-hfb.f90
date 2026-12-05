@@ -121,6 +121,21 @@ module GwfHfbModule
       real(c_double), dimension(*), intent(inout) :: condsav
       integer(c_int), dimension(*), intent(inout) :: apply
     end subroutine gwf_hfb_rs_fc
+    subroutine gwf_hfb_rs_assemble_fc(args, icelltype, ibound, nhfb, noden, &
+                                      nodem, idxloc, hydchr, ivsc, hnew, &
+                                      viscratio, isym, idxglo, namat, amat, &
+                                      condsav) &
+      bind(C, name='gwf_hfb_rs_assemble_fc')
+      import :: GridArgsType, c_int, c_double
+      type(GridArgsType), intent(in) :: args
+      integer(c_int), dimension(*), intent(in) :: icelltype, ibound
+      integer(c_int), value, intent(in) :: nhfb, ivsc, namat
+      integer(c_int), dimension(*), intent(in) :: noden, nodem, idxloc
+      real(c_double), dimension(*), intent(in) :: hydchr, hnew, viscratio
+      integer(c_int), dimension(*), intent(in) :: isym, idxglo
+      real(c_double), dimension(*), intent(inout) :: amat
+      real(c_double), dimension(*), intent(inout) :: condsav
+    end subroutine gwf_hfb_rs_assemble_fc
     subroutine gwf_hfb_rs_cq(args, icelltype, ibound, nhfb, noden, nodem, &
                              idxloc, hydchr, ivsc, hnew, condsav, flowja) &
       bind(C, name='gwf_hfb_rs_cq')
@@ -257,12 +272,9 @@ contains
     ! -- local
     integer(I4B) :: nodes, nja
     integer(I4B) :: ihfb, n, m
-    integer(I4B) :: ipos
-    integer(I4B) :: idiag, isymcon
     integer(I4B) :: ixt3d
-    real(DP) :: cond, aterm
-    real(DP), dimension(:), allocatable :: viscratio, condhfb, aterms
-    integer(I4B), dimension(:), allocatable :: iapply
+    real(DP), dimension(:), allocatable :: viscratio, condhfb
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     ! -- initialize variables
     nodes = this%dis%nodes
@@ -298,34 +310,12 @@ contains
       ! -- For Newton, the effect of the barrier is included in condsat.
       if (this%inewton == 0) then
         call this%visc_ratios(hnew, .false., viscratio)
-        allocate (aterms(this%nhfb))
-        allocate (iapply(this%nhfb))
-        do ihfb = 1, this%nhfb
-          aterms(ihfb) = matrix_sln%get_value_pos(idxglo(this%idxloc(ihfb)))
-        end do
-        call gwf_hfb_rs_fc(this%dis%rs_args(), this%icelltype, this%ibound, &
-                           this%nhfb, this%noden, this%nodem, this%idxloc, &
-                           this%hydchr, this%ivsc, hnew, viscratio, aterms, &
-                           this%condsav, iapply)
-        do ihfb = 1, this%nhfb
-          if (iapply(ihfb) == 0) cycle
-          ipos = this%idxloc(ihfb)
-          n = this%noden(ihfb)
-          m = this%nodem(ihfb)
-          aterm = aterms(ihfb)
-          cond = this%condsav(ihfb)
-          !
-          ! -- Fill row n diag and off diag
-          idiag = this%ia(n)
-          call matrix_sln%add_value_pos(idxglo(idiag), aterm - cond)
-          call matrix_sln%set_value_pos(idxglo(ipos), cond)
-          !
-          ! -- Fill row m diag and off diag
-          isymcon = this%isym(ipos)
-          idiag = this%ia(m)
-          call matrix_sln%add_value_pos(idxglo(idiag), aterm - cond)
-          call matrix_sln%set_value_pos(idxglo(isymcon), cond)
-        end do
+        amat => matrix_sln%get_values()
+        call gwf_hfb_rs_assemble_fc(this%dis%rs_args(), this%icelltype, &
+                                    this%ibound, this%nhfb, this%noden, &
+                                    this%nodem, this%idxloc, this%hydchr, &
+                                    this%ivsc, hnew, viscratio, this%isym, &
+                                    idxglo, size(amat), amat, this%condsav)
       end if
       !
     end if

@@ -180,6 +180,49 @@ pub fn fc(
     }
 }
 
+/// Replace the conductance of each barrier's connection in the matrix
+/// values `amat` with the conductance combined with the barrier (hfb_fc
+/// without XT3D or Newton-Raphson): the old values are read first, and the
+/// diagonal of each cell gets the difference. `isym` and `idxglo` are
+/// 1-based positions.
+#[allow(clippy::too_many_arguments)]
+pub fn assemble_fc(
+    g: &Grid,
+    b: &Barriers,
+    ibound: &[i32],
+    ivsc: i32,
+    hnew: &[f64],
+    viscratio: &[f64],
+    isym: &[i32],
+    idxglo: &[i32],
+    amat: &mut [f64],
+    condsav: &mut [f64],
+) {
+    let nhfb = b.hydchr.len();
+    let glo = |ipos: usize| (idxglo[ipos] - 1) as usize;
+    let mut aterm = vec![DZERO; nhfb];
+    for i in 0..nhfb {
+        aterm[i] = amat[glo(b.idxloc[i] as usize - 1)];
+    }
+    let mut apply = vec![0; nhfb];
+    fc(
+        g, b, ibound, ivsc, hnew, viscratio, &aterm, condsav, &mut apply,
+    );
+    for i in 0..nhfb {
+        if apply[i] == 0 {
+            continue;
+        }
+        let ipos = b.idxloc[i] as usize - 1;
+        let (n, m) = b.cells(i);
+        let cond = condsav[i];
+        amat[glo(g.ia[n] as usize - 1)] += aterm[i] - cond;
+        amat[glo(ipos)] = cond;
+        let isymcon = isym[ipos] as usize - 1;
+        amat[glo(g.ia[m] as usize - 1)] += aterm[i] - cond;
+        amat[glo(isymcon)] = cond;
+    }
+}
+
 /// Flow across each barrier from the conductance saved by fc (hfb_cq
 /// without XT3D or Newton-Raphson).
 pub fn cq(
