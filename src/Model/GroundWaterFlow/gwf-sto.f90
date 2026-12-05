@@ -69,6 +69,14 @@ module GwfStoModule
       real(c_double), dimension(2, *), intent(inout) :: amat
       integer(c_int), dimension(*), intent(inout) :: nterm
     end subroutine gwf_sto_fn
+    subroutine gwf_sto_assemble(nodes, nja, namat, terms, nterm, ia, idxglo, &
+                                amat) bind(C, name='gwf_sto_assemble')
+      import :: c_int, c_double
+      integer(c_int), value, intent(in) :: nodes, nja, namat
+      real(c_double), dimension(2, *), intent(in) :: terms
+      integer(c_int), dimension(*), intent(in) :: nterm, ia, idxglo
+      real(c_double), dimension(*), intent(inout) :: amat
+    end subroutine gwf_sto_assemble
     subroutine gwf_sto_cq(args, hnew, hold, ia, nja, flowja, strgss, strgsy) &
       bind(C, name='gwf_sto_cq')
       import :: StoArgsType, c_double, c_int
@@ -360,16 +368,14 @@ contains
     real(DP), dimension(:), intent(in) :: h_new !< current heads
     ! local
     type(StoArgsType) :: args
-    integer(I4B) :: n, i, idiag
+    real(DP), dimension(:), pointer, contiguous :: amat
 
     args = this%sto%rs_args()
     call gwf_sto_fc(args, h_old, h_new, rhs, this%amat, this%nterm)
-    do n = 1, this%sto%dis%nodes
-      idiag = this%sto%dis%con%ia(n)
-      do i = 1, this%nterm(n)
-        call matrix_sln%add_value_pos(idxglo(idiag), this%amat(i, n))
-      end do
-    end do
+    amat => matrix_sln%get_values()
+    call gwf_sto_assemble(this%sto%dis%nodes, size(idxglo), size(amat), &
+                          this%amat, this%nterm, this%sto%dis%con%ia, &
+                          idxglo, amat)
 
   end subroutine default_storage_fc
 
@@ -449,16 +455,14 @@ contains
     real(DP), dimension(:), intent(in) :: h_new !< current heads
     ! local
     type(StoArgsType) :: args
-    integer(I4B) :: n, i, idiag
+    real(DP), dimension(:), pointer, contiguous :: amat
 
     args = this%sto%rs_args()
     call gwf_sto_fn(args, h_new, rhs, this%amat, this%nterm)
-    do n = 1, this%sto%dis%nodes
-      idiag = this%sto%dis%con%ia(n)
-      do i = 1, this%nterm(n)
-        call matrix_sln%add_value_pos(idxglo(idiag), this%amat(i, n))
-      end do
-    end do
+    amat => matrix_sln%get_values()
+    call gwf_sto_assemble(this%sto%dis%nodes, size(idxglo), size(amat), &
+                          this%amat, this%nterm, this%sto%dis%con%ia, &
+                          idxglo, amat)
 
   end subroutine default_storage_fn
 

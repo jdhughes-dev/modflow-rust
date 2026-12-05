@@ -209,9 +209,31 @@ impl Storage<'_> {
     }
 }
 
+/// Add the diagonal terms of each cell, the first `nterm` of its pair, to
+/// the matrix values `amat` at the solution position `idxglo` of the cell's
+/// diagonal, in order (default_storage_fc and default_storage_fn). `ia`
+/// and `idxglo` are 1-based.
+pub fn assemble(terms: &[[f64; 2]], nterm: &[i32], ia: &[i32], idxglo: &[i32], amat: &mut [f64]) {
+    for n in 0..nterm.len() {
+        let idiag = (idxglo[ia[n] as usize - 1] - 1) as usize;
+        for term in &terms[n][..nterm[n] as usize] {
+            amat[idiag] += term;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assemble_adds_each_term_on_the_diagonal() {
+        let ia = [1, 2, 3];
+        let idxglo = [3, 1];
+        let mut amat = [0.0; 3];
+        assemble(&[[1.0, 2.0], [4.0, 8.0]], &[2, 1], &ia, &idxglo, &mut amat);
+        assert_eq!(amat, [4.0, 0.0, 3.0]);
+    }
 
     /// Three cells: confined, convertible and half full, and inactive.
     fn storage<'a>(ibound: &'a [i32], iconvert: &'a [i32]) -> Storage<'a> {

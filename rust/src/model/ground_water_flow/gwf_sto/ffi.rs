@@ -140,3 +140,32 @@ pub unsafe extern "C" fn gwf_sto_cq(
         );
     }
 }
+
+/// Add the diagonal terms of each of `nodes` cells to the matrix values
+/// `amat` of `namat` entries; `ia` holds `nodes + 1` values and `idxglo`
+/// `nja`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_sto_assemble(
+    nodes: i32,
+    nja: i32,
+    namat: i32,
+    terms: *const [f64; 2],
+    nterm: *const i32,
+    ia: *const i32,
+    idxglo: *const i32,
+    amat: *mut f64,
+) {
+    let n = nodes.max(0) as usize;
+    if n == 0 {
+        return;
+    }
+    unsafe {
+        super::assemble(
+            from_raw_parts(terms, n),
+            from_raw_parts(nterm, n),
+            from_raw_parts(ia, n + 1),
+            from_raw_parts(idxglo, nja.max(0) as usize),
+            from_raw_parts_mut(amat, namat.max(0) as usize),
+        );
+    }
+}
