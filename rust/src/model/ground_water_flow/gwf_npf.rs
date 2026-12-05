@@ -323,6 +323,81 @@ impl Npf<'_> {
         }
     }
 
+    /// Add the conductance of each connection of the default formulation
+    /// to the matrix values `amat`, at the solution positions `idxglo`
+    /// (1-based), in the order the Fortran added them: the cell and its
+    /// neighbor, or only the cell for a perched connection
+    /// (default_flow_fc).
+    pub fn assemble_fc(&self, cond: &[f64], perched: &[i32], idxglo: &[i32], amat: &mut [f64]) {
+        let nodes = self.ibound.len();
+        for n in 0..nodes {
+            let idiag = (idxglo[self.ia[n] as usize - 1] - 1) as usize;
+            let first = self.ia[n] as usize;
+            let last = (self.ia[n + 1] - 1) as usize;
+            for ipos in first..last {
+                if self.mask[ipos] == 0 {
+                    continue;
+                }
+                let m = (self.ja[ipos] - 1) as usize;
+                if m < n || self.iformulation[ipos] != DEFAULT_FLOW {
+                    continue;
+                }
+                let c = cond[ipos];
+                let isymcon = (idxglo[self.isym[ipos] as usize - 1] - 1) as usize;
+                if perched[ipos] != 0 {
+                    amat[idiag] += -c;
+                    amat[isymcon] += c;
+                } else {
+                    let idiagm = (idxglo[self.ia[m] as usize - 1] - 1) as usize;
+                    amat[(idxglo[ipos] - 1) as usize] += c;
+                    amat[idiag] += -c;
+                    amat[isymcon] += c;
+                    amat[idiagm] += -c;
+                }
+            }
+        }
+    }
+
+    /// Add the Newton-Raphson term of each connection of the default
+    /// formulation to the matrix values `amat`, at the solution positions
+    /// `idxglo` (1-based), on the row of its upstream cell; the term of a
+    /// neighbor that is not active is left out (default_flow_fn).
+    pub fn assemble_fn(&self, term: &[f64], upstream: &[i32], idxglo: &[i32], amat: &mut [f64]) {
+        let nodes = self.ibound.len();
+        for n in 0..nodes {
+            let idiag = (idxglo[self.ia[n] as usize - 1] - 1) as usize;
+            let first = self.ia[n] as usize;
+            let last = (self.ia[n + 1] - 1) as usize;
+            for ipos in first..last {
+                if self.mask[ipos] == 0 {
+                    continue;
+                }
+                let m = (self.ja[ipos] - 1) as usize;
+                if m < n || self.iformulation[ipos] != DEFAULT_FLOW {
+                    continue;
+                }
+                let t = term[ipos];
+                match upstream[ipos] {
+                    UPSTREAM_N => {
+                        amat[idiag] += t;
+                        if self.ibound[m] > 0 {
+                            let isymcon = (idxglo[self.isym[ipos] as usize - 1] - 1) as usize;
+                            amat[isymcon] += -t;
+                        }
+                    }
+                    UPSTREAM_M => {
+                        if self.ibound[n] > 0 {
+                            amat[(idxglo[ipos] - 1) as usize] += t;
+                        }
+                        let idiagm = (idxglo[self.ia[m] as usize - 1] - 1) as usize;
+                        amat[idiagm] += -t;
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+
     /// Saturated conductance of each connection of `node` (calc_condsat):
     /// full cells, or at the starting heads with THICKSTRT. With
     /// `upper_only`, only the connections to higher-numbered cells.

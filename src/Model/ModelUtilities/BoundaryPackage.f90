@@ -73,6 +73,14 @@ module BndModule
       real(c_double), dimension(*), intent(in) :: qtomvr
       real(c_double), dimension(*), intent(inout) :: simvals, simtomvr
     end subroutine bnd_rs_cq_simtomvr
+    subroutine bnd_rs_fc(nbound, nodes, nja, namat, nodelist, ibound, &
+                         wetlake, hcof, bndrhs, ia, idxglo, rhs, amat) &
+      bind(C, name='bnd_rs_fc')
+      import :: c_int, c_double
+      integer(c_int), value :: nbound, nodes, nja, namat, wetlake
+      integer(c_int), dimension(*), intent(in) :: nodelist, ibound, ia, idxglo
+      real(c_double), dimension(*), intent(inout) :: hcof, bndrhs, rhs, amat
+    end subroutine bnd_rs_fc
   end interface
 
   !> @brief BndType
@@ -159,6 +167,7 @@ module BndModule
     procedure :: bnd_reset
     procedure :: bnd_cf
     procedure :: bnd_fc
+    procedure :: bnd_fc_rs
     procedure :: bnd_fn
     procedure :: bnd_nur
     procedure :: bnd_cc
@@ -492,19 +501,33 @@ contains
     integer(I4B), dimension(:), intent(in) :: ia !< solution CRS row pointers
     integer(I4B), dimension(:), intent(in) :: idxglo !< mapping vector for model (local) to solution (global)
     class(MatrixBaseType), pointer :: matrix_sln !< solution coefficient matrix
-    ! -- local
-    integer(I4B) :: i
-    integer(I4B) :: n
-    integer(I4B) :: ipos
     !
     ! -- Copy package rhs and hcof into solution rhs and amat
-    do i = 1, this%nbound
-      n = this%nodelist(i)
-      rhs(n) = rhs(n) + this%rhs(i)
-      ipos = ia(n)
-      call matrix_sln%add_value_pos(idxglo(ipos), this%hcof(i))
-    end do
+    call this%bnd_fc_rs(rhs, ia, idxglo, matrix_sln, 0)
   end subroutine bnd_fc
+
+  !> @brief Copy package rhs and hcof into the model rhs and the matrix
+  !!
+  !! Adds each boundary's terms in Rust, writing the matrix values directly;
+  !! with wetlake set to 1, a boundary in a wet lake cell gets no terms.
+  !<
+  subroutine bnd_fc_rs(this, rhs, ia, idxglo, matrix_sln, wetlake)
+    ! -- dummy
+    class(BndType) :: this !< BndType object
+    real(DP), dimension(:), intent(inout) :: rhs !< right-hand side vector for model
+    integer(I4B), dimension(:), intent(in) :: ia !< model CRS row pointers
+    integer(I4B), dimension(:), intent(in) :: idxglo !< mapping vector for model (local) to solution (global)
+    class(MatrixBaseType), pointer :: matrix_sln !< solution coefficient matrix
+    integer(I4B), intent(in) :: wetlake !< 1 to leave out boundaries in wet lake cells
+    ! -- local
+    real(DP), dimension(:), pointer, contiguous :: amat
+    !
+    if (this%nbound == 0) return
+    amat => matrix_sln%get_values()
+    call bnd_rs_fc(this%nbound, size(rhs), size(idxglo), size(amat), &
+                   this%nodelist, this%ibound, wetlake, this%hcof, &
+                   this%rhs, ia, idxglo, rhs, amat)
+  end subroutine bnd_fc_rs
 
   !> @brief Add Newton-Raphson terms for package into solution.
   !!

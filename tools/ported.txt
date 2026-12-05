@@ -166,6 +166,7 @@ src/Utilities/LinearAlgebraUtils.f90                                      9f1ec0
 src/Utilities/LocalCellExtrema.f90                                        cd46c7d1e2c6fa69da8ed4e39ef98c2cfa4984b3  rust/src/utilities/local_cell_extrema.rs
 src/Utilities/MathUtil.f90                                                45862b7f83718f37a190e9b8fd3dfd054c328148  rust/src/solution/linear_methods/ims_linear_base.rs
 src/Utilities/MathUtil.f90                                                45862b7f83718f37a190e9b8fd3dfd054c328148  rust/src/utilities/math_util.rs
+src/Utilities/Matrix/MatrixBase.f90                                       6af0613199b704b5a7da727ecfca2a03ccb19bed  src/Utilities/Matrix/MatrixBase.f90
 src/Utilities/Memory/Memory.F90                                           252f771a76543f7f1e2d7f975c75f4332afa12af  src/Utilities/Memory/Memory.F90
 src/Utilities/Memory/MemoryManager.f90                                    19516d3c4cbf781dcc21a373ae471ac94288d941  src/Utilities/Memory/MemoryManager.f90
 src/Utilities/Observation/Obs.f90                                         70ffffe5e78ae5def9af208dd69ebfb4065c3a1b  src/Utilities/Observation/Obs.f90

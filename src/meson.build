@@ -435,7 +435,7 @@ modflow_sources = files(
     upstream_src / 'Utilities' / 'Idm' / 'mf6blockfile' / 'StructArray.f90',
     upstream_src / 'Utilities' / 'Idm' / 'mf6blockfile' / 'StructVector.f90',
     upstream_src / 'Utilities' / 'Idm' / 'netcdf' / 'NCFileVars.f90',
-    upstream_src / 'Utilities' / 'Matrix' / 'MatrixBase.f90',
+    'Utilities' / 'Matrix' / 'MatrixBase.f90',
     upstream_src / 'Utilities' / 'Matrix' / 'SparseMatrix.f90',
     'Utilities' / 'Memory' / 'Memory.F90',
     upstream_src / 'Utilities' / 'Memory' / 'MemoryAlias.f90',

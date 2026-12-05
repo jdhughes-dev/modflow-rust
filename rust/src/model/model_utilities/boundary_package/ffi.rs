@@ -11,7 +11,7 @@
 
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-use super::{Boundaries, cq_simrate, cq_simtomvr};
+use super::{Boundaries, assemble, cq_simrate, cq_simtomvr};
 
 /// Boundaries of a package, as the Fortran passes them.
 #[repr(C)]
@@ -118,6 +118,43 @@ pub unsafe extern "C" fn bnd_rs_cq_simtomvr(
             values(qtomvr, nb),
             values_mut(simvals, nb),
             values_mut(simtomvr, nb),
+        );
+    }
+}
+
+/// Add the terms of each boundary to the model right-hand side and the
+/// matrix values (bnd_fc); `wetlake` is 1 to leave out boundaries in wet
+/// lake cells. `ia` holds `nodes + 1` and `idxglo` `nja` values, and `amat`
+/// `namat`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bnd_rs_fc(
+    nbound: i32,
+    nodes: i32,
+    nja: i32,
+    namat: i32,
+    nodelist: *const i32,
+    ibound: *const i32,
+    wetlake: i32,
+    hcof: *mut f64,
+    bndrhs: *mut f64,
+    ia: *const i32,
+    idxglo: *const i32,
+    rhs: *mut f64,
+    amat: *mut f64,
+) {
+    let nb = nbound.max(0) as usize;
+    let nodes = nodes.max(0) as usize;
+    unsafe {
+        assemble(
+            values(nodelist, nb),
+            values(ibound, nodes),
+            wetlake != 0,
+            values_mut(hcof, nb),
+            values_mut(bndrhs, nb),
+            values(ia, nodes + 1),
+            values(idxglo, nja.max(0) as usize),
+            values_mut(rhs, nodes),
+            values_mut(amat, namat.max(0) as usize),
         );
     }
 }

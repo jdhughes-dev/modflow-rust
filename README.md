@@ -350,9 +350,19 @@ undefined.
 A kernel loops over the cells in Rust (`rust/src/model/`, mirroring
 `src/Model/`), with the arrays passed from the Fortran package. It updates
 the right-hand side and flows itself, in the order the Fortran added to
-them, and returns the matrix terms for the Fortran to add to the solution
-matrix, so IMS and PETSc are unchanged. Additions to one value keep their
-Fortran order, since a different order changes the last bit.
+them. Additions to one value keep their Fortran order, since a different
+order changes the last bit.
+
+Matrix terms: both solution matrices keep their values in CSR order in the
+memory manager (`AMAT`, or `AMAT_PETSC` for PETSc), and `add_value_pos`
+adds to a position of them, so a kernel can add its terms in Rust:
+`MatrixBaseType%get_values` (in the replacement `MatrixBase.f90`) returns
+them. The NPF conductances and Newton-Raphson terms, and the terms of the
+boundary packages (`bnd_fc`; EVT and RCH, which leave out wet lake cells;
+and DRN, RIV, WEL, and GHB without the mover, which is still fed from the
+Fortran loop) are added this way. This is the first part of moving a
+model's stages to Rust (README step 6, part two). Other kernels still
+return their matrix terms for the Fortran to add.
 
 Discretization: `dis.rs`, `disv.rs`, and `disu.rs` (in
 `rust/src/model/discretization/`) fill the reduced and user node numbers

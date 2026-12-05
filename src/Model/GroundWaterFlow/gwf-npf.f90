@@ -360,6 +360,26 @@ module GwfNpfModule
       real(c_double), dimension(*), intent(inout) :: cond
       integer(c_int), dimension(*), intent(inout) :: perched
     end subroutine gwf_npf_fc
+    subroutine gwf_npf_assemble_fc(args, cond, perched, idxglo, namat, &
+                                   amat) bind(C, name='gwf_npf_assemble_fc')
+      import :: NpfArgsType, c_double, c_int
+      type(NpfArgsType), intent(in) :: args
+      real(c_double), dimension(*), intent(in) :: cond
+      integer(c_int), dimension(*), intent(in) :: perched
+      integer(c_int), dimension(*), intent(in) :: idxglo
+      integer(c_int), value, intent(in) :: namat
+      real(c_double), dimension(*), intent(inout) :: amat
+    end subroutine gwf_npf_assemble_fc
+    subroutine gwf_npf_assemble_fn(args, term, upstream, idxglo, namat, &
+                                   amat) bind(C, name='gwf_npf_assemble_fn')
+      import :: NpfArgsType, c_double, c_int
+      type(NpfArgsType), intent(in) :: args
+      real(c_double), dimension(*), intent(in) :: term
+      integer(c_int), dimension(*), intent(in) :: upstream
+      integer(c_int), dimension(*), intent(in) :: idxglo
+      integer(c_int), value, intent(in) :: namat
+      real(c_double), dimension(*), intent(inout) :: amat
+    end subroutine gwf_npf_assemble_fn
     subroutine gwf_npf_fn(args, hnew, rhs, term, upstream) &
       bind(C, name='gwf_npf_fn')
       import :: NpfArgsType, c_double, c_int
@@ -943,35 +963,16 @@ contains
     real(DP), dimension(:), intent(inout) :: hnew !< new head values
     ! local
     type(NpfArgsType) :: args
-    integer(I4B) :: n, m, ipos, idiag, idiagm, isymcon
-    real(DP) :: cond
+    real(DP), dimension(:), pointer, contiguous :: amat
 
     if (.not. allocated(this%cond)) call this%rs_setup()
     args = this%rs_args()
     call gwf_npf_fc(args, hnew, rhs, this%cond, this%perched)
 
     ! add the conductances to the matrix in the order the Fortran did
-    do n = 1, this%npf%dis%nodes
-      do ipos = this%npf%dis%con%ia(n) + 1, this%npf%dis%con%ia(n + 1) - 1
-        if (this%npf%dis%con%mask(ipos) == 0) cycle
-        m = this%npf%dis%con%ja(ipos)
-        if (m < n) cycle
-        if (this%npf%iformulation(ipos) /= DEFAULT_FLOW) cycle
-        cond = this%cond(ipos)
-        idiag = this%npf%dis%con%ia(n)
-        isymcon = this%npf%dis%con%isym(ipos)
-        if (this%perched(ipos) /= 0) then
-          call matrix_sln%add_value_pos(idxglo(idiag), -cond)
-          call matrix_sln%add_value_pos(idxglo(isymcon), cond)
-        else
-          idiagm = this%npf%dis%con%ia(m)
-          call matrix_sln%add_value_pos(idxglo(ipos), cond)
-          call matrix_sln%add_value_pos(idxglo(idiag), -cond)
-          call matrix_sln%add_value_pos(idxglo(isymcon), cond)
-          call matrix_sln%add_value_pos(idxglo(idiagm), -cond)
-        end if
-      end do
-    end do
+    amat => matrix_sln%get_values()
+    call gwf_npf_assemble_fc(args, this%cond, this%perched, idxglo, &
+                             size(amat), amat)
 
   end subroutine default_flow_fc
 
@@ -1052,40 +1053,17 @@ contains
     real(DP), dimension(:), intent(inout) :: rhs !< right-hand side vector
     real(DP), dimension(:), intent(inout) :: hnew !< new head values
     ! local
-    integer(I4B) :: n, m, ipos
     type(NpfArgsType) :: args
-    integer(I4B) :: idiag, idiagm, isymcon
-    real(DP) :: term
+    real(DP), dimension(:), pointer, contiguous :: amat
 
     if (.not. allocated(this%cond)) call this%rs_setup()
     args = this%rs_args()
     call gwf_npf_fn(args, hnew, rhs, this%term, this%upstream)
 
     ! add the terms to the matrix in the order the Fortran did
-    do n = 1, this%npf%dis%nodes
-      do ipos = this%npf%dis%con%ia(n) + 1, this%npf%dis%con%ia(n + 1) - 1
-        if (this%npf%dis%con%mask(ipos) == 0) cycle
-        m = this%npf%dis%con%ja(ipos)
-        if (m < n) cycle
-        if (this%npf%iformulation(ipos) /= DEFAULT_FLOW) cycle
-        term = this%term(ipos)
-        idiag = this%npf%dis%con%ia(n)
-        idiagm = this%npf%dis%con%ia(m)
-        isymcon = this%npf%dis%con%isym(ipos)
-        select case (this%upstream(ipos))
-        case (1)
-          call matrix_sln%add_value_pos(idxglo(idiag), term)
-          if (this%npf%ibound(m) > 0) then
-            call matrix_sln%add_value_pos(idxglo(isymcon), -term)
-          end if
-        case (2)
-          if (this%npf%ibound(n) > 0) then
-            call matrix_sln%add_value_pos(idxglo(ipos), term)
-          end if
-          call matrix_sln%add_value_pos(idxglo(idiagm), -term)
-        end select
-      end do
-    end do
+    amat => matrix_sln%get_values()
+    call gwf_npf_assemble_fn(args, this%term, this%upstream, idxglo, &
+                             size(amat), amat)
   end subroutine default_flow_fn
 
   !> @brief Under-relaxation

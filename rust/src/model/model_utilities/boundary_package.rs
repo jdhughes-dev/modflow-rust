@@ -61,6 +61,42 @@ impl Boundaries<'_> {
     }
 }
 
+/// Cell status of a cell that is a wet lake (IWETLAKE)
+pub const IWETLAKE: i32 = 10000;
+
+/// Add the right-hand side of each boundary to the model `rhs` and its
+/// diagonal term to the matrix values `amat`, at the solution position
+/// `idxglo` of the cell's diagonal (bnd_fc). `ia` and `idxglo` are 1-based.
+/// With `wetlake`, a boundary in a wet lake cell gets no terms, and its
+/// own are zeroed (evt_fc, rch_fc). A boundary without a cell is skipped.
+#[allow(clippy::too_many_arguments)]
+pub fn assemble(
+    nodelist: &[i32],
+    ibound: &[i32],
+    wetlake: bool,
+    hcof: &mut [f64],
+    bndrhs: &mut [f64],
+    ia: &[i32],
+    idxglo: &[i32],
+    rhs: &mut [f64],
+    amat: &mut [f64],
+) {
+    for i in 0..nodelist.len() {
+        if nodelist[i] <= 0 {
+            continue;
+        }
+        let n = nodelist[i] as usize - 1;
+        if wetlake && ibound[n] == IWETLAKE {
+            hcof[i] = DZERO;
+            bndrhs[i] = DZERO;
+            continue;
+        }
+        rhs[n] += bndrhs[i];
+        let ipos = ia[n] as usize - 1;
+        amat[(idxglo[ipos] - 1) as usize] += hcof[i];
+    }
+}
+
 /// Flow from each boundary into its cell, added to the cell's diagonal
 /// position of `flowja` (bnd_cq_simrate). `ia` is 1-based.
 #[allow(clippy::too_many_arguments)]
@@ -124,6 +160,47 @@ pub fn cq_simtomvr(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn assemble_adds_terms_on_the_diagonal() {
+        // two cells; cell 2 is a wet lake
+        let ia = [1, 3, 5];
+        let idxglo = [11, 12, 13, 14];
+        let mut amat = [0.0; 14];
+        let mut rhs = [0.0; 2];
+        let mut hcof = [-1.0, -2.0, -3.0];
+        let mut bndrhs = [1.0, 2.0, 3.0];
+        let nodelist = [1, 2, 0];
+        let ibound = [1, IWETLAKE];
+        assemble(
+            &nodelist,
+            &ibound,
+            true,
+            &mut hcof,
+            &mut bndrhs,
+            &ia,
+            &idxglo,
+            &mut rhs,
+            &mut amat,
+        );
+        assert_eq!(rhs, [1.0, 0.0]);
+        assert_eq!(amat[10], -1.0);
+        assert_eq!(amat[12], 0.0);
+        assert_eq!((hcof[1], bndrhs[1]), (0.0, 0.0));
+        assemble(
+            &nodelist,
+            &ibound,
+            false,
+            &mut hcof,
+            &mut bndrhs,
+            &ia,
+            &idxglo,
+            &mut rhs,
+            &mut amat,
+        );
+        assert_eq!(rhs, [2.0, 0.0]);
+        assert_eq!(amat[10], -2.0);
+    }
 
     #[test]
     fn flows_go_to_the_diagonal_of_active_cells() {

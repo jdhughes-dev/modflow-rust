@@ -496,3 +496,49 @@ pub unsafe extern "C" fn gwf_npf_wetdry(
         *err = e.unwrap_or_default();
     }
 }
+
+/// Add the conductances of the default formulation to the matrix values
+/// `amat` of `namat` entries; `idxglo` holds `nja` 1-based positions.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_npf_assemble_fc(
+    args: *const NpfArgs,
+    cond: *const f64,
+    perched: *const i32,
+    idxglo: *const i32,
+    namat: i32,
+    amat: *mut f64,
+) {
+    unsafe {
+        let a = &*args;
+        let nja = a.nja.max(0) as usize;
+        npf(a).assemble_fc(
+            from_raw_parts(cond, nja),
+            from_raw_parts(perched, nja),
+            from_raw_parts(idxglo, nja),
+            from_raw_parts_mut(amat, namat.max(0) as usize),
+        );
+    }
+}
+
+/// Add the Newton-Raphson terms of the default formulation to the matrix
+/// values `amat` of `namat` entries; `idxglo` holds `nja` 1-based positions.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_npf_assemble_fn(
+    args: *const NpfArgs,
+    term: *const f64,
+    upstream: *const i32,
+    idxglo: *const i32,
+    namat: i32,
+    amat: *mut f64,
+) {
+    unsafe {
+        let a = &*args;
+        let nja = a.nja.max(0) as usize;
+        npf(a).assemble_fn(
+            from_raw_parts(term, nja),
+            from_raw_parts(upstream, nja),
+            from_raw_parts(idxglo, nja),
+            from_raw_parts_mut(amat, namat.max(0) as usize),
+        );
+    }
+}
