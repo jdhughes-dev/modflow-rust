@@ -6,6 +6,20 @@ module MatrixBaseModule
   implicit none
   private
 
+  public :: matrix_rs_add_values
+
+  interface
+    !> Add n values at model positions pos to the matrix values amat
+    subroutine matrix_rs_add_values(n, pos, val, nja, idxglo, namat, amat) &
+      bind(C, name='matrix_rs_add_values')
+      use, intrinsic :: iso_c_binding, only: c_int, c_double
+      integer(c_int), value :: n, nja, namat
+      integer(c_int), dimension(*), intent(in) :: pos, idxglo
+      real(c_double), dimension(*), intent(in) :: val
+      real(c_double), dimension(*), intent(inout) :: amat
+    end subroutine matrix_rs_add_values
+  end interface
+
   type, public, abstract :: MatrixBaseType
     character(len=LENMEMPATH) :: memory_path
   contains

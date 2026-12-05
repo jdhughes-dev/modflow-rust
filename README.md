@@ -360,7 +360,8 @@ adds to a position of them, so a kernel can add its terms in Rust:
 them. The NPF conductances and Newton-Raphson terms, the storage terms
 (`default_storage_fc` and `default_storage_fn`), the HFB barrier
 conductances without XT3D or Newton-Raphson (which read the conductance
-NPF added and replace it), and the terms of the
+NPF added and replace it), the BUY density terms, the Newton-Raphson terms
+of DRN and of WEL without a flow reduction provider, and the terms of the
 boundary packages (`bnd_fc`; EVT and RCH, which leave out wet lake cells;
 and DRN, RIV, WEL, and GHB without the mover, which is still fed from the
 Fortran loop) are added this way. This is the first part of moving a

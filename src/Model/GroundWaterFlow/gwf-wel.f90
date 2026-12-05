@@ -650,11 +650,7 @@ contains
       args = this%rs_args()
       wargs = this%wel_args()
       call gwf_wel_fn(args, wargs, this%rhs, rhs, amat)
-      do i = 1, this%nbound
-        if (amat(i) == DZERO) cycle
-        ipos = ia(this%nodelist(i))
-        call matrix_sln%add_value_pos(idxglo(ipos), amat(i))
-      end do
+      call this%bnd_add_diagonal_rs(amat, ia, idxglo, matrix_sln)
       deallocate (amat)
     else
       do i = 1, this%nbound

@@ -11,7 +11,7 @@
 
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-use super::{Boundaries, assemble, cq_simrate, cq_simtomvr};
+use super::{Boundaries, assemble, assemble_diagonal, cq_simrate, cq_simtomvr};
 
 /// Boundaries of a package, as the Fortran passes them.
 #[repr(C)]
@@ -154,6 +154,33 @@ pub unsafe extern "C" fn bnd_rs_fc(
             values(ia, nodes + 1),
             values(idxglo, nja.max(0) as usize),
             values_mut(rhs, nodes),
+            values_mut(amat, namat.max(0) as usize),
+        );
+    }
+}
+
+/// Add the nonzero diagonal term of each boundary to the matrix values
+/// (drn_fn, wel_fn). `ia` holds `nodes + 1` and `idxglo` `nja` values, and
+/// `amat` `namat`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bnd_rs_add_diagonal(
+    nbound: i32,
+    nodes: i32,
+    nja: i32,
+    namat: i32,
+    nodelist: *const i32,
+    terms: *const f64,
+    ia: *const i32,
+    idxglo: *const i32,
+    amat: *mut f64,
+) {
+    let nb = nbound.max(0) as usize;
+    unsafe {
+        assemble_diagonal(
+            values(nodelist, nb),
+            values(terms, nb),
+            values(ia, nodes.max(0) as usize + 1),
+            values(idxglo, nja.max(0) as usize),
             values_mut(amat, namat.max(0) as usize),
         );
     }

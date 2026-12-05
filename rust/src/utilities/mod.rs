@@ -19,6 +19,7 @@ pub mod input_output;
 pub mod linear_algebra_utils;
 pub mod local_cell_extrema;
 pub mod math_util;
+pub mod matrix;
 pub mod memory;
 pub mod observation;
 pub mod output_control;

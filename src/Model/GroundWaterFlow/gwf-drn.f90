@@ -432,8 +432,6 @@ contains
     ! -- local
     type(BndArgsType) :: args
     real(DP), dimension(:), allocatable :: amat
-    integer(I4B) :: i
-    integer(I4B) :: ipos
     !
     ! -- Newton-Raphson terms of drains with a drainage depth
     if (this%iauxddrncol /= 0 .and. this%nbound > 0) then
@@ -441,11 +439,7 @@ contains
       args = this%rs_args()
       call gwf_drn_fn(args, this%iauxddrncol, this%icubic_scaling, &
                       this%cond, this%elev, rhs, amat)
-      do i = 1, this%nbound
-        if (amat(i) == DZERO) cycle
-        ipos = ia(this%nodelist(i))
-        call matrix_sln%add_value_pos(idxglo(ipos), amat(i))
-      end do
+      call this%bnd_add_diagonal_rs(amat, ia, idxglo, matrix_sln)
       deallocate (amat)
     end if
   end subroutine drn_fn

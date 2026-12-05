@@ -81,6 +81,15 @@ module BndModule
       integer(c_int), dimension(*), intent(in) :: nodelist, ibound, ia, idxglo
       real(c_double), dimension(*), intent(inout) :: hcof, bndrhs, rhs, amat
     end subroutine bnd_rs_fc
+    subroutine bnd_rs_add_diagonal(nbound, nodes, nja, namat, nodelist, &
+                                   terms, ia, idxglo, amat) &
+      bind(C, name='bnd_rs_add_diagonal')
+      import :: c_int, c_double
+      integer(c_int), value :: nbound, nodes, nja, namat
+      integer(c_int), dimension(*), intent(in) :: nodelist, ia, idxglo
+      real(c_double), dimension(*), intent(in) :: terms
+      real(c_double), dimension(*), intent(inout) :: amat
+    end subroutine bnd_rs_add_diagonal
   end interface
 
   !> @brief BndType
@@ -168,6 +177,7 @@ module BndModule
     procedure :: bnd_cf
     procedure :: bnd_fc
     procedure :: bnd_fc_rs
+    procedure :: bnd_add_diagonal_rs
     procedure :: bnd_fn
     procedure :: bnd_nur
     procedure :: bnd_cc
@@ -528,6 +538,25 @@ contains
                    this%nodelist, this%ibound, wetlake, this%hcof, &
                    this%rhs, ia, idxglo, rhs, amat)
   end subroutine bnd_fc_rs
+
+  !> @brief Add the nonzero diagonal term of each boundary to the matrix
+  !<
+  subroutine bnd_add_diagonal_rs(this, terms, ia, idxglo, matrix_sln)
+    ! -- dummy
+    class(BndType) :: this !< BndType object
+    real(DP), dimension(:), intent(in) :: terms !< diagonal term of each boundary
+    integer(I4B), dimension(:), intent(in) :: ia !< model CRS row pointers
+    integer(I4B), dimension(:), intent(in) :: idxglo !< mapping vector for model (local) to solution (global)
+    class(MatrixBaseType), pointer :: matrix_sln !< solution coefficient matrix
+    ! -- local
+    real(DP), dimension(:), pointer, contiguous :: amat
+    !
+    if (this%nbound == 0) return
+    amat => matrix_sln%get_values()
+    call bnd_rs_add_diagonal(this%nbound, size(ia) - 1, size(idxglo), &
+                             size(amat), this%nodelist, terms, ia, idxglo, &
+                             amat)
+  end subroutine bnd_add_diagonal_rs
 
   !> @brief Add Newton-Raphson terms for package into solution.
   !!

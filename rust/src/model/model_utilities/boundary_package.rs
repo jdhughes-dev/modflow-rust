@@ -97,6 +97,25 @@ pub fn assemble(
     }
 }
 
+/// Add the diagonal term of each boundary, unless it is zero, to the
+/// matrix values `amat` at the solution position `idxglo` of its cell's
+/// diagonal (drn_fn, wel_fn). `ia` and `idxglo` are 1-based.
+pub fn assemble_diagonal(
+    nodelist: &[i32],
+    terms: &[f64],
+    ia: &[i32],
+    idxglo: &[i32],
+    amat: &mut [f64],
+) {
+    for i in 0..nodelist.len() {
+        if terms[i] == DZERO {
+            continue;
+        }
+        let n = nodelist[i] as usize - 1;
+        amat[(idxglo[ia[n] as usize - 1] - 1) as usize] += terms[i];
+    }
+}
+
 /// Flow from each boundary into its cell, added to the cell's diagonal
 /// position of `flowja` (bnd_cq_simrate). `ia` is 1-based.
 #[allow(clippy::too_many_arguments)]

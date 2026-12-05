@@ -550,9 +550,10 @@ contains
     real(DP), dimension(:), intent(inout) :: rhs
     real(DP), intent(inout), dimension(:) :: hnew
     ! -- local
-    integer(I4B) :: i, cap, nadd
+    integer(I4B) :: cap, nadd
     integer(I4B), dimension(:), allocatable :: pos
     real(DP), dimension(:), allocatable :: val
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     ! -- at most four additions for each connection
     cap = 4 * this%dis%con%nja
@@ -561,9 +562,9 @@ contains
     nadd = buy_rs_fc(this%npf_args(), newton, this%iform, this%ireadelev, &
                      this%denseref, this%dense, this%elev, hnew, rhs, cap, &
                      pos, val)
-    do i = 1, nadd
-      call matrix_sln%add_value_pos(idxglo(pos(i)), val(i))
-    end do
+    amat => matrix_sln%get_values()
+    call matrix_rs_add_values(nadd, pos, val, size(idxglo), idxglo, &
+                              size(amat), amat)
   end subroutine add_terms
 
   !> @brief Save density array to binary file
