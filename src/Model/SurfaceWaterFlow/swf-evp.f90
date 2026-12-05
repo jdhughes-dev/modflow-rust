@@ -347,17 +347,9 @@ contains
     integer(I4B), dimension(:), intent(in) :: ia
     integer(I4B), dimension(:), intent(in) :: idxglo
     class(MatrixBaseType), pointer :: matrix_sln
-    ! local
-    integer(I4B) :: i, n, ipos
-
+    !
     ! Copy package rhs and hcof into solution rhs and amat
-    do i = 1, this%nbound
-      n = this%nodelist(i)
-      if (n <= 0) cycle
-      rhs(n) = rhs(n) + this%rhs(i)
-      ipos = ia(n)
-      call matrix_sln%add_value_pos(idxglo(ipos), this%hcof(i))
-    end do
+    call this%bnd_fc_rs(rhs, ia, idxglo, matrix_sln, 0)
   end subroutine evp_fc
 
   !> @brief Deallocate memory

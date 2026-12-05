@@ -693,7 +693,8 @@ contains
     real(DP), intent(inout), dimension(:) :: stage
     real(DP), intent(inout), dimension(:) :: stage_old
     ! local
-    integer(I4B) :: i, nadd
+    integer(I4B) :: nadd
+    real(DP), dimension(:), pointer, contiguous :: amat
 
     if (.not. allocated(this%addpos)) then
       allocate (this%addpos(2 * this%dis%con%nja))
@@ -701,9 +702,9 @@ contains
     end if
     nadd = swf_dfw_rs_fc(this%dis%rs_args(), this%dfw_args(), stage, rhs, &
                          this%addpos, this%addval, size(this%addpos))
-    do i = 1, nadd
-      call matrix_sln%add_value_pos(idxglo(this%addpos(i)), this%addval(i))
-    end do
+    amat => matrix_sln%get_values()
+    call matrix_rs_add_values(nadd, this%addpos, this%addval, size(idxglo), &
+                              idxglo, size(amat), amat)
 
   end subroutine dfw_qnm_fc_nr
 

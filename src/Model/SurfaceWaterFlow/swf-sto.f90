@@ -249,7 +249,8 @@ contains
     integer(I4B), intent(in), dimension(:) :: idxglo
     real(DP), intent(inout), dimension(:) :: rhs
     ! -- local
-    integer(I4B) :: i, nadd
+    integer(I4B) :: nadd
+    real(DP), dimension(:), pointer, contiguous :: amat
     ! -- formats
     character(len=*), parameter :: fmtsperror = &
       &"('Detected time step length of zero.  SWF Storage Package cannot be ', &
@@ -271,9 +272,9 @@ contains
     nadd = swf_sto_rs_fc(this%dis%rs_args(), this%sto_args(), stage_old, &
                          stage_new, rhs, this%addpos, this%addval, &
                          size(this%addpos))
-    do i = 1, nadd
-      call matrix_sln%add_value_pos(idxglo(this%addpos(i)), this%addval(i))
-    end do
+    amat => matrix_sln%get_values()
+    call matrix_rs_add_values(nadd, this%addpos, this%addval, size(idxglo), &
+                              idxglo, size(amat), amat)
 
   end subroutine sto_fc
 
