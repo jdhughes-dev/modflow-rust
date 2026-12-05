@@ -14,6 +14,14 @@ pub fn add_values(pos: &[i32], val: &[f64], idxglo: &[i32], amat: &mut [f64]) {
     }
 }
 
+/// Add each value to the matrix values `amat` at the 1-based solution
+/// position `pos`, in order.
+pub fn add_at(pos: &[i32], val: &[f64], amat: &mut [f64]) {
+    for i in 0..pos.len() {
+        amat[(pos[i] - 1) as usize] += val[i];
+    }
+}
+
 /// Set, where `set` is 1, or add each value to the matrix values `amat` at
 /// the 1-based solution position `pos`, in order.
 pub fn apply_ops(pos: &[i32], val: &[f64], set: &[i32], amat: &mut [f64]) {
@@ -30,6 +38,13 @@ pub fn apply_ops(pos: &[i32], val: &[f64], set: &[i32], amat: &mut [f64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn values_add_at_solution_positions() {
+        let mut amat = [0.0; 2];
+        add_at(&[2, 2, 1], &[1.0, 2.0, 4.0], &mut amat);
+        assert_eq!(amat, [4.0, 3.0]);
+    }
 
     #[test]
     fn operations_set_or_add_in_order() {

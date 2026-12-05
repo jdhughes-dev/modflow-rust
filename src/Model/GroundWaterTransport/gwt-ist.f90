@@ -313,9 +313,10 @@ contains
     integer(I4B), dimension(:), intent(in) :: idxglo !< mapping vector for model (local) to solution (global)
     class(MatrixBaseType), pointer :: matrix_sln !< solution coefficient matrix
     ! -- local
-    integer(I4B) :: i, nadd
+    integer(I4B) :: nadd
     integer(I4B), dimension(:), allocatable :: addpos
     real(DP), dimension(:), allocatable :: addval
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     ! -- update the iteration counter
     this%kiter = this%kiter + 1
@@ -323,9 +324,9 @@ contains
     allocate (addpos(this%dis%nodes))
     allocate (addval(this%dis%nodes))
     nadd = gwt_ist_rs_fc(this%ist_args(), this%kiter, rhs, addpos, addval)
-    do i = 1, nadd
-      call matrix_sln%add_value_pos(idxglo(addpos(i)), addval(i))
-    end do
+    amat => matrix_sln%get_values()
+    call matrix_rs_add_values(nadd, addpos, addval, size(idxglo), &
+                              idxglo, size(amat), amat)
     deallocate (addpos)
     deallocate (addval)
   end subroutine ist_fc

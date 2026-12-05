@@ -832,6 +832,7 @@ contains
     ! -- local
     type(AptTermType), dimension(APT_MAXTERM) :: terms
     integer(I4B) :: i, nterm, maxadd, nadd
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     ! -- package terms, in the order they are added
     nterm = 0
@@ -862,9 +863,8 @@ contains
     ! -- storage, mover, feature-cell, and feature-feature terms
     nadd = tsp_apt_rs_fc(this%apt_args(), terms, nterm, size(rhs), rhs, &
                          size(this%addpos), this%addpos, this%addval)
-    do i = 1, nadd
-      call matrix_sln%add_value_pos(this%addpos(i), this%addval(i))
-    end do
+    amat => matrix_sln%get_values()
+    call matrix_rs_add_at(nadd, this%addpos, this%addval, size(amat), amat)
   end subroutine apt_fc_expanded
 
   !> @brief Package terms for the matrix, in the order they are added

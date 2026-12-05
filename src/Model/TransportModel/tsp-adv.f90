@@ -7,7 +7,7 @@ module TspAdvModule
   use BaseDisModule, only: DisBaseType, GridArgsType
   use TspFmiModule, only: TspFmiType
   use TspAdvOptionsModule, only: TspAdvOptionsType
-  use MatrixBaseModule, only: MatrixBaseType
+  use MatrixBaseModule, only: MatrixBaseType, matrix_rs_add_values
   use LeastSquaresGradientModule, only: LeastSquaresGradientType
   use DisUtilsModule, only: node_distance
   use AdvSchemeEnumModule
@@ -261,13 +261,14 @@ contains
     real(DP), intent(in), dimension(:), target :: cnew !< new concentration/temperature values
     real(DP), dimension(:), intent(inout) :: rhs !< right-hand side vector
     ! -- local
-    integer(I4B) :: i, nadd
+    integer(I4B) :: nadd
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     nadd = tsp_adv_rs_fc(this%dis%rs_args(), this%adv_args(), cnew, rhs, &
                          this%addpos, this%addval, size(this%addpos))
-    do i = 1, nadd
-      call matrix_sln%add_value_pos(idxglo(this%addpos(i)), this%addval(i))
-    end do
+    amat => matrix_sln%get_values()
+    call matrix_rs_add_values(nadd, this%addpos, this%addval, size(idxglo), &
+                              idxglo, size(amat), amat)
   end subroutine adv_fc
 
   !> @brief Calculate advection contribution to flowja

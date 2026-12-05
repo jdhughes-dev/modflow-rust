@@ -211,17 +211,18 @@ contains
     real(DP), intent(in), dimension(nodes) :: cnew !< temperature at end of this time step
     integer(I4B), intent(in) :: kiter !< solution outer iteration number
     ! -- local
-    integer(I4B) :: i, nadd
+    integer(I4B) :: nadd
     integer(I4B), dimension(:), allocatable :: addpos
     real(DP), dimension(:), allocatable :: addval
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     ! -- storage and zero-order decay terms
     allocate (addpos(nodes))
     allocate (addval(nodes))
     nadd = gwe_est_rs_fc(this%est_args(), cold, rhs, addpos, addval)
-    do i = 1, nadd
-      call matrix_sln%add_value_pos(idxglo(addpos(i)), addval(i))
-    end do
+    amat => matrix_sln%get_values()
+    call matrix_rs_add_values(nadd, addpos, addval, size(idxglo), &
+                              idxglo, size(amat), amat)
     deallocate (addpos)
     deallocate (addval)
   end subroutine est_fc

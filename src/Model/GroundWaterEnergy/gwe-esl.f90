@@ -219,6 +219,10 @@ contains
     end if
     !
     ! -- Copy package rhs and hcof into solution rhs and amat
+    if (this%imover == 0) then
+      call this%bnd_fc_rs(rhs, ia, idxglo, matrix_sln, 0)
+      return
+    end if
     do i = 1, this%nbound
       n = this%nodelist(i)
       rhs(n) = rhs(n) + this%rhs(i)

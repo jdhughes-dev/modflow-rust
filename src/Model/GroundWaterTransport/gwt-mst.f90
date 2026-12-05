@@ -220,7 +220,8 @@ contains
     real(DP), intent(in), dimension(nodes) :: cnew !< concentration at end of this time step
     integer(I4B), intent(in) :: kiter !< solution outer iteration number
     ! -- local
-    integer(I4B) :: i, nadd
+    integer(I4B) :: nadd
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     if (.not. allocated(this%addpos)) then
       allocate (this%addpos(4 * this%dis%nodes))
@@ -228,9 +229,9 @@ contains
     end if
     nadd = gwt_mst_rs_fc(this%mst_args(), cold, cnew, kiter, rhs, &
                          this%addpos, this%addval, size(this%addpos))
-    do i = 1, nadd
-      call matrix_sln%add_value_pos(idxglo(this%addpos(i)), this%addval(i))
-    end do
+    amat => matrix_sln%get_values()
+    call matrix_rs_add_values(nadd, this%addpos, this%addval, size(idxglo), &
+                              idxglo, size(amat), amat)
   end subroutine mst_fc
 
   !> @brief Calculate flows for package

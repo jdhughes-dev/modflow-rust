@@ -262,18 +262,19 @@ contains
     integer(I4B), intent(in), dimension(nja) :: idxglo
     real(DP), intent(inout), dimension(nodes) :: rhs
     ! -- local
-    integer(I4B) :: i, nadd
+    integer(I4B) :: nadd
     integer(I4B), dimension(:), allocatable :: addpos
     real(DP), dimension(:), allocatable :: addval
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     ! -- Calculate the flow imbalance error and make a correction for it
     if (this%iflowerr /= 0) then
       allocate (addpos(nodes))
       allocate (addval(nodes))
       nadd = tsp_fmi_rs_fc(this%fmi_args(), addpos, addval)
-      do i = 1, nadd
-        call matrix_sln%add_value_pos(idxglo(addpos(i)), addval(i))
-      end do
+      amat => matrix_sln%get_values()
+      call matrix_rs_add_values(nadd, addpos, addval, size(idxglo), &
+                                idxglo, size(amat), amat)
       deallocate (addpos)
       deallocate (addval)
     end if

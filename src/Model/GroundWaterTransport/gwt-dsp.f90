@@ -308,7 +308,8 @@ contains
     real(DP), intent(inout), dimension(nodes) :: rhs
     real(DP), intent(inout), dimension(nodes) :: cnew
     ! -- local
-    integer(I4B) :: i, nadd
+    integer(I4B) :: nadd
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     ! -- Calculate dispersion and add to amat
     if (this%ixt3d > 0) then
@@ -316,9 +317,9 @@ contains
     else
       nadd = gwt_dsp_rs_fc(this%dis%rs_args(), this%dsp_args(), this%addpos, &
                            this%addval, size(this%addpos))
-      do i = 1, nadd
-        call matrix_sln%add_value_pos(idxglo(this%addpos(i)), this%addval(i))
-      end do
+      amat => matrix_sln%get_values()
+      call matrix_rs_add_values(nadd, this%addpos, this%addval, size(idxglo), &
+                                idxglo, size(amat), amat)
     end if
   end subroutine dsp_fc
 

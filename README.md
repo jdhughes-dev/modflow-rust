@@ -370,7 +370,11 @@ operations, the terms SFR and UZF copy after their solve, and the terms of
 the
 boundary packages (`bnd_fc`; EVT and RCH, which leave out wet lake cells;
 and DRN, RIV, WEL, and GHB without the mover, which is still fed from the
-Fortran loop) are added this way. This is the first part of moving a
+Fortran loop) are added this way. So are the transport terms that the
+Rust kernels return as positions and values (ADV, FMI, MST, DSP and CND
+without XT3D, IST, EST, and the expanded APT terms) and the GWT SRC and
+GWE ESL terms without the mover; SSM and the non-expanded APT terms are
+still added from Fortran. This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 
