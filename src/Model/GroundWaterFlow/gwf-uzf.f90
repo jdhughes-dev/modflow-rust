@@ -1035,8 +1035,6 @@ contains
     integer(I4B), dimension(:), intent(in) :: ia
     integer(I4B), dimension(:), intent(in) :: idxglo
     class(MatrixBaseType), pointer :: matrix_sln
-    ! -- local
-    integer(I4B) :: n, node, ipos
     !
     ! -- pakmvrobj fc
     if (this%imover == 1) then
@@ -1048,12 +1046,7 @@ contains
     call this%uzf_solve(reset_state=.true.)
     !
     ! -- Copy package rhs and hcof into solution rhs and amat
-    do n = 1, this%nodes
-      node = this%nodelist(n)
-      rhs(node) = rhs(node) + this%rhs(n)
-      ipos = ia(node)
-      call matrix_sln%add_value_pos(idxglo(ipos), this%hcof(n))
-    end do
+    call this%bnd_fc_rs(rhs, ia, idxglo, matrix_sln, 0, nlist=this%nodes)
   end subroutine uzf_fc
 
   !> @brief Fill newton terms

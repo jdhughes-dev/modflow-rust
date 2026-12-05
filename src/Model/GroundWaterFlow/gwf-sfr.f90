@@ -2253,7 +2253,6 @@ contains
     integer(I4B) :: i
     integer(I4B) :: j
     integer(I4B) :: n
-    integer(I4B) :: ipos
     integer(I4B) :: node
     real(DP) :: s0
     real(DP) :: ds
@@ -2333,13 +2332,7 @@ contains
     end do sfrpicard
     !
     ! -- Copy package rhs and hcof into solution rhs and amat
-    do n = 1, this%nbound
-      node = this%nodelist(n)
-      if (node < 1) cycle
-      rhs(node) = rhs(node) + this%rhs(n)
-      ipos = ia(node)
-      call matrix_sln%add_value_pos(idxglo(ipos), this%hcof(n))
-    end do
+    call this%bnd_fc_rs(rhs, ia, idxglo, matrix_sln, 0)
   end subroutine sfr_fc
 
   !> @brief Add Newton-Raphson terms for package into solution.

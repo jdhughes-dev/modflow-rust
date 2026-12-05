@@ -521,7 +521,7 @@ contains
   !! Adds each boundary's terms in Rust, writing the matrix values directly;
   !! with wetlake set to 1, a boundary in a wet lake cell gets no terms.
   !<
-  subroutine bnd_fc_rs(this, rhs, ia, idxglo, matrix_sln, wetlake)
+  subroutine bnd_fc_rs(this, rhs, ia, idxglo, matrix_sln, wetlake, nlist)
     ! -- dummy
     class(BndType) :: this !< BndType object
     real(DP), dimension(:), intent(inout) :: rhs !< right-hand side vector for model
@@ -529,12 +529,16 @@ contains
     integer(I4B), dimension(:), intent(in) :: idxglo !< mapping vector for model (local) to solution (global)
     class(MatrixBaseType), pointer :: matrix_sln !< solution coefficient matrix
     integer(I4B), intent(in) :: wetlake !< 1 to leave out boundaries in wet lake cells
+    integer(I4B), intent(in), optional :: nlist !< number of entries, if not nbound
     ! -- local
     real(DP), dimension(:), pointer, contiguous :: amat
+    integer(I4B) :: n
     !
-    if (this%nbound == 0) return
+    n = this%nbound
+    if (present(nlist)) n = nlist
+    if (n == 0) return
     amat => matrix_sln%get_values()
-    call bnd_rs_fc(this%nbound, size(rhs), size(idxglo), size(amat), &
+    call bnd_rs_fc(n, size(rhs), size(idxglo), size(amat), &
                    this%nodelist, this%ibound, wetlake, this%hcof, &
                    this%rhs, ia, idxglo, rhs, amat)
   end subroutine bnd_fc_rs

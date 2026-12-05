@@ -365,7 +365,9 @@ compressibility terms (with the loop over cells that updates the
 coarse-grained compaction, thickness, and void ratio) and interbed terms,
 the BUY density
 terms, the Newton-Raphson terms
-of DRN and of WEL without a flow reduction provider, and the terms of the
+of DRN and of WEL without a flow reduction provider, the MAW matrix
+operations, the terms SFR and UZF copy after their solve, and the terms of
+the
 boundary packages (`bnd_fc`; EVT and RCH, which leave out wet lake cells;
 and DRN, RIV, WEL, and GHB without the mover, which is still fed from the
 Fortran loop) are added this way. This is the first part of moving a

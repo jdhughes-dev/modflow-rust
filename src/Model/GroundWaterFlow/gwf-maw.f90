@@ -3957,15 +3957,12 @@ contains
     class(MatrixBaseType), pointer :: matrix_sln
     integer(I4B), intent(in) :: nops
     ! -- local
-    integer(I4B) :: i
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
-    do i = 1, nops
-      if (this%opsset(i) /= 0) then
-        call matrix_sln%set_value_pos(this%opspos(i), this%opsval(i))
-      else
-        call matrix_sln%add_value_pos(this%opspos(i), this%opsval(i))
-      end if
-    end do
+    if (nops < 1) return
+    amat => matrix_sln%get_values()
+    call matrix_rs_apply_ops(nops, this%opspos, this%opsval, this%opsset, &
+                             size(amat), amat)
   end subroutine maw_ops
 
   !> @brief Set up the budget object that stores all the maw flows

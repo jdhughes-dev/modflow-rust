@@ -7,6 +7,7 @@ module MatrixBaseModule
   private
 
   public :: matrix_rs_add_values
+  public :: matrix_rs_apply_ops
 
   interface
     !> Add n values at model positions pos to the matrix values amat
@@ -18,6 +19,15 @@ module MatrixBaseModule
       real(c_double), dimension(*), intent(in) :: val
       real(c_double), dimension(*), intent(inout) :: amat
     end subroutine matrix_rs_add_values
+    !> Set (set = 1) or add n values at solution positions pos in amat
+    subroutine matrix_rs_apply_ops(n, pos, val, set, namat, amat) &
+      bind(C, name='matrix_rs_apply_ops')
+      use, intrinsic :: iso_c_binding, only: c_int, c_double
+      integer(c_int), value :: n, namat
+      integer(c_int), dimension(*), intent(in) :: pos, set
+      real(c_double), dimension(*), intent(in) :: val
+      real(c_double), dimension(*), intent(inout) :: amat
+    end subroutine matrix_rs_apply_ops
   end interface
 
   type, public, abstract :: MatrixBaseType
