@@ -84,6 +84,21 @@ impl MatrixAdds<'_> {
     }
 }
 
+/// Add buffered values to the matrix values `amat`, in order, at the
+/// solution position `idxglo` of a model connection position (positive) or
+/// `idxglox` of an extended neighbor position (negative), both 1-based
+/// (add_buffer).
+pub fn add_buffer(ipos: &[i32], value: &[f64], idxglo: &[i32], idxglox: &[i32], amat: &mut [f64]) {
+    for i in 0..ipos.len() {
+        let k = if ipos[i] > 0 {
+            idxglo[ipos[i] as usize - 1]
+        } else {
+            idxglox[(-ipos[i]) as usize - 1]
+        };
+        amat[(k - 1) as usize] += value[i];
+    }
+}
+
 /// Positions (0-based) of a connection from neighbor `il01` of n to
 /// neighbor `il10` of m (xt3d_indices).
 struct Pair {
@@ -767,4 +782,22 @@ fn sill(topn: f64, botn: f64, thksatn: f64, topm: f64, botm: f64, thksatm: f64) 
         (tpn.min(sill_top) - sill_bot).max(DZERO),
         (tpm.min(sill_top) - sill_bot).max(DZERO),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn buffer_adds_at_model_and_extended_positions() {
+        let mut amat = [0.0; 4];
+        add_buffer(
+            &[1, -1, 2, 1],
+            &[1.0, 2.0, 4.0, 8.0],
+            &[3, 1],
+            &[4],
+            &mut amat,
+        );
+        assert_eq!(amat, [4.0, 0.0, 9.0, 2.0]);
+    }
 }

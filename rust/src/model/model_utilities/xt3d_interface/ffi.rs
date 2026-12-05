@@ -12,7 +12,7 @@
 
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
-use super::{MatrixAdds, Xt3d};
+use super::{MatrixAdds, Xt3d, add_buffer};
 
 #[repr(C)]
 pub struct Xt3dArgs {
@@ -304,5 +304,40 @@ pub unsafe extern "C" fn xt3d_rs_iallpc(args: *const Xt3dArgs, iallpc: *mut i32)
     unsafe {
         let a = &*args;
         xt3d(a).iallpc(values_mut(iallpc, size(a.nodes))) as i32
+    }
+}
+
+/// Add `count` buffered values to the matrix values `amat` (`namat`
+/// entries) at the solution positions of model connection positions
+/// (`idxglo`, `nja` entries) or extended neighbor positions (`idxglox`,
+/// `njax` entries).
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn xt3d_rs_add_buffer(
+    count: i32,
+    ibuf: *const i32,
+    vbuf: *const f64,
+    nja: i32,
+    idxglo: *const i32,
+    njax: i32,
+    idxglox: *const i32,
+    namat: i32,
+    amat: *mut f64,
+) {
+    let n = count.max(0) as usize;
+    let njax = njax.max(0) as usize;
+    unsafe {
+        let idxglox: &[i32] = if njax == 0 {
+            &[]
+        } else {
+            from_raw_parts(idxglox, njax)
+        };
+        add_buffer(
+            from_raw_parts(ibuf, n),
+            from_raw_parts(vbuf, n),
+            from_raw_parts(idxglo, nja.max(0) as usize),
+            idxglox,
+            from_raw_parts_mut(amat, namat.max(0) as usize),
+        );
     }
 }

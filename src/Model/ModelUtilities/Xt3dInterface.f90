@@ -118,6 +118,15 @@ module Xt3dModule
       integer(c_int), intent(out) :: count
       integer(c_int) :: nnext
     end function xt3d_rs_fn
+    subroutine xt3d_rs_add_buffer(count, ibuf, vbuf, nja, idxglo, njax, &
+                                  idxglox, namat, amat) &
+      bind(C, name='xt3d_rs_add_buffer')
+      import :: c_int, c_double
+      integer(c_int), value :: count, nja, njax, namat
+      integer(c_int), dimension(*), intent(in) :: ibuf, idxglo, idxglox
+      real(c_double), dimension(*), intent(in) :: vbuf
+      real(c_double), dimension(*), intent(inout) :: amat
+    end subroutine xt3d_rs_add_buffer
     subroutine xt3d_rs_fcpc(args, lsat, amatpc, amatpcx) &
       bind(C, name='xt3d_rs_fcpc')
       import :: Xt3dArgsType, c_int, c_double
@@ -459,16 +468,16 @@ contains
     real(DP), intent(inout), dimension(:), contiguous :: hnew
     ! -- local
     type(Xt3dArgsType) :: args
-    integer(I4B) :: i, nstart, count
+    integer(I4B) :: nstart, count
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
     ! -- Add the saved terms of the permanently confined connections
     if (this%lamatsaved) then
-      do i = 1, this%dis%con%nja
-        call matrix_sln%add_value_pos(idxglo(i), this%amatpc(i))
-      end do
-      do i = 1, this%numextnbrs
-        call matrix_sln%add_value_pos(this%idxglox(i), this%amatpcx(i))
-      end do
+      amat => matrix_sln%get_values()
+      call matrix_rs_add_at(this%dis%con%nja, idxglo, this%amatpc, size(amat), &
+                            amat)
+      call matrix_rs_add_at(this%numextnbrs, this%idxglox, this%amatpcx, &
+                            size(amat), amat)
     end if
     !
     call this%xt3d_vectors(.false.)
@@ -869,16 +878,12 @@ contains
     integer(I4B), intent(in), dimension(:) :: idxglo
     integer(I4B), intent(in) :: count
     ! -- local
-    integer(I4B) :: i, ipos
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
-    do i = 1, count
-      ipos = this%ibuf(i)
-      if (ipos > 0) then
-        call matrix_sln%add_value_pos(idxglo(ipos), this%vbuf(i))
-      else
-        call matrix_sln%add_value_pos(this%idxglox(-ipos), this%vbuf(i))
-      end if
-    end do
+    if (count < 1) return
+    amat => matrix_sln%get_values()
+    call xt3d_rs_add_buffer(count, this%ibuf, this%vbuf, size(idxglo), idxglo, &
+                            size(this%idxglox), this%idxglox, size(amat), amat)
   end subroutine add_buffer
 
 end module Xt3dModule
