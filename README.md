@@ -378,7 +378,8 @@ still added from Fortran. For SWF, the DFW and STO terms, the EVP and PCP
 terms, and the FLW, CDB, and ZDG terms without the mover are added this
 way. XT3D (for NPF, DSP, and CND) adds its saved terms of permanently
 confined connections and each buffer of terms the Rust kernel fills from
-Rust too. This is the first part of moving a
+Rust too, and the implicit LAK formulation adds its lake rows and the
+lake-aquifer coupling from Rust (`gwf_lak_implicit.rs`). This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 

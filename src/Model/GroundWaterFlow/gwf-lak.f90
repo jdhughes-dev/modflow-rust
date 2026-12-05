@@ -621,6 +621,19 @@ module LakModule
       real(c_double), value :: stage
       real(c_double) :: v
     end function lak_rs_budget_nogwf
+    subroutine lak_rs_fc_implicit(a, nconn, idxlocnode, idxdiag, idxcellid, &
+                                  idxoffdglo, idxsymdglo, idxsymoffdglo, &
+                                  celldiag, nrhs, rhs, namat, amat) &
+      bind(C, name='lak_rs_fc_implicit')
+      import :: LakArgsType, c_int, c_double
+      type(LakArgsType), intent(in) :: a
+      integer(c_int), value :: nconn, nrhs, namat
+      integer(c_int), dimension(*), intent(in) :: idxlocnode, idxdiag, &
+                                                  idxcellid, idxoffdglo, &
+                                                  idxsymdglo, idxsymoffdglo, &
+                                                  celldiag
+      real(c_double), dimension(*), intent(inout) :: rhs, amat
+    end subroutine lak_rs_fc_implicit
     subroutine lak_rs_set_legacy(a, kiter, icnvgmod) &
       bind(C, name='lak_rs_set_legacy')
       import :: LakArgsType, c_int, c_double

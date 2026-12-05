@@ -10,11 +10,11 @@ contains
   ! -- documented on the LakType type-bound procedure in gwf-lak.f90
   module procedure lak_fc_implicit
   ! -- local
-  integer(I4B) :: n, j, ipos, iloc, igwfnode
+  integer(I4B) :: n, j, ipos, nconn
+  integer(I4B), dimension(:), allocatable :: celldiag
   logical(LGP) :: llegacy
-  real(DP) :: hlak, head, flow, gwfhcof, gwfrhs
-  real(DP) :: b0, b1, dbds, avail, sout, csum, deps, adiag
-  real(DP) :: dqds, dqdh
+  real(DP) :: avail, sout
+  real(DP), dimension(:), pointer, contiguous :: amat
   !
   ! -- update simoutrate at the current stages so the routed outlet inflow to
   !    downstream lakes (lak_calculate_outlet_inflow, read in lak_budget_nogwf)
@@ -65,123 +65,24 @@ contains
     end do
   end if
   !
+  ! -- diagonal position of the cell each connection is now on
+  nconn = size(this%idxcellid)
+  allocate (celldiag(nconn))
   ipos = 0
   do n = 1, this%nlakes
-    iloc = this%idxlocnode(n)
-    hlak = this%xnewpak(n)
-    if (this%ilegacy(n) /= 0 .and. this%iboundpak(n) > 0) then
-      !
-      ! -- legacy-solved lake: its stage was solved by substitution above. Hold the
-      !    lake row at that stage (unit diagonal) and add the resulting
-      !    lake-aquifer exchange (this%hcof/this%rhs, exactly as the legacy
-      !    formulation does) to the connected gwf cells.
-      call matrix_sln%add_value_pos(this%idxdiag(n), DONE)
-      rhs(iloc) = hlak
-      do j = this%idxlakeconn(n), this%idxlakeconn(n + 1) - 1
-        ipos = ipos + 1
-        igwfnode = this%gwfconn(j)
-        if (this%ibound(igwfnode) < 1) cycle
-        call matrix_sln%add_value_pos(cell_diag_pos(ipos, igwfnode), &
-                                      this%hcof(j))
-        rhs(igwfnode) = rhs(igwfnode) + this%rhs(j)
-      end do
-    else if (this%iboundpak(n) > 0) then
-      !
-      ! -- active lake: linearize the non-seepage budget B(stage) about the
-      !    current stage with a finite difference. dB/dstage goes on the
-      !    lake-row diagonal and (dB/dstage*stage - B) goes on the rhs.
-      call this%lak_budget_nogwf(n, hlak, b0)
-      call this%lak_budget_nogwf(n, hlak + this%delh, b1)
-      dbds = (b1 - b0) / this%delh
-      call matrix_sln%add_value_pos(this%idxdiag(n), dbds)
-      rhs(iloc) = rhs(iloc) + dbds * hlak - b0
-      adiag = dbds
-      !
-      do j = this%idxlakeconn(n), this%idxlakeconn(n + 1) - 1
-        ipos = ipos + 1
-        igwfnode = this%gwfconn(j)
-        if (this%ibound(igwfnode) < 1) cycle
-        head = this%xnew(igwfnode)
-        !
-        ! -- lakebed seepage and its derivatives. The lake stage and the
-        !    connected-cell head are each kept at or above the lake bottom,
-        !    the same wet/dry cutoff as the default formulation. A wet
-        !    connection (dps = dph = 1) couples both stage and head; a perched
-        !    connection (dph = 0) drops the head coupling but keeps the stage
-        !    coupling (dqds), so the lake-stage diagonal stays non-zero and the
-        !    perched leakage still responds to stage.
-        call this%lak_calculate_conn_exchange_deriv(n, j, hlak, head, flow, &
-                                                    dqds, dqdh)
-        !
-        ! -- a vertical connection moved to a lower cell when its cell went dry
-        !    (lak_cf) has no matrix entries with the lake. Couple it as the
-        !    default formulation does: the stage derivative on the lake row with
-        !    the head lagged one outer iteration, and the head derivative on the
-        !    cell's diagonal with the stage lagged. Both rows use the same flow
-        !    that lak_cq reports.
-        if (igwfnode /= this%idxcellid(ipos)) then
-          call matrix_sln%add_value_pos(this%idxdiag(n), dqds)
-          rhs(iloc) = rhs(iloc) + dqds * hlak - flow
-          adiag = adiag + dqds
-          call matrix_sln%add_value_pos(cell_diag_pos(ipos, igwfnode), -dqdh)
-          rhs(igwfnode) = rhs(igwfnode) - dqdh * head + flow
-          cycle
-        end if
-        call matrix_sln%add_value_pos(this%idxdiag(n), dqds)
-        call matrix_sln%add_value_pos(this%idxoffdglo(ipos), dqdh)
-        call matrix_sln%add_value_pos(this%idxsymdglo(ipos), -dqdh)
-        call matrix_sln%add_value_pos(this%idxsymoffdglo(ipos), -dqds)
-        rhs(iloc) = rhs(iloc) + dqds * hlak + dqdh * head - flow
-        rhs(igwfnode) = rhs(igwfnode) - dqdh * head - dqds * hlak + flow
-        adiag = adiag + dqds
-      end do
-      !
-      ! -- keep the row solvable when its diagonal is still (near) zero -- a
-      !    lake with no wet connections and no storage. Add a small diagonal
-      !    term and a matching rhs term so the row holds the stage at its
-      !    current value; the contribution is exactly zero at convergence.
-      csum = DZERO
-      do j = this%idxlakeconn(n), this%idxlakeconn(n + 1) - 1
-        csum = csum + this%satcond(j)
-      end do
-      deps = DEM9 * csum + DPREC
-      if (abs(adiag) < deps) then
-        call matrix_sln%add_value_pos(this%idxdiag(n), -deps)
-        rhs(iloc) = rhs(iloc) - deps * hlak
-      end if
-    else if (this%iboundpak(n) < 0) then
-      !
-      ! -- constant-stage lake: hold the lake row at the specified stage and
-      !    add the seepage to the gwf cells as a constant exchange evaluated at
-      !    the fixed stage
-      call matrix_sln%add_value_pos(this%idxdiag(n), DONE)
-      rhs(iloc) = hlak
-      do j = this%idxlakeconn(n), this%idxlakeconn(n + 1) - 1
-        ipos = ipos + 1
-        igwfnode = this%gwfconn(j)
-        if (this%ibound(igwfnode) < 1) cycle
-        head = this%xnew(igwfnode)
-        call this%lak_calculate_conn_exchange(n, j, hlak, head, flow, &
-                                              gwfhcof, gwfrhs)
-        call matrix_sln%add_value_pos(cell_diag_pos(ipos, igwfnode), gwfhcof)
-        rhs(igwfnode) = rhs(igwfnode) + gwfrhs
-      end do
-    else
-      !
-      ! -- inactive lake (iboundpak == 0): the lake is absent and exchanges no
-      !    water with the aquifer. Disconnect the lake row (its global ibound
-      !    is 0, so the solver drops the equation) with a unit diagonal and add
-      !    NO seepage to the gwf cells. Only advance ipos to keep the
-      !    connection index aligned. rhs is left at zero so the large
-      !    placeholder value used for an inactive stage is not added to the
-      !    linear system.
-      call matrix_sln%add_value_pos(this%idxdiag(n), DONE)
-      rhs(iloc) = DZERO
-      do j = this%idxlakeconn(n), this%idxlakeconn(n + 1) - 1
-        ipos = ipos + 1
-      end do
-    end if
+    do j = this%idxlakeconn(n), this%idxlakeconn(n + 1) - 1
+      ipos = ipos + 1
+      celldiag(ipos) = cell_diag_pos(ipos, this%gwfconn(j))
+    end do
   end do
+  !
+  ! -- add the lake rows and the lake-aquifer coupling in Rust
+  amat => matrix_sln%get_values()
+  call lak_rs_fc_implicit(this%lak_args(), nconn, this%idxlocnode, &
+                          this%idxdiag, this%idxcellid, this%idxoffdglo, &
+                          this%idxsymdglo, this%idxsymoffdglo, celldiag, &
+                          size(rhs), rhs, size(amat), amat)
+  deallocate (celldiag)
 
 contains
 

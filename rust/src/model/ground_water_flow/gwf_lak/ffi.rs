@@ -2,6 +2,7 @@
 //! 1-based.
 
 use super::{Lak, Vol2StageFailed};
+use crate::model::ground_water_flow::submodules::gwf_lak_implicit::ImplicitPositions;
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
 
@@ -496,4 +497,49 @@ pub unsafe extern "C" fn lak_rs_budget_nogwf(a: &LakArgs, n: i32, stage: f64) ->
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lak_rs_set_legacy(a: &LakArgs, kiter: i32, icnvgmod: i32) {
     unsafe { lak(a) }.set_legacy(kiter, icnvgmod);
+}
+
+/// Add the implicit lake rows and the lake-aquifer coupling to the model
+/// right-hand side (`nrhs` entries) and the matrix values `amat` (`namat`
+/// entries) (lak_fc_implicit). The per-lake and per-connection (`nconn`)
+/// positions are described on [`ImplicitPositions`].
+///
+/// # Safety
+/// See [`lak`].
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn lak_rs_fc_implicit(
+    a: &LakArgs,
+    nconn: i32,
+    idxlocnode: *const i32,
+    idxdiag: *const i32,
+    idxcellid: *const i32,
+    idxoffdglo: *const i32,
+    idxsymdglo: *const i32,
+    idxsymoffdglo: *const i32,
+    celldiag: *const i32,
+    nrhs: i32,
+    rhs: *mut f64,
+    namat: i32,
+    amat: *mut f64,
+) {
+    unsafe {
+        let l = lak(a);
+        let nl = l.nlakes;
+        let nc = size(nconn);
+        let p = ImplicitPositions {
+            idxlocnode: values(idxlocnode, nl),
+            idxdiag: values(idxdiag, nl),
+            idxcellid: values(idxcellid, nc),
+            idxoffdglo: values(idxoffdglo, nc),
+            idxsymdglo: values(idxsymdglo, nc),
+            idxsymoffdglo: values(idxsymoffdglo, nc),
+            celldiag: values(celldiag, nc),
+        };
+        l.fc_implicit_assemble(
+            &p,
+            values_mut(rhs, size(nrhs)),
+            values_mut(amat, size(namat)),
+        );
+    }
 }
