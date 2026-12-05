@@ -656,6 +656,18 @@ module GwfCsubModule
       real(c_double), value :: tled, area, hcell, hcellold
       real(c_double), intent(out) :: hcof, rhs
     end subroutine csub_rs_cg_fc
+    subroutine csub_rs_cg_assemble(a, g, newton, tled, hnew, hold, idxglo, &
+                                   rhs, namat, amat) &
+      bind(C, name='csub_rs_cg_assemble')
+      import :: CsubArgsType, GridArgsType, c_int, c_double
+      type(CsubArgsType), intent(in) :: a
+      type(GridArgsType), intent(in) :: g
+      integer(c_int), value :: newton, namat
+      real(c_double), value :: tled
+      real(c_double), dimension(*), intent(in) :: hnew, hold
+      integer(c_int), dimension(*), intent(in) :: idxglo
+      real(c_double), dimension(*), intent(inout) :: rhs, amat
+    end subroutine csub_rs_cg_assemble
     subroutine csub_rs_cg_fn(a, g, node, tled, area, hcell, hcof, rhs) &
       bind(C, name='csub_rs_cg_fn')
       import :: CsubArgsType, GridArgsType, c_int, c_double
@@ -1682,10 +1694,10 @@ contains
     integer(I4B) :: idiag
     integer(I4B) :: idelay
     real(DP) :: tled
+    real(DP), dimension(:), pointer, contiguous :: amat
     real(DP) :: area
     real(DP) :: hcof
     real(DP) :: rhsterm
-    real(DP) :: comp
     !
     ! -- update geostatic load calculation
     call this%csub_cg_calc_stress(this%dis%nodes, hnew)
@@ -1696,47 +1708,11 @@ contains
       ! -- initialize tled
       tled = DONE / delt
       !
-      ! -- coarse-grained storage
-      do node = 1, this%dis%nodes
-        idiag = this%dis%con%ia(node)
-        area = this%dis%get_area(node)
-        !
-        ! -- skip inactive cells
-        if (this%ibound(node) < 1) cycle
-        !
-        ! -- update coarse-grained material properties
-        if (this%iupdatematprop /= 0) then
-          if (this%ieslag == 0) then
-            !
-            ! -- calculate compaction
-            call this%csub_cg_calc_comp(node, hnew(node), hold(node), comp)
-            this%cg_comp(node) = comp
-            !
-            ! -- update coarse-grained thickness and void ratio
-            call this%csub_cg_update(node)
-          end if
-        end if
-        !
-        ! -- calculate coarse-grained storage terms
-        call this%csub_cg_fc(node, tled, area, hnew(node), hold(node), &
-                             hcof, rhsterm)
-        !
-        ! -- add coarse-grained storage terms to amat and rhs for coarse-grained storage
-        call matrix_sln%add_value_pos(idxglo(idiag), hcof)
-        rhs(node) = rhs(node) + rhsterm
-        !
-        ! -- calculate coarse-grained water compressibility
-        !    storage terms
-        if (this%brg /= DZERO) then
-          call this%csub_cg_wcomp_fc(node, tled, area, hnew(node), hold(node), &
-                                     hcof, rhsterm)
-          !
-          ! -- add water compression storage terms to amat and rhs for
-          !   coarse-grained storage
-          call matrix_sln%add_value_pos(idxglo(idiag), hcof)
-          rhs(node) = rhs(node) + rhsterm
-        end if
-      end do
+      ! -- coarse-grained storage, added to the matrix in Rust
+      amat => matrix_sln%get_values()
+      call csub_rs_cg_assemble(this%csub_args(), this%dis%rs_args(), 0, &
+                               tled, hnew, hold, idxglo, rhs, size(amat), &
+                               amat)
       !
       ! -- interbed storage
       if (this%ninterbeds /= 0) then
@@ -1795,6 +1771,7 @@ contains
     integer(I4B) :: idiag
     integer(I4B) :: ib
     real(DP) :: tled
+    real(DP), dimension(:), pointer, contiguous :: amat
     real(DP) :: area
     real(DP) :: hcof
     real(DP) :: rhsterm
@@ -1803,35 +1780,11 @@ contains
     if (this%gwfiss == 0) then
       tled = DONE / delt
       !
-      ! -- coarse-grained storage
-      do node = 1, this%dis%nodes
-        idiag = this%dis%con%ia(node)
-        area = this%dis%get_area(node)
-        !
-        ! -- skip inactive cells
-        if (this%ibound(node) < 1) cycle
-        !
-        ! -- calculate coarse-grained storage newton terms
-        call this%csub_cg_fn(node, tled, area, &
-                             hnew(node), hcof, rhsterm)
-        !
-        ! -- add coarse-grained storage newton terms to amat and rhs for
-        !   coarse-grained storage
-        call matrix_sln%add_value_pos(idxglo(idiag), hcof)
-        rhs(node) = rhs(node) + rhsterm
-        !
-        ! -- calculate coarse-grained water compressibility storage
-        !    newton terms
-        if (this%brg /= DZERO) then
-          call this%csub_cg_wcomp_fn(node, tled, area, hnew(node), hold(node), &
-                                     hcof, rhsterm)
-          !
-          ! -- add water compression storage newton terms to amat and rhs for
-          !    coarse-grained storage
-          call matrix_sln%add_value_pos(idxglo(idiag), hcof)
-          rhs(node) = rhs(node) + rhsterm
-        end if
-      end do
+      ! -- coarse-grained storage, added to the matrix in Rust
+      amat => matrix_sln%get_values()
+      call csub_rs_cg_assemble(this%csub_args(), this%dis%rs_args(), 1, &
+                               tled, hnew, hold, idxglo, rhs, size(amat), &
+                               amat)
       !
       ! -- interbed storage
       if (this%ninterbeds /= 0) then

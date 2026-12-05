@@ -549,3 +549,36 @@ pub unsafe extern "C" fn csub_rs_cc(
         }
     }
 }
+
+/// Add the coarse-grained storage and water compressibility terms of each
+/// active cell to the model right-hand side and the matrix values `amat`
+/// (`namat` entries); `newton` 1 for the Newton-Raphson terms.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn csub_rs_cg_assemble(
+    a: &CsubArgs,
+    g: &GridArgs,
+    newton: i32,
+    tled: f64,
+    hnew: *const f64,
+    hold: *const f64,
+    idxglo: *const i32,
+    rhs: *mut f64,
+    namat: i32,
+    amat: *mut f64,
+) {
+    unsafe {
+        let mut c = csub(a, g);
+        let nodes = c.ibound.len();
+        let nja = c.grid.ja.len();
+        c.cg_assemble(
+            newton != 0,
+            tled,
+            values(hnew, nodes),
+            values(hold, nodes),
+            values(idxglo, nja),
+            values_mut(rhs, nodes),
+            values_mut(amat, namat.max(0) as usize),
+        );
+    }
+}

@@ -140,4 +140,51 @@ impl Csub<'_> {
         let hcof = wcomp_newton_term(wc, wc0, hcell, hcellold, satderv, self.ieslag != 0);
         (hcof, hcof * hcell)
     }
+
+    /// Add the coarse-grained storage terms of each active cell, and its
+    /// water compressibility terms, to the model `rhs` and the matrix
+    /// values `amat` at the solution position `idxglo` (1-based) of the
+    /// cell's diagonal (the coarse-grained loops of csub_fc and csub_fn).
+    /// The standard terms first update the compaction, thickness, and void
+    /// ratio of a cell when material properties are updated without lag.
+    #[allow(clippy::too_many_arguments)]
+    pub fn cg_assemble(
+        &mut self,
+        newton: bool,
+        tled: f64,
+        hnew: &[f64],
+        hold: &[f64],
+        idxglo: &[i32],
+        rhs: &mut [f64],
+        amat: &mut [f64],
+    ) {
+        for node in 0..self.ibound.len() {
+            if self.ibound[node] < 1 {
+                continue;
+            }
+            let idiag = (idxglo[self.grid.ia[node] as usize - 1] - 1) as usize;
+            let area = self.grid.area[node];
+            let (hcof, r) = if newton {
+                self.cg_fn(node, tled, area, hnew[node])
+            } else {
+                if self.iupdatematprop != 0 && self.ieslag == 0 {
+                    let comp = self.cg_calc_comp(node, hnew[node], hold[node]);
+                    self.cg_comp[node] = comp;
+                    self.cg_update(node);
+                }
+                self.cg_fc(node, tled, area, hnew[node], hold[node])
+            };
+            amat[idiag] += hcof;
+            rhs[node] += r;
+            if self.brg != DZERO {
+                let (hcof, r) = if newton {
+                    self.cg_wcomp_fn(node, tled, area, hnew[node], hold[node])
+                } else {
+                    self.cg_wcomp_fc(node, tled, area, hnew[node], hold[node])
+                };
+                amat[idiag] += hcof;
+                rhs[node] += r;
+            }
+        }
+    }
 }
