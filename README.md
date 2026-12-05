@@ -154,8 +154,9 @@ against `bin/`.
 5. IMS linear and nonlinear solver in Rust. Done: the conjugate gradient
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
-   initial residual, and the nonlinear iteration kernels (see below). The
-   outer iteration loop calls the models and stays Fortran until step 6.
+   initial residual, the nonlinear iteration kernels, and the decisions of
+   the outer iteration (see below). The outer iteration still calls the
+   models from Fortran.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
    Done: the time discretization and adaptive time stepping, the tables
    of the list file and CSV output, the summary of flows of the advanced
@@ -794,10 +795,15 @@ and update, the largest dependent-variable change and its node, the
 dependent-variable change, the value of largest magnitude, and the
 dependent-variable scaling of `ImsLinearMisc.f90`. The replacement
 `NumericalSolution.f90` calls them from the base routines, so a parallel
-solution still combines their results across processes in Fortran. The
-outer loop, backtracking driver, pseudo-transient continuation, and
-residual norms (which use the matrix and vector classes PETSc also
-implements) are still Fortran.
+solution still combines their results across processes in Fortran. Rust
+also decides the outer iteration: when to backtrack and when to stop (why,
+and how many times, for the outer iteration table), whether the largest
+change, a package change, or the change after Newton under-relaxation
+closes the iteration, and which change the outer iteration CSV file
+reports. The Fortran rebuilds the system, computes residual norms (with
+the matrix and vector classes PETSc also implements), calls the models and
+exchanges, and writes the tables; the parallel solution's reductions stay
+in its overrides of the convergence routines.
 
 Timing: `rust/src/timing/tdis.rs` advances the period and step counters,
 sets the length of each time step (the geometric series of a period, with

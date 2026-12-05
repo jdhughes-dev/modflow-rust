@@ -72,6 +72,20 @@ module NumericalSolutionModule
     type(c_ptr) :: deold
   end type UnderRelaxArgsType
 
+  !> Backtracking of one outer iteration, decided in Rust
+  !! (Backtracking in rust/src/solution/numerical_solution.rs)
+  type, bind(C) :: BacktrackingType
+    integer(c_int) :: numtrack = 0 !< maximum number of backtracks
+    real(c_double) :: btol = 0.0_c_double !< factor of the previous residual that starts backtracking
+    real(c_double) :: res_lim = 0.0_c_double !< residual below which backtracking stops
+    real(c_double) :: res_prev = 0.0_c_double !< residual norm of the previous outer iteration
+    real(c_double) :: res_new = 0.0_c_double !< residual norm of this outer iteration
+    real(c_double) :: resin = 0.0_c_double !< residual norm before backtracking
+    integer(c_int) :: ibflag = 0 !< why backtracking stopped
+    integer(c_int) :: ibtcnt = 0 !< number of backtracks done
+    integer(c_int) :: nb = 0 !< current backtrack
+  end type BacktrackingType
+
   interface
     subroutine sln_rs_underrelax(args, kiter, bigch, neq, active, x, xtemp) &
       bind(C, name='sln_rs_underrelax')
@@ -132,6 +146,50 @@ module NumericalSolutionModule
       real(c_double), intent(inout) :: dscale
       real(c_double), dimension(*), intent(inout) :: x, rhs
     end subroutine sln_rs_dvscale
+    function sln_rs_bt_begin(b, kiter, res) result(ibt) &
+      bind(C, name='sln_rs_bt_begin')
+      import BacktrackingType, c_int, c_double
+      type(BacktrackingType), intent(inout) :: b
+      integer(c_int), value, intent(in) :: kiter
+      real(c_double), value, intent(in) :: res
+      integer(c_int) :: ibt
+    end function sln_rs_bt_begin
+    function sln_rs_bt_reduced(b, btflag) result(ires) &
+      bind(C, name='sln_rs_bt_reduced')
+      import BacktrackingType, c_int
+      type(BacktrackingType), intent(inout) :: b
+      integer(c_int), value, intent(in) :: btflag
+      integer(c_int) :: ires
+    end function sln_rs_bt_reduced
+    function sln_rs_bt_next(b, res) result(ibt) bind(C, name='sln_rs_bt_next')
+      import BacktrackingType, c_int, c_double
+      type(BacktrackingType), intent(inout) :: b
+      real(c_double), value, intent(in) :: res
+      integer(c_int) :: ibt
+    end function sln_rs_bt_next
+    subroutine sln_rs_bt_finish(b, kiter) bind(C, name='sln_rs_bt_finish')
+      import BacktrackingType, c_int
+      type(BacktrackingType), intent(inout) :: b
+      integer(c_int), value, intent(in) :: kiter
+    end subroutine sln_rs_bt_finish
+    function sln_rs_has_converged(max_dvc, dvclose) result(iconv) &
+      bind(C, name='sln_rs_has_converged')
+      import c_int, c_double
+      real(c_double), value, intent(in) :: max_dvc, dvclose
+      integer(c_int) :: iconv
+    end function sln_rs_has_converged
+    function sln_rs_nur_has_converged(dxold_max, hncg, dvclose) result(iconv) &
+      bind(C, name='sln_rs_nur_has_converged')
+      import c_int, c_double
+      real(c_double), value, intent(in) :: dxold_max, hncg, dvclose
+      integer(c_int) :: iconv
+    end function sln_rs_nur_has_converged
+    function sln_rs_outer_csv_source(hncg, dpak) result(isrc) &
+      bind(C, name='sln_rs_outer_csv_source')
+      import c_int, c_double
+      real(c_double), value, intent(in) :: hncg, dpak
+      integer(c_int) :: isrc
+    end function sln_rs_outer_csv_source
   end interface
 
   type, extends(BaseSolutionType) :: NumericalSolutionType
@@ -1865,19 +1923,20 @@ contains
       outer_hncg = this%hncg(kiter)
       !
       ! -- model convergence error
-      if (abs(outer_hncg) > abs(dpak)) then
+      select case (sln_rs_outer_csv_source(outer_hncg, dpak))
+      case (1)
         !
         ! -- get model number and user node number
         call this%sln_get_nodeu(this%lrch(1, kiter), m_idx, node_user)
         mp => GetNumericalModelFromList(this%modellist, m_idx)
         model_id = mp%id
         cpakout = ''
-      else if (outer_hncg == DZERO .and. dpak == DZERO) then ! zero change, location could be any
+      case (0) ! zero change, location could be any
         model_id = 0
         node_user = 0
         !
         ! -- then it's a package convergence error
-      else
+      case default
         !
         ! -- set convergence error, model number, user node number,
         !    and package name
@@ -1887,7 +1946,7 @@ contains
         node_user = ipak
         ipos0 = index(cpak, '-', back=.true.)
         cpakout = cpak(1:ipos0 - 1)
-      end if
+      end select
 
       write (this%icsvouterout, '(*(G0,:,","))') &
         this%itertot_sim, totim, kper, kstp, kiter, iter, &
@@ -2759,71 +2818,47 @@ contains
     integer(I4B), intent(in) :: kiter !< Picard iteration number
     ! -- local variables
     character(len=7) :: cmsg
-    integer(I4B) :: nb
     integer(I4B) :: btflag
     integer(I4B) :: ibflag
     integer(I4B) :: ibtcnt
     real(DP) :: resin
+    real(DP) :: res
+    type(BacktrackingType) :: bt
     !
-    ! -- initialize local variables
-    ibflag = 0
-
+    bt%numtrack = this%numtrack
+    bt%btol = this%btol
+    bt%res_lim = this%res_lim
+    bt%res_prev = this%res_prev
+    bt%res_new = this%res_new
     !
     ! -- refill amat and rhs with standard conductance
     call this%sln_buildsystem(kiter, inewton=0)
-
     !
-    ! -- calculate initial l2 norm
-    if (kiter == 1) then
-      call this%sln_l2norm(this%res_prev)
-      resin = this%res_prev
-      ibflag = 0
-    else
-      call this%sln_l2norm(this%res_new)
-      resin = this%res_new
-    end if
-    ibtcnt = 0
-    if (kiter > 1) then
-      if (this%res_new > this%res_prev * this%btol) then
+    ! -- calculate initial l2 norm; Rust decides whether to backtrack, and
+    !    when to stop
+    call this%sln_l2norm(res)
+    if (sln_rs_bt_begin(bt, kiter, res) /= 0) then
+      btloop: do
         !
-        ! -- iterate until backtracking complete
-        btloop: do nb = 1, this%numtrack
-          !
-          ! -- backtrack the dependent variable
-          call this%sln_backtracking_xupdate(btflag)
-          !
-          ! -- dependent-variable change less than dvclose
-          if (btflag == 0) then
-            ibflag = 4
-            exit btloop
-          end if
-          !
-          ibtcnt = nb
-
-          ! recalculate linear system (amat and rhs)
-          call this%sln_buildsystem(kiter, inewton=0)
-
-          !
-          ! -- calculate updated l2norm
-          call this%sln_l2norm(this%res_new)
-          !
-          ! -- evaluate if back tracking can be terminated
-          if (nb == this%numtrack) then
-            ibflag = 2
-            exit btloop
-          end if
-          if (this%res_new < this%res_prev * this%btol) then
-            ibflag = 1
-            exit btloop
-          end if
-          if (this%res_new < this%res_lim) then
-            exit btloop
-          end if
-        end do btloop
-      end if
-      ! -- save new residual
-      this%res_prev = this%res_new
+        ! -- backtrack the dependent variable, unless the change is less
+        !    than dvclose
+        call this%sln_backtracking_xupdate(btflag)
+        if (sln_rs_bt_reduced(bt, btflag) == 0) exit btloop
+        !
+        ! -- recalculate linear system (amat and rhs) and the l2norm
+        call this%sln_buildsystem(kiter, inewton=0)
+        call this%sln_l2norm(res)
+        if (sln_rs_bt_next(bt, res) == 0) exit btloop
+      end do btloop
     end if
+    !
+    ! -- save new residual
+    call sln_rs_bt_finish(bt, kiter)
+    this%res_prev = bt%res_prev
+    this%res_new = bt%res_new
+    resin = bt%resin
+    ibflag = bt%ibflag
+    ibtcnt = bt%ibtcnt
     !
     ! -- write back backtracking results
     if (this%iprims > 0) then
@@ -3081,10 +3116,7 @@ contains
     real(DP) :: max_dvc !< the maximum dependent variable change
     logical(LGP) :: has_converged !< True, when converged
 
-    has_converged = .false.
-    if (abs(max_dvc) <= this%dvclose) then
-      has_converged = .true.
-    end if
+    has_converged = sln_rs_has_converged(max_dvc, this%dvclose) /= 0
 
   end function sln_has_converged
 
@@ -3099,7 +3131,7 @@ contains
     ! local
     integer(I4B) :: ivalue
     ivalue = 1
-    if (abs(dpak) > this%dvclose) then
+    if (sln_rs_has_converged(dpak, this%dvclose) == 0) then
       ivalue = 0
       ! -- write message to stdout
       if (iend /= 0) then
@@ -3133,11 +3165,8 @@ contains
     real(DP), intent(in) :: hncg !< largest dep. var. change at end of Picard iteration
     logical(LGP) :: has_converged !< True, when converged
 
-    has_converged = .false.
-    if (abs(dxold_max) <= this%dvclose .and. &
-        abs(hncg) <= this%dvclose) then
-      has_converged = .true.
-    end if
+    has_converged = &
+      sln_rs_nur_has_converged(dxold_max, hncg, this%dvclose) /= 0
 
   end function sln_nur_has_converged
 

@@ -1,7 +1,9 @@
 //! Nonlinear iteration kernels of a numerical solution
 //! (NumericalSolution.f90): under-relaxation, backtracking, the
 //! dependent-variable change and its largest value, and the scaling of the
-//! dependent variable.
+//! dependent variable; and the decisions of the outer iteration: when to
+//! backtrack and stop backtracking, whether an iteration closed, and which
+//! change the outer iteration CSV file reports.
 //!
 //! These are the local computations; a parallel solution combines their
 //! results across processes in the Fortran before and after calling them.
@@ -229,9 +231,193 @@ pub fn dvunscale(dscale: f64, x: &mut [f64], b: &mut [f64]) {
     }
 }
 
+/// Backtracking of one outer iteration (sln_backtracking): the Fortran
+/// rebuilds the system and computes the residual norm, and this decides
+/// whether to reduce the change again.
+#[repr(C)]
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Backtracking {
+    /// maximum number of backtracks
+    pub numtrack: i32,
+    /// factor of the previous residual that starts backtracking
+    pub btol: f64,
+    /// residual below which backtracking stops
+    pub res_lim: f64,
+    /// residual norm of the previous outer iteration
+    pub res_prev: f64,
+    /// residual norm of this outer iteration
+    pub res_new: f64,
+    /// residual norm before backtracking
+    pub resin: f64,
+    /// why backtracking stopped: 1 residual reduced, 2 too many backtracks,
+    /// 4 change below the closure criterion, 0 otherwise
+    pub ibflag: i32,
+    /// number of backtracks done
+    pub ibtcnt: i32,
+    /// current backtrack, starting at 1
+    pub nb: i32,
+}
+
+impl Backtracking {
+    /// Record the residual norm of iteration `kiter` before backtracking;
+    /// whether to backtrack, which needs a residual that grew by more than
+    /// `btol` since the last iteration.
+    pub fn begin(&mut self, kiter: i32, res: f64) -> bool {
+        self.ibflag = 0;
+        self.ibtcnt = 0;
+        self.nb = 0;
+        self.resin = res;
+        if kiter == 1 {
+            self.res_prev = res;
+            return false;
+        }
+        self.res_new = res;
+        if self.res_new > self.res_prev * self.btol {
+            self.nb = 1;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// After the change is reduced, or not when `btflag` is 0 as it is
+    /// already below the closure criterion: whether to compute the residual
+    /// of the reduced change.
+    pub fn reduced(&mut self, btflag: i32) -> bool {
+        if btflag == 0 {
+            self.ibflag = 4;
+            return false;
+        }
+        self.ibtcnt = self.nb;
+        true
+    }
+
+    /// The residual norm of the reduced change; whether to backtrack again.
+    pub fn next(&mut self, res: f64) -> bool {
+        self.res_new = res;
+        if self.nb == self.numtrack {
+            self.ibflag = 2;
+            return false;
+        }
+        if self.res_new < self.res_prev * self.btol {
+            self.ibflag = 1;
+            return false;
+        }
+        if self.res_new < self.res_lim {
+            return false;
+        }
+        self.nb += 1;
+        true
+    }
+
+    /// End backtracking: the residual of this iteration is the previous one
+    /// of the next.
+    pub fn finish(&mut self, kiter: i32) {
+        if kiter > 1 {
+            self.res_prev = self.res_new;
+        }
+    }
+}
+
+/// Whether the largest dependent-variable change closes the iteration
+/// (sln_has_converged and sln_package_convergence).
+pub fn has_converged(max_dvc: f64, dvclose: f64) -> bool {
+    max_dvc.abs() <= dvclose
+}
+
+/// Whether an iteration with Newton under-relaxation closed: the changes of
+/// the cells it did not adjust and the largest change are both within the
+/// closure criterion (sln_nur_has_converged).
+pub fn nur_has_converged(dxold_max: f64, hncg: f64, dvclose: f64) -> bool {
+    dxold_max.abs() <= dvclose && hncg.abs() <= dvclose
+}
+
+/// What the outer iteration CSV record reports: the largest change of the
+/// solution (1), no change (0), or the package change (2).
+pub fn outer_csv_source(hncg: f64, dpak: f64) -> i32 {
+    if hncg.abs() > dpak.abs() {
+        1
+    } else if hncg == DZERO && dpak == DZERO {
+        0
+    } else {
+        2
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn backtracking() -> Backtracking {
+        Backtracking {
+            numtrack: 3,
+            btol: 1.1,
+            res_lim: 1e-3,
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn first_iteration_only_records_the_residual() {
+        let mut b = backtracking();
+        assert!(!b.begin(1, 5.0));
+        assert_eq!((b.res_prev, b.resin, b.ibflag, b.ibtcnt), (5.0, 5.0, 0, 0));
+        b.finish(1);
+        assert_eq!(b.res_prev, 5.0);
+    }
+
+    #[test]
+    fn backtracks_until_the_residual_drops() {
+        let mut b = backtracking();
+        b.res_prev = 1.0;
+        assert!(b.begin(2, 2.0));
+        assert!(b.reduced(1));
+        assert!(b.next(1.5));
+        assert!(b.reduced(1));
+        assert!(!b.next(0.5));
+        assert_eq!((b.ibflag, b.ibtcnt), (1, 2));
+        b.finish(2);
+        assert_eq!(b.res_prev, 0.5);
+    }
+
+    #[test]
+    fn backtracking_stops_at_its_limits() {
+        let mut b = backtracking();
+        b.res_prev = 1.0;
+        assert!(b.begin(2, 2.0));
+        for _ in 0..2 {
+            assert!(b.reduced(1));
+            assert!(b.next(3.0));
+        }
+        assert!(b.reduced(1));
+        assert!(!b.next(3.0));
+        assert_eq!((b.ibflag, b.ibtcnt), (2, 3));
+
+        let mut b = backtracking();
+        b.res_prev = 1.0;
+        assert!(b.begin(2, 2.0));
+        assert!(!b.reduced(0));
+        assert_eq!((b.ibflag, b.ibtcnt), (4, 0));
+        b.finish(2);
+        assert_eq!(b.res_prev, 2.0);
+
+        let mut b = backtracking();
+        b.res_prev = 1.0;
+        assert!(!b.begin(2, 1.05));
+        b.finish(2);
+        assert_eq!(b.res_prev, 1.05);
+    }
+
+    #[test]
+    fn closure_and_csv_source() {
+        assert!(has_converged(-0.01, 0.01));
+        assert!(!has_converged(0.011, 0.01));
+        assert!(nur_has_converged(0.001, -0.01, 0.01));
+        assert!(!nur_has_converged(0.02, 0.0, 0.01));
+        assert_eq!(outer_csv_source(-2.0, 1.0), 1);
+        assert_eq!(outer_csv_source(0.0, 0.0), 0);
+        assert_eq!(outer_csv_source(1.0, -1.0), 2);
+    }
 
     #[test]
     fn largest_change_keeps_its_sign_and_skips_inactive_cells() {

@@ -12,8 +12,8 @@
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use super::{
-    UR_DBD, UnderRelax, apply_backtracking, backtracking_flag, calcdx, dvscale, dvunscale, dxmax,
-    maxval, underrelax,
+    Backtracking, UR_DBD, UnderRelax, apply_backtracking, backtracking_flag, calcdx, dvscale,
+    dvunscale, dxmax, has_converged, maxval, nur_has_converged, outer_csv_source, underrelax,
 };
 
 /// `n` mutable values at `p`, or none when `n` is 0, since an empty
@@ -192,4 +192,47 @@ pub unsafe extern "C" fn sln_rs_dvscale(
             dvunscale(*dscale, x, rhs);
         }
     }
+}
+
+/// Record the residual before backtracking; 1 to backtrack, otherwise 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sln_rs_bt_begin(b: *mut Backtracking, kiter: i32, res: f64) -> i32 {
+    unsafe { (*b).begin(kiter, res) as i32 }
+}
+
+/// 1 to compute the residual of the reduced change, otherwise 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sln_rs_bt_reduced(b: *mut Backtracking, btflag: i32) -> i32 {
+    unsafe { (*b).reduced(btflag) as i32 }
+}
+
+/// The residual of the reduced change; 1 to backtrack again, otherwise 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sln_rs_bt_next(b: *mut Backtracking, res: f64) -> i32 {
+    unsafe { (*b).next(res) as i32 }
+}
+
+/// End backtracking for iteration `kiter`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sln_rs_bt_finish(b: *mut Backtracking, kiter: i32) {
+    unsafe { (*b).finish(kiter) }
+}
+
+/// 1 if the largest change closes the iteration, otherwise 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn sln_rs_has_converged(max_dvc: f64, dvclose: f64) -> i32 {
+    has_converged(max_dvc, dvclose) as i32
+}
+
+/// 1 if an iteration with Newton under-relaxation closed, otherwise 0.
+#[unsafe(no_mangle)]
+pub extern "C" fn sln_rs_nur_has_converged(dxold_max: f64, hncg: f64, dvclose: f64) -> i32 {
+    nur_has_converged(dxold_max, hncg, dvclose) as i32
+}
+
+/// What the outer iteration CSV record reports: 1 the solution change, 0
+/// no change, 2 the package change.
+#[unsafe(no_mangle)]
+pub extern "C" fn sln_rs_outer_csv_source(hncg: f64, dpak: f64) -> i32 {
+    outer_csv_source(hncg, dpak)
 }
