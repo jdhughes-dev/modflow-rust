@@ -228,4 +228,46 @@ impl Csub<'_> {
         let hcof = wcomp_newton_term(wc, wc0, hcell, hcellold, satderv, self.ieslag != 0);
         (hcof, hcof * hcell)
     }
+
+    /// Add the terms of each interbed, and the water compressibility terms
+    /// of a no-delay interbed, to the model `rhs` and the matrix values
+    /// `amat` at the solution position `idxglo` (1-based) of its cell's
+    /// diagonal (the interbed loops of csub_fc and csub_fn). The
+    /// Newton-Raphson loop skips interbeds in inactive cells.
+    #[allow(clippy::too_many_arguments)]
+    pub fn interbed_assemble(
+        &mut self,
+        newton: bool,
+        tled: f64,
+        hnew: &[f64],
+        hold: &[f64],
+        idxglo: &[i32],
+        rhs: &mut [f64],
+        amat: &mut [f64],
+    ) {
+        for ib in 0..self.ninterbeds {
+            let node = self.nodelist[ib] as usize - 1;
+            if newton && self.ibound[node] < 1 {
+                continue;
+            }
+            let idiag = (idxglo[self.grid.ia[node] as usize - 1] - 1) as usize;
+            let area = self.grid.area[node];
+            let (hcof, r) = if newton {
+                self.interbed_fn(ib, node, area, hnew[node], hold[node])
+            } else {
+                self.interbed_fc(ib, node, area, hnew[node], hold[node])
+            };
+            amat[idiag] += hcof;
+            rhs[node] += r;
+            if self.brg != DZERO && self.idelay[ib] == 0 {
+                let (hcof, r) = if newton {
+                    self.nodelay_wcomp_fn(ib, node, tled, area, hnew[node], hold[node])
+                } else {
+                    self.nodelay_wcomp_fc(ib, node, tled, area, hnew[node], hold[node])
+                };
+                amat[idiag] += hcof;
+                rhs[node] += r;
+            }
+        }
+    }
 }

@@ -668,6 +668,18 @@ module GwfCsubModule
       integer(c_int), dimension(*), intent(in) :: idxglo
       real(c_double), dimension(*), intent(inout) :: rhs, amat
     end subroutine csub_rs_cg_assemble
+    subroutine csub_rs_interbed_assemble(a, g, newton, tled, hnew, hold, &
+                                         idxglo, rhs, namat, amat) &
+      bind(C, name='csub_rs_interbed_assemble')
+      import :: CsubArgsType, GridArgsType, c_int, c_double
+      type(CsubArgsType), intent(in) :: a
+      type(GridArgsType), intent(in) :: g
+      integer(c_int), value :: newton, namat
+      real(c_double), value :: tled
+      real(c_double), dimension(*), intent(in) :: hnew, hold
+      integer(c_int), dimension(*), intent(in) :: idxglo
+      real(c_double), dimension(*), intent(inout) :: rhs, amat
+    end subroutine csub_rs_interbed_assemble
     subroutine csub_rs_cg_fn(a, g, node, tled, area, hcell, hcof, rhs) &
       bind(C, name='csub_rs_cg_fn')
       import :: CsubArgsType, GridArgsType, c_int, c_double
@@ -1689,15 +1701,8 @@ contains
     integer(I4B), intent(in), dimension(:) :: idxglo !< global index model to solution
     real(DP), intent(inout), dimension(:) :: rhs !< right-hand side
     ! -- local variables
-    integer(I4B) :: ib
-    integer(I4B) :: node
-    integer(I4B) :: idiag
-    integer(I4B) :: idelay
     real(DP) :: tled
     real(DP), dimension(:), pointer, contiguous :: amat
-    real(DP) :: area
-    real(DP) :: hcof
-    real(DP) :: rhsterm
     !
     ! -- update geostatic load calculation
     call this%csub_cg_calc_stress(this%dis%nodes, hnew)
@@ -1714,32 +1719,11 @@ contains
                                tled, hnew, hold, idxglo, rhs, size(amat), &
                                amat)
       !
-      ! -- interbed storage
+      ! -- interbed storage, added to the matrix in Rust
       if (this%ninterbeds /= 0) then
-        !
-        ! -- calculate the contribution of interbeds to the
-        !    groundwater flow equation
-        do ib = 1, this%ninterbeds
-          node = this%nodelist(ib)
-          idelay = this%idelay(ib)
-          idiag = this%dis%con%ia(node)
-          area = this%dis%get_area(node)
-          call this%csub_interbed_fc(ib, node, area, hnew(node), hold(node), &
-                                     hcof, rhsterm)
-          call matrix_sln%add_value_pos(idxglo(idiag), hcof)
-          rhs(node) = rhs(node) + rhsterm
-          !
-          ! -- calculate interbed water compressibility terms
-          if (.not. is_close(this%brg, DZERO) .and. idelay == 0) then
-            call this%csub_nodelay_wcomp_fc(ib, node, tled, area, &
-                                            hnew(node), hold(node), &
-                                            hcof, rhsterm)
-            !
-            ! -- add water compression storage terms to amat and rhs for interbed
-            call matrix_sln%add_value_pos(idxglo(idiag), hcof)
-            rhs(node) = rhs(node) + rhsterm
-          end if
-        end do
+        call csub_rs_interbed_assemble(this%csub_args(), this%dis%rs_args(), &
+                                       0, tled, hnew, hold, idxglo, rhs, &
+                                       size(amat), amat)
       end if
     end if
     !
@@ -1766,15 +1750,8 @@ contains
     integer(I4B), intent(in), dimension(:) :: idxglo !< global index model to solution
     real(DP), intent(inout), dimension(:) :: rhs !< right-hand side
     ! -- local variables
-    integer(I4B) :: idelay
-    integer(I4B) :: node
-    integer(I4B) :: idiag
-    integer(I4B) :: ib
     real(DP) :: tled
     real(DP), dimension(:), pointer, contiguous :: amat
-    real(DP) :: area
-    real(DP) :: hcof
-    real(DP) :: rhsterm
     !
     ! -- formulate csub terms
     if (this%gwfiss == 0) then
@@ -1786,39 +1763,11 @@ contains
                                tled, hnew, hold, idxglo, rhs, size(amat), &
                                amat)
       !
-      ! -- interbed storage
+      ! -- interbed storage, added to the matrix in Rust
       if (this%ninterbeds /= 0) then
-        !
-        ! -- calculate the interbed newton terms for the
-        !    groundwater flow equation
-        do ib = 1, this%ninterbeds
-          idelay = this%idelay(ib)
-          node = this%nodelist(ib)
-          !
-          ! -- skip inactive cells
-          if (this%ibound(node) < 1) cycle
-          !
-          ! -- calculate interbed newton terms
-          idiag = this%dis%con%ia(node)
-          area = this%dis%get_area(node)
-          call this%csub_interbed_fn(ib, node, area, hnew(node), hold(node), &
-                                     hcof, rhsterm)
-          !
-          ! -- add interbed newton terms to amat and rhs
-          call matrix_sln%add_value_pos(idxglo(idiag), hcof)
-          rhs(node) = rhs(node) + rhsterm
-          !
-          ! -- calculate interbed water compressibility terms
-          if (this%brg /= DZERO .and. idelay == 0) then
-            call this%csub_nodelay_wcomp_fn(ib, node, tled, area, &
-                                            hnew(node), hold(node), &
-                                            hcof, rhsterm)
-            !
-            ! -- add interbed water compression newton terms to amat and rhs
-            call matrix_sln%add_value_pos(idxglo(idiag), hcof)
-            rhs(node) = rhs(node) + rhsterm
-          end if
-        end do
+        call csub_rs_interbed_assemble(this%csub_args(), this%dis%rs_args(), &
+                                       1, tled, hnew, hold, idxglo, rhs, &
+                                       size(amat), amat)
       end if
     end if
   end subroutine csub_fn

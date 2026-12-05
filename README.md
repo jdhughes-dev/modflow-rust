@@ -362,7 +362,8 @@ them. The NPF conductances and Newton-Raphson terms, the storage terms
 conductances without XT3D or Newton-Raphson (which read the conductance
 NPF added and replace it), the CSUB coarse-grained storage and water
 compressibility terms (with the loop over cells that updates the
-coarse-grained compaction, thickness, and void ratio), the BUY density
+coarse-grained compaction, thickness, and void ratio) and interbed terms,
+the BUY density
 terms, the Newton-Raphson terms
 of DRN and of WEL without a flow reduction provider, and the terms of the
 boundary packages (`bnd_fc`; EVT and RCH, which leave out wet lake cells;
