@@ -586,3 +586,61 @@ pub unsafe fn run_stage(
     }
     true
 }
+
+/// The arguments of the NPF cf stage of a GWF model run from Rust: whether
+/// the Fortran runs it (`ext`, with an extension formulation), the
+/// Newton-Raphson flag, the wetting and saturation arguments, the model
+/// heads `x` the cells are wetted and dried with, the NPF heads `hnew` the
+/// saturation is calculated from, and where the wetting and drying events,
+/// their number, and an error are stored for the Fortran's messages.
+#[repr(C)]
+pub struct NpfCfArgs {
+    pub ext: i32,
+    pub inewton: i32,
+    pub wd: WetDryArgs,
+    pub cell: CellArgs,
+    pub ibound: *mut i32,
+    pub x: *mut f64,
+    pub hnew: *const f64,
+    pub ia: *const i32,
+    pub nja: i32,
+    pub iformulation: *const i32,
+    pub sat: *mut f64,
+    pub events: *mut [i32; 2],
+    pub nev: *mut i32,
+    pub err: *mut WetDryError,
+}
+
+/// What running the NPF cf stage from Rust left to the Fortran.
+pub enum NpfCf {
+    /// The Fortran runs the stage.
+    Fortran,
+    /// Done, with nothing to report.
+    Done,
+    /// Done; the Fortran writes the wetting and drying messages or error.
+    Messages,
+}
+
+/// Run the NPF cf stage (npf_cf): wet and dry the cells, unless
+/// Newton-Raphson, then calculate the saturation (default_flow_cf).
+///
+/// # Safety
+/// The arrays hold the sizes given by the arguments.
+pub unsafe fn run_cf_stage(s: &NpfCfArgs, kiter: i32) -> NpfCf {
+    if s.ext != 0 {
+        return NpfCf::Fortran;
+    }
+    unsafe {
+        *s.nev = 0;
+        *s.err = WetDryError::default();
+        if s.inewton != 1 {
+            gwf_npf_wetdry(&s.wd, kiter, s.ibound, s.x, s.events, s.nev, s.err);
+        }
+        gwf_npf_saturation(&s.cell, s.ia, s.nja, s.iformulation, s.hnew, s.sat);
+        if *s.nev > 0 || (*s.err).code != 0 {
+            NpfCf::Messages
+        } else {
+            NpfCf::Done
+        }
+    }
+}

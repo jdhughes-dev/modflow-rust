@@ -11,8 +11,8 @@
 
 use super::{
     BND_CF, BND_FC, BND_FN, BUY_CF, BUY_CF_BND, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN,
-    GNC_FC, GNC_FN, GwfPackages, NPF_FC, NPF_FN, STO_FC, STO_FN, Stage, cf_stages, fc_stages,
-    next_stage,
+    GNC_FC, GNC_FN, GwfPackages, NPF_CF, NPF_CF_MSG, NPF_FC, NPF_FN, STO_FC, STO_FN, Stage,
+    cf_stages, fc_stages, next_stage,
 };
 use crate::exchange::ghost_node::ffi::{GncStageArgs, run_stage as run_gnc};
 use crate::model::ground_water_flow::gwf_buy::ffi::{
@@ -23,7 +23,9 @@ use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as
 use crate::model::ground_water_flow::gwf_drn::ffi::{gwf_drn_cf, gwf_drn_fn};
 use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
-use crate::model::ground_water_flow::gwf_npf::ffi::{NpfStageArgs, run_stage as run_npf};
+use crate::model::ground_water_flow::gwf_npf::ffi::{
+    NpfCf, NpfCfArgs, NpfStageArgs, run_cf_stage as run_npf_cf, run_stage as run_npf,
+};
 use crate::model::ground_water_flow::gwf_rch::ffi::gwf_rch_cf;
 use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
 use crate::model::ground_water_flow::gwf_sto::ffi::{StoStageArgs, run_stage as run_sto};
@@ -165,7 +167,8 @@ unsafe fn run_bnd_fn(
 /// Run the calculate-coefficients stages of a GWF model from position
 /// `next` (0-based) that Rust runs, given the cf arguments of each boundary
 /// package (`p.nbnd`), of BUY (or null), and of the BUY terms of each
-/// boundary package (or null) with the model heads `hnew`, and write the next one the Fortran runs to `code`
+/// boundary package (or null) with the model heads `hnew`, and of NPF (or
+/// null) for outer iteration `kiter`, and write the next one the Fortran runs to `code`
 /// and `ip`; returns 1, or 0 when no stage is left.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwf_rs_cf_next(
@@ -173,6 +176,8 @@ pub unsafe extern "C" fn gwf_rs_cf_next(
     bnd: *const BndCfArgs,
     buy: *const BuyCfArgs,
     buybnd: *const BuyBndCfArgs,
+    npf: *const NpfCfArgs,
+    kiter: i32,
     hnew: *const f64,
     next: &mut i32,
     code: &mut i32,
@@ -183,6 +188,18 @@ pub unsafe extern "C" fn gwf_rs_cf_next(
         let bnd = values(bnd, p.nbnd.max(0) as usize);
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
+            if s.code == NPF_CF && !npf.is_null() {
+                match run_npf_cf(&*npf, kiter) {
+                    NpfCf::Fortran => return Some(s),
+                    NpfCf::Done => return None,
+                    NpfCf::Messages => {
+                        return Some(Stage {
+                            code: NPF_CF_MSG,
+                            ip: 0,
+                        });
+                    }
+                }
+            }
             if s.code == BND_CF && !bnd.is_empty() && run_bnd_cf(&bnd[s.ip as usize - 1]) {
                 return None;
             }

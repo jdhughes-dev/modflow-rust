@@ -37,6 +37,18 @@ module GwfNpfModule
   public :: npf_cr
   public :: NpfArgsType
   public :: NpfStageArgsType
+  public :: NpfCfArgsType
+
+  !> @brief Problem that stopped the drying: code, cell, top, bottom, and
+  !! thickness
+  !<
+  type, bind(C) :: WetDryErrorType
+    integer(c_int) :: code
+    integer(c_int) :: node
+    real(c_double) :: ttop
+    real(c_double) :: bbot
+    real(c_double) :: thick
+  end type WetDryErrorType
 
   type, extends(NumericalPackageType) :: GwfNpfType
 
@@ -118,6 +130,9 @@ module GwfNpfModule
     type(GwfNpfFormContainerType), dimension(MAX_EXT_FLOW_FORMS), private :: &
       flow_formulations !< alternative flow calculations by extension
     class(GwfNpfFormulationType), pointer :: default_form => null() !< default conductance formulation
+    integer(I4B), dimension(:, :), allocatable :: wd_events !< wetting and drying events of the cf stage
+    integer(I4B) :: wd_nev = 0 !< number of wetting and drying events
+    type(WetDryErrorType) :: wd_err !< error that stopped the drying
   contains
     procedure :: npf_df
     procedure :: npf_ac
@@ -129,6 +144,9 @@ module GwfNpfModule
     procedure :: npf_initial_saturation
     procedure :: npf_fc
     procedure :: npf_stage_args
+    procedure :: npf_cf_args
+    procedure :: npf_cf_msg
+    procedure, private :: wd_storage
     procedure :: npf_fn
     procedure :: npf_cq
     procedure :: npf_save_model_flows
@@ -288,16 +306,16 @@ module GwfNpfModule
     type(c_ptr) :: ihc
   end type WetDryArgsType
 
-  !> @brief Problem that stopped the drying: code, cell, top, bottom, and
-  !! thickness
-  !<
-  type, bind(C) :: WetDryErrorType
-    integer(c_int) :: code
-    integer(c_int) :: node
-    real(c_double) :: ttop
-    real(c_double) :: bbot
-    real(c_double) :: thick
-  end type WetDryErrorType
+  !> @brief Arguments of the NPF cf stage of a GWF model run from Rust
+  type, bind(C) :: NpfCfArgsType
+    integer(c_int) :: ext !< 1 when an extension formulation is used
+    integer(c_int) :: inewton
+    type(WetDryArgsType) :: wd
+    type(CellArgsType) :: cell
+    type(c_ptr) :: ibound, x, hnew, ia
+    integer(c_int) :: nja
+    type(c_ptr) :: iformulation, sat, events, nev, err
+  end type NpfCfArgsType
 
   interface
     function gwf_npf_thksat(inewton, satomega, top, bot, hn) result(sat) &
@@ -877,6 +895,42 @@ contains
       a%ext = 1
     end select
   end function npf_stage_args
+
+  !> @brief Arguments of the NPF cf stage for Rust
+  !!
+  !! The Fortran runs the stage with an extension formulation.
+  !<
+  function npf_cf_args(this, x) result(a)
+    class(GwfNpfType), target :: this
+    real(DP), dimension(:), intent(inout), target :: x !< model heads
+    type(NpfCfArgsType) :: a
+    ! -- local
+    integer(I4B) :: iform
+    !
+    a%ext = 0
+    do iform = 1, MAX_EXT_FLOW_FORMS
+      if (associated(this%flow_formulations(iform)%form)) a%ext = 1
+    end do
+    select type (f => this%default_form)
+    type is (DefaultFlowFormulationType)
+    class default
+      a%ext = 1
+    end select
+    call this%wd_storage()
+    a%inewton = this%inewton
+    a%wd = this%wetdry_args()
+    a%cell = this%cell_args()
+    a%ibound = c_loc(this%ibound)
+    a%x = c_loc(x)
+    a%hnew = c_loc(this%hnew)
+    a%ia = c_loc(this%dis%con%ia)
+    a%nja = this%dis%con%nja
+    a%iformulation = c_loc(this%iformulation)
+    a%sat = c_loc(this%sat)
+    a%events = c_loc(this%wd_events)
+    a%nev = c_loc(this%wd_nev)
+    a%err = c_loc(this%wd_err)
+  end function npf_cf_args
 
   !> @brief Allocate the work arrays of the Rust kernel and the unit normals
   !! the effective conductivity needs
@@ -2369,25 +2423,43 @@ contains
   !> @brief Perform wetting and drying
   !<
   subroutine sgwf_npf_wetdry(this, kiter, hnew)
-    ! -- modules
-    use TdisModule, only: kstp, kper
-    use SimModule, only: store_error, store_error_filename
-    use ConstantsModule, only: LINELENGTH
-    ! -- dummy
     class(GwfNpfType) :: this
     integer(I4B), intent(in) :: kiter
     real(DP), intent(inout), dimension(:) :: hnew
     ! -- local
     type(WetDryArgsType) :: args
-    type(WetDryErrorType) :: err
-    integer(I4B), dimension(:, :), allocatable :: events
-    integer(I4B) :: i, n, nev
+    !
+    call this%wd_storage()
+    args = this%wetdry_args()
+    call gwf_npf_wetdry(args, kiter, this%ibound, hnew, this%wd_events, &
+                        this%wd_nev, this%wd_err)
+    call this%npf_cf_msg(kiter)
+  end subroutine sgwf_npf_wetdry
+
+  !> @brief Allocate the wetting and drying events
+  !<
+  subroutine wd_storage(this)
+    class(GwfNpfType) :: this
+    !
+    if (.not. allocated(this%wd_events)) &
+      allocate (this%wd_events(2, 2 * this%dis%nodes))
+  end subroutine wd_storage
+
+  !> @brief Write the wetting and drying messages and store the error
+  !<
+  subroutine npf_cf_msg(this, kiter)
+    use TdisModule, only: kstp, kper
+    use SimModule, only: store_error, store_error_filename
+    use ConstantsModule, only: LINELENGTH
+    class(GwfNpfType) :: this
+    integer(I4B), intent(in) :: kiter
+    ! -- local
+    integer(I4B) :: i, n
     integer(I4B) :: ncnvrt, ihdcnv
     character(len=30), dimension(5) :: nodcnvrt
     character(len=30) :: nodestr
     character(len=3), dimension(5) :: acnvrt
     character(len=LINELENGTH) :: errmsg
-    ! -- formats
     character(len=*), parameter :: fmtnct = &
       "(1X,/1X,'Negative cell thickness at (layer,row,col)', &
       &I4,',',I5,',',I5)"
@@ -2398,46 +2470,33 @@ contains
     character(len=*), parameter :: fmtni = &
       &"(1X,'CELLID=',a,' ITERATION=',I0,' TIME STEP=',I0,' STRESS PERIOD=',I0)"
     !
-    ! -- Initialize
     ncnvrt = 0
     ihdcnv = 0
-    !
-    ! -- Convert dry cells to wet, then wet cells to dry
-    allocate (events(2, 2 * this%dis%nodes))
-    args = this%wetdry_args()
-    call gwf_npf_wetdry(args, kiter, this%ibound, hnew, events, nev, err)
-    !
-    ! -- Report the conversions in order
-    do i = 1, nev
-      call this%wdmsg(events(1, i), ncnvrt, nodcnvrt, acnvrt, ihdcnv, kiter, &
-                      events(2, i))
+    do i = 1, this%wd_nev
+      call this%wdmsg(this%wd_events(1, i), ncnvrt, nodcnvrt, acnvrt, &
+                      ihdcnv, kiter, this%wd_events(2, i))
     end do
-    deallocate (events)
-    !
-    ! -- A negative cell thickness or a constant-head cell gone dry ends
-    !    the simulation
-    n = err%node
-    if (err%code == 1) then
+    n = this%wd_err%node
+    if (this%wd_err%code == 1) then
       write (errmsg, fmtnct) n
       call store_error(errmsg)
-      write (errmsg, fmttopbot) err%ttop, err%bbot
+      write (errmsg, fmttopbot) this%wd_err%ttop, this%wd_err%bbot
       call store_error(errmsg)
       call store_error_filename(this%input_fname)
-    else if (err%code == 2) then
+    else if (this%wd_err%code == 2) then
       errmsg = 'CONSTANT-HEAD CELL WENT DRY -- SIMULATION ABORTED'
       call store_error(errmsg)
-      write (errmsg, fmttopbotthk) err%ttop, err%bbot, err%thick
+      write (errmsg, fmttopbotthk) this%wd_err%ttop, this%wd_err%bbot, &
+        this%wd_err%thick
       call store_error(errmsg)
       call this%dis%noder_to_string(n, nodestr)
       write (errmsg, fmtni) trim(adjustl(nodestr)), kiter, kstp, kper
       call store_error(errmsg)
       call store_error_filename(this%input_fname)
     end if
-    !
-    ! -- Print remaining cell conversions
     call this%wdmsg(0, ncnvrt, nodcnvrt, acnvrt, ihdcnv, kiter, &
                     this%dis%nodes + 1)
-  end subroutine sgwf_npf_wetdry
+  end subroutine npf_cf_msg
 
   !> @brief Wetting options and grid for the Rust kernels
   !<

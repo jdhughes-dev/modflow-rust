@@ -394,7 +394,10 @@ and interbed terms), after which the Fortran checks the errors the terms
 stored (`CSUB_CHECK`), and the boundary packages whose fc only copies
 their terms into the solution (`bnd_fc_args`: RCH and EVT, and GHB, RIV,
 DRN, and WEL without the mover). The calculate-coefficients stages run
-the same way (`gwf_rs_cf_next`): Rust runs the GHB, RIV, DRN, WEL, RCH,
+the same way (`gwf_rs_cf_next`): Rust runs NPF's wetting, drying, and
+saturation (`npf_cf_args`), handing the Fortran an `NPF_CF_MSG` stage to
+write the cell conversions or store an error only when there are any, and
+the GHB, RIV, DRN, WEL, RCH,
 and EVT cf stages (`bnd_cf_args`; RCH and EVT first move each boundary to
 the highest active cell), unless WEL has a flow reduction provider, and,
 with the same arguments, their Newton-Raphson stages (DRN with a drainage

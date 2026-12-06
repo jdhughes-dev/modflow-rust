@@ -13,6 +13,9 @@ pub const NPF_CF: i32 = 1;
 pub const BUY_CF: i32 = 2;
 pub const BND_CF: i32 = 3;
 pub const BUY_CF_BND: i32 = 4;
+/// The NPF wetting and drying messages and errors the Fortran writes after
+/// Rust ran NPF_CF.
+pub const NPF_CF_MSG: i32 = 5;
 pub const NPF_FC: i32 = 11;
 pub const BUY_FC: i32 = 12;
 pub const HFB_FC: i32 = 13;

@@ -10,7 +10,7 @@ module GwfModule
   use BndModule, only: BndType, BndFcArgsType, BndCfArgsType, AddBndToList, &
                        GetBndFromList
   use GwfIcModule, only: GwfIcType
-  use GwfNpfModule, only: GwfNpfType, NpfStageArgsType
+  use GwfNpfModule, only: GwfNpfType, NpfStageArgsType, NpfCfArgsType
   use Xt3dModule, only: Xt3dType
   use GwfBuyModule, only: GwfBuyType, BuyStageArgsType, BuyCfArgsType, &
                           BuyBndCfArgsType
@@ -57,7 +57,7 @@ module GwfModule
 
   ! -- stage codes (rust/src/model/ground_water_flow/gwf.rs)
   integer(I4B), parameter :: NPF_CF = 1, BUY_CF = 2, BND_CF = 3, &
-                             BUY_CF_BND = 4
+                             BUY_CF_BND = 4, NPF_CF_MSG = 5
   integer(I4B), parameter :: NPF_FC = 11, BUY_FC = 12, HFB_FC = 13, &
                              GNC_FC = 14, STO_FC = 15, CSUB_FC = 16, &
                              MVR_FC = 17, BND_FC = 18, CSUB_CHECK = 19
@@ -65,12 +65,14 @@ module GwfModule
                              STO_FN = 24, CSUB_FN = 25, BND_FN = 26
 
   interface
-    function gwf_rs_cf_next(p, bnd, buy, buybnd, hnew, next, code, ip) &
-      result(more) bind(C, name='gwf_rs_cf_next')
+    function gwf_rs_cf_next(p, bnd, buy, buybnd, npf, kiter, hnew, next, &
+                            code, ip) result(more) &
+      bind(C, name='gwf_rs_cf_next')
       import :: GwfPackagesType, BndCfArgsType, c_int, c_double, c_ptr
       type(GwfPackagesType), intent(in) :: p
       type(BndCfArgsType), dimension(*), intent(in) :: bnd
-      type(c_ptr), value :: buy, buybnd
+      type(c_ptr), value :: buy, buybnd, npf
+      integer(c_int), value :: kiter
       real(c_double), dimension(*), intent(in) :: hnew
       integer(c_int), intent(inout) :: next
       integer(c_int), intent(out) :: code, ip
@@ -512,11 +514,17 @@ contains
     type(BndCfArgsType), dimension(:), allocatable :: bnd_args
     type(BuyCfArgsType), target :: buy_args
     type(BuyBndCfArgsType), dimension(:), allocatable, target :: buybnd_args
-    type(c_ptr) :: buy, buybnd
+    type(NpfCfArgsType), target :: npf_args
+    type(c_ptr) :: buy, buybnd, npf
     integer(I4B) :: i, next, code, ipak
     !
     ! -- cf arguments of BUY and of each boundary package
     call this%gwf_packages(p)
+    npf = c_null_ptr
+    if (this%innpf > 0) then
+      npf_args = this%npf%npf_cf_args(this%x)
+      npf = c_loc(npf_args)
+    end if
     buy = c_null_ptr
     buybnd = c_null_ptr
     if (this%inbuy > 0) then
@@ -538,11 +546,13 @@ contains
     ! -- run the package cf routines in the order Rust gives; Rust runs the
     !    stages it can itself
     next = 0
-    do while (gwf_rs_cf_next(p, bnd_args, buy, buybnd, this%x, next, code, &
-                             ipak) /= 0)
+    do while (gwf_rs_cf_next(p, bnd_args, buy, buybnd, npf, kiter, this%x, &
+                             next, code, ipak) /= 0)
       select case (code)
       case (NPF_CF)
         call this%npf%npf_cf(kiter, this%dis%nodes, this%x)
+      case (NPF_CF_MSG)
+        call this%npf%npf_cf_msg(kiter)
       case (BUY_CF)
         call this%buy%buy_cf(kiter)
       case (BND_CF)
