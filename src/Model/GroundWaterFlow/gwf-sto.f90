@@ -50,6 +50,15 @@ module GwfStoModule
     type(c_ptr) :: oldsy
   end type StoArgsType
 
+  !> @brief Arguments of the STO stage of a GWF model run from Rust
+  type, bind(C) :: StoStageArgsType
+    type(StoArgsType) :: args
+    integer(c_int) :: iss !< steady-state flag
+    integer(c_int) :: ext !< 1 when an extension formulation is active
+    type(c_ptr) :: terms !< diagonal terms of the default formulation
+    type(c_ptr) :: nterm !< number of diagonal terms of each cell
+  end type StoStageArgsType
+
   interface
     subroutine gwf_sto_fc(args, hold, hnew, rhs, amat, nterm) &
       bind(C, name='gwf_sto_fc')
@@ -133,6 +142,7 @@ module GwfStoModule
     procedure, private :: log_options
     procedure, private :: save_old_ss_sy
     procedure, private :: rs_args
+    procedure :: sto_stage_args
 
   end type
 
@@ -406,6 +416,31 @@ contains
     args%oldsy = c_null_ptr
     if (associated(this%oldsy)) args%oldsy = c_loc(this%oldsy)
   end function rs_args
+
+  !> @brief Arguments of the STO stage for Rust
+  !<
+  function sto_stage_args(this) result(a)
+    class(GwfStoType) :: this !< GwfStoType object
+    type(StoStageArgsType) :: a
+    ! -- local
+    integer(I4B) :: iform
+    !
+    a%args = this%rs_args()
+    a%iss = this%iss
+    a%ext = 0
+    do iform = 1, MAX_EXT_STO_FORMS
+      if (this%sto_formulations(iform)%is_active) a%ext = 1
+    end do
+    a%terms = c_null_ptr
+    a%nterm = c_null_ptr
+    select type (f => this%default_form)
+    type is (DefaultStorageFormulationType)
+      a%terms = c_loc(f%amat)
+      a%nterm = c_loc(f%nterm)
+    class default
+      a%ext = 1
+    end select
+  end function sto_stage_args
 
   !> @brief Fill Newton-Raphson terms in A and right-hand side for the package
   !!

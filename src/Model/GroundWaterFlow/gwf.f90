@@ -14,7 +14,7 @@ module GwfModule
   use GwfBuyModule, only: GwfBuyType
   use GwfVscModule, only: GwfVscType
   use GwfHfbModule, only: GwfHfbType
-  use GwfStoModule, only: GwfStoType
+  use GwfStoModule, only: GwfStoType, StoStageArgsType
   use GwfCsubModule, only: GwfCsubType
   use GwfMvrModule, only: GwfMvrType
   use BudgetModule, only: BudgetType
@@ -23,7 +23,7 @@ module GwfModule
   use GwfObsModule, only: GwfObsType, gwf_obs_cr
   use MatrixBaseModule
   use VectorBaseModule
-  use iso_c_binding, only: c_int
+  use iso_c_binding, only: c_int, c_ptr, c_loc, c_null_ptr
 
   implicit none
 
@@ -39,6 +39,13 @@ module GwfModule
     integer(c_int) :: innpf, inbuy, inhfb, ingnc, insto, incsub, inmvr, nbnd
     integer(c_int) :: npf_inewton, sto_inewton, csub_inewton
   end type GwfPackagesType
+
+  !> @brief Model arrays for the stages run from Rust
+  type, bind(C) :: GwfFcArgsType
+    integer(c_int) :: nodes, nja, namat
+    type(c_ptr) :: xold, x, rhs, ia, idxglo, amat
+    type(c_ptr) :: sto !< STO stage arguments, or null
+  end type GwfFcArgsType
 
   ! -- stage codes (rust/src/model/ground_water_flow/gwf.rs)
   integer(I4B), parameter :: NPF_CF = 1, BUY_CF = 2, BND_CF = 3, &
@@ -58,15 +65,17 @@ module GwfModule
       integer(c_int), dimension(*), intent(inout) :: code, ip
       integer(c_int) :: n
     end function gwf_rs_cf_stages
-    function gwf_rs_fc_stages(p, inwtflag, bnd_inewton, maxstage, code, ip) &
-      result(n) bind(C, name='gwf_rs_fc_stages')
-      import :: GwfPackagesType, c_int
+    function gwf_rs_fc_next(p, inwtflag, bnd_inewton, a, next, code, ip) &
+      result(more) bind(C, name='gwf_rs_fc_next')
+      import :: GwfPackagesType, GwfFcArgsType, c_int
       type(GwfPackagesType), intent(in) :: p
-      integer(c_int), value :: inwtflag, maxstage
+      integer(c_int), value :: inwtflag
       integer(c_int), dimension(*), intent(in) :: bnd_inewton
-      integer(c_int), dimension(*), intent(inout) :: code, ip
-      integer(c_int) :: n
-    end function gwf_rs_fc_stages
+      type(GwfFcArgsType), intent(in) :: a
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function gwf_rs_fc_next
   end interface
 
   type, extends(NumericalModelType) :: GwfModelType
@@ -524,8 +533,11 @@ contains
     ! -- local
     class(BndType), pointer :: packobj
     type(GwfPackagesType) :: p
-    integer(I4B), dimension(:), allocatable :: bnd_inewton, code, ipak
-    integer(I4B) :: i, n
+    type(GwfFcArgsType) :: a
+    type(StoStageArgsType), target :: sto_args
+    real(DP), dimension(:), pointer, contiguous :: amat
+    integer(I4B), dimension(:), allocatable :: bnd_inewton
+    integer(I4B) :: i, next, code, ipak
     !
     ! -- Newton-Raphson flag of each boundary package
     call this%gwf_packages(p)
@@ -535,12 +547,29 @@ contains
       bnd_inewton(i) = packobj%inewton
     end do
     !
-    ! -- run the package fc and fn routines in the order Rust gives
-    allocate (code(12 + 2 * p%nbnd))
-    allocate (ipak(12 + 2 * p%nbnd))
-    n = gwf_rs_fc_stages(p, inwtflag, bnd_inewton, size(code), code, ipak)
-    do i = 1, n
-      select case (code(i))
+    ! -- model arrays, and the stages Rust runs itself
+    amat => matrix_sln%get_values()
+    a%nodes = this%dis%nodes
+    a%nja = size(this%idxglo)
+    a%namat = size(amat)
+    a%xold = c_loc(this%xold)
+    a%x = c_loc(this%x)
+    a%rhs = c_loc(this%rhs)
+    a%ia = c_loc(this%ia)
+    a%idxglo = c_loc(this%idxglo)
+    a%amat = c_loc(amat)
+    a%sto = c_null_ptr
+    if (this%insto > 0) then
+      sto_args = this%sto%sto_stage_args()
+      a%sto = c_loc(sto_args)
+    end if
+    !
+    ! -- run the package fc and fn routines in the order Rust gives; Rust
+    !    runs the stages it can itself
+    next = 0
+    do while (gwf_rs_fc_next(p, inwtflag, bnd_inewton, a, next, code, &
+                             ipak) /= 0)
+      select case (code)
       case (NPF_FC)
         call this%npf%npf_fc(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
       case (BUY_FC)
@@ -558,7 +587,7 @@ contains
       case (MVR_FC)
         call this%mvr%mvr_fc()
       case (BND_FC)
-        packobj => GetBndFromList(this%bndlist, ipak(i))
+        packobj => GetBndFromList(this%bndlist, ipak)
         call packobj%bnd_fc(this%rhs, this%ia, this%idxglo, matrix_sln)
       case (NPF_FN)
         call this%npf%npf_fn(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
@@ -576,7 +605,7 @@ contains
         call this%csub%csub_fn(kiter, this%xold, this%x, matrix_sln, &
                                this%idxglo, this%rhs)
       case (BND_FN)
-        packobj => GetBndFromList(this%bndlist, ipak(i))
+        packobj => GetBndFromList(this%bndlist, ipak)
         call packobj%bnd_fn(this%rhs, this%ia, this%idxglo, matrix_sln)
       end select
     end do

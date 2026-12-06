@@ -2,11 +2,14 @@
 //!
 //! # Safety
 //! `bnd_inewton` holds `p.nbnd` values, and `code` and `ip` `maxstage`.
+//! The arrays of [`GwfFcArgs`] hold the sizes it gives, and `sto` is null
+//! or points to the STO stage arguments.
 
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{GwfPackages, Stage, cf_stages, fc_stages};
+use super::{GwfPackages, STO_FC, STO_FN, Stage, cf_stages, fc_next, fc_stages};
+use crate::model::ground_water_flow::gwf_sto::ffi::{StoStageArgs, run_stage};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 
 /// Write each stage's code and package number; returns the number of
@@ -35,18 +38,65 @@ pub unsafe extern "C" fn gwf_rs_cf_stages(
     unsafe { put(&cf_stages(p), maxstage, code, ip) }
 }
 
-/// The fill-coefficients stages of a GWF model (gwf_fc).
+/// The arrays of a GWF model the stages run from Rust use: the previous and
+/// current heads and the right-hand side (`nodes`), the row pointers
+/// (`nodes + 1`) and solution positions (`nja`) of its connections, the
+/// matrix values (`namat`), and the STO stage arguments, or null when the
+/// Fortran runs STO.
+#[repr(C)]
+pub struct GwfFcArgs {
+    nodes: i32,
+    nja: i32,
+    namat: i32,
+    xold: *const f64,
+    x: *const f64,
+    rhs: *mut f64,
+    ia: *const i32,
+    idxglo: *const i32,
+    amat: *mut f64,
+    sto: *const StoStageArgs,
+}
+
+/// Run the fill-coefficients stages of a GWF model from position `next`
+/// (0-based) that Rust runs, and write the next one the Fortran runs to
+/// `code` and `ip`; returns 1, or 0 when no stage is left.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gwf_rs_fc_stages(
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn gwf_rs_fc_next(
     p: &GwfPackages,
     inwtflag: i32,
     bnd_inewton: *const i32,
-    maxstage: i32,
-    code: *mut i32,
-    ip: *mut i32,
+    a: &GwfFcArgs,
+    next: &mut i32,
+    code: &mut i32,
+    ip: &mut i32,
 ) -> i32 {
     unsafe {
         let bnd = values(bnd_inewton, p.nbnd.max(0) as usize);
-        put(&fc_stages(p, inwtflag, bnd), maxstage, code, ip)
+        let stages = fc_stages(p, inwtflag, bnd);
+        let n = a.nodes.max(0) as usize;
+        let hold = values(a.xold, n);
+        let hnew = values(a.x, n);
+        let rhs = values_mut(a.rhs, n);
+        let ia = values(a.ia, n + 1);
+        let idxglo = values(a.idxglo, a.nja.max(0) as usize);
+        let amat = values_mut(a.amat, a.namat.max(0) as usize);
+        let mut k = (*next).max(0) as usize;
+        let found = fc_next(&stages, &mut k, |s| {
+            if (s.code == STO_FC || s.code == STO_FN) && !a.sto.is_null() {
+                run_stage(&*a.sto, s.code == STO_FN, hold, hnew, rhs, ia, idxglo, amat)
+            } else {
+                false
+            }
+        });
+        *next = k as i32;
+        match found {
+            Some(s) => {
+                *code = s.code;
+                *ip = s.ip;
+                1
+            }
+            None => 0,
+        }
     }
 }

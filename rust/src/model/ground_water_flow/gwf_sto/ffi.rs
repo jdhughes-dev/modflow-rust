@@ -169,3 +169,60 @@ pub unsafe extern "C" fn gwf_sto_assemble(
         );
     }
 }
+
+/// The arguments of the STO stage of a GWF model run from Rust: the
+/// storage arguments, the steady-state flag, whether an extension
+/// formulation is active (the Fortran then runs the stage), and the
+/// default formulation's work arrays of diagonal terms.
+#[repr(C)]
+pub struct StoStageArgs {
+    pub args: StorageArgs,
+    pub iss: i32,
+    pub ext: i32,
+    pub terms: *mut [f64; 2],
+    pub nterm: *mut i32,
+}
+
+/// Run the STO fill-coefficients stage (sto_fc), or its Newton-Raphson
+/// terms when `newton` (sto_fn), adding the terms to the model right-hand
+/// side and the matrix values. Returns false when the Fortran must run the
+/// stage: an extension formulation is active, or a transient stress
+/// period has a time step length of zero, which the Fortran reports.
+///
+/// # Safety
+/// `hold`, `hnew`, and `rhs` hold `nodes` values; `ia`, `idxglo`, and
+/// `amat` are as for [`gwf_sto_assemble`].
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn run_stage(
+    s: &StoStageArgs,
+    newton: bool,
+    hold: &[f64],
+    hnew: &[f64],
+    rhs: &mut [f64],
+    ia: &[i32],
+    idxglo: &[i32],
+    amat: &mut [f64],
+) -> bool {
+    if s.ext != 0 {
+        return false;
+    }
+    if s.iss != 0 {
+        return true;
+    }
+    if !newton && s.args.delt == 0.0 {
+        return false;
+    }
+    let n = s.args.nodes.max(0) as usize;
+    unsafe {
+        let terms = from_raw_parts_mut(s.terms, n);
+        let nterm = from_raw_parts_mut(s.nterm, n);
+        let st = storage(&s.args);
+        if newton {
+            st.fn_(hnew, rhs, terms, nterm);
+        } else {
+            st.fc(hold, hnew, rhs, terms, nterm);
+        }
+        super::assemble(terms, nterm, ia, idxglo, amat);
+    }
+    true
+}

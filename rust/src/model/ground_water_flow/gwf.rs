@@ -145,6 +145,24 @@ pub fn fc_stages(p: &GwfPackages, inwtflag: i32, bnd_inewton: &[i32]) -> Vec<Sta
     s
 }
 
+/// The next stage the Fortran runs, from position `next` (0-based) of
+/// `stages`, which moves past it. A stage `run_in_rust` runs, returning
+/// true, is skipped. None when no stage is left.
+pub fn fc_next(
+    stages: &[Stage],
+    next: &mut usize,
+    mut run_in_rust: impl FnMut(Stage) -> bool,
+) -> Option<Stage> {
+    while *next < stages.len() {
+        let s = stages[*next];
+        *next += 1;
+        if !run_in_rust(s) {
+            return Some(s);
+        }
+    }
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -184,6 +202,25 @@ mod tests {
                 (BUY_CF_BND, 2)
             ]
         );
+    }
+
+    #[test]
+    fn next_skips_the_stages_rust_runs() {
+        let s = fc_stages(&packages(), 0, &[1, 1]);
+        let mut next = 0;
+        let mut ran = Vec::new();
+        let mut fortran = Vec::new();
+        while let Some(st) = fc_next(&s, &mut next, |st| {
+            let rust = st.code == STO_FC;
+            if rust {
+                ran.push(st.code);
+            }
+            rust
+        }) {
+            fortran.push(st.code);
+        }
+        assert_eq!(ran, [STO_FC]);
+        assert_eq!(fortran, [NPF_FC, BND_FC, BND_FC]);
     }
 
     #[test]

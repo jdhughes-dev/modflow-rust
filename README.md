@@ -385,9 +385,10 @@ Stage order: `gwf.rs` decides which package routines a GWF model runs to
 calculate and fill its coefficients (`gwf_cf`, `gwf_fc`), in which order,
 and which Newton-Raphson terms are added, from the packages in use and
 their Newton-Raphson flags. The replacement `gwf.f90` runs the list of
-stages it is given. This is the model-level part of Rust deciding when;
-the stages whose Fortran is only arguments and a Rust call move into
-Rust next. This is the first part of moving a
+stages it is given, one at a time (`gwf_rs_fc_next`), and Rust runs the
+stages it can itself in between: STO's fill-coefficients and
+Newton-Raphson terms (`sto_stage_args`), unless an extension formulation
+is active or the time step length is zero, which the Fortran reports. This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 
