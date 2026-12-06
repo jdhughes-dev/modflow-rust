@@ -10,9 +10,10 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_CF, BND_FC, BND_FN, BUY_CF, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages,
-    NPF_FC, NPF_FN, STO_FC, STO_FN, Stage, cf_stages, fc_stages, next_stage,
+    BND_CF, BND_FC, BND_FN, BUY_CF, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, GNC_FC, GNC_FN,
+    GwfPackages, NPF_FC, NPF_FN, STO_FC, STO_FN, Stage, cf_stages, fc_stages, next_stage,
 };
+use crate::exchange::ghost_node::ffi::{GncStageArgs, run_stage as run_gnc};
 use crate::model::ground_water_flow::gwf_buy::ffi::{
     BuyCfArgs, BuyStageArgs, run_cf_stage as run_buy_cf, run_stage as run_buy,
 };
@@ -165,8 +166,8 @@ fn put_stage(found: Option<Stage>, code: &mut i32, ip: &mut i32) -> i32 {
 /// matrix values (`namat`), the STO and CSUB stage arguments, or null when
 /// the Fortran runs the stage, and the fill-coefficients and
 /// calculate-coefficients arguments of each boundary package (`p.nbnd`),
-/// the latter for its Newton-Raphson terms, and the BUY and NPF stage
-/// arguments, or null.
+/// the latter for its Newton-Raphson terms, and the BUY, NPF, and GNC
+/// stage arguments, or null.
 #[repr(C)]
 pub struct GwfFcArgs {
     nodes: i32,
@@ -184,6 +185,7 @@ pub struct GwfFcArgs {
     bnd_cf: *const BndCfArgs,
     buy: *const BuyStageArgs,
     npf: *const NpfStageArgs,
+    gnc: *const GncStageArgs,
 }
 
 /// Run the fill-coefficients stages of a GWF model from position `next`
@@ -232,6 +234,10 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
                     amat.len() as i32,
                     amat.as_mut_ptr(),
                 ) {
+                    return None;
+                }
+            } else if (s.code == GNC_FC || s.code == GNC_FN) && !a.gnc.is_null() {
+                if run_gnc(&*a.gnc, s.code == GNC_FN, amat) {
                     return None;
                 }
             } else if (s.code == BUY_FC || s.code == BUY_FN) && !a.buy.is_null() {

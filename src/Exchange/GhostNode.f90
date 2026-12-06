@@ -14,6 +14,7 @@ module GhostNodeModule
   private
   public :: GhostNodeType
   public :: gnc_cr
+  public :: GncStageArgsType
 
   !> @brief Ghost-node and model arrays passed to Rust
   type, bind(C) :: GncArgsType
@@ -28,6 +29,16 @@ module GhostNodeModule
     type(c_ptr) :: ia, ja, jas, isym, ihc
     type(c_ptr) :: addpos, addval
   end type GncArgsType
+
+  !> @brief Arguments of the GNC stage of a GWF model run from Rust
+  type, bind(C) :: GncStageArgsType
+    type(GncArgsType) :: fc !< arguments of the standard terms
+    type(GncArgsType) :: fn !< arguments of the Newton-Raphson terms
+    integer(c_int) :: smgnc !< 1 for a GNC within one model
+    integer(c_int) :: ncondsat
+    type(c_ptr) :: condsat
+    integer(c_int) :: ivarcv
+  end type GncStageArgsType
 
   interface
     function ghost_node_rs_fc(a) result(nadd) bind(C, name='ghost_node_rs_fc')
@@ -88,6 +99,7 @@ module GhostNodeModule
     procedure :: gnc_mc
     procedure, private :: gnc_fmsav
     procedure :: gnc_fc
+    procedure :: gnc_stage_args
     procedure :: gnc_fn
     procedure :: gnc_cq
     procedure :: gnc_ot
@@ -342,6 +354,29 @@ contains
     call this%gnc_args(a)
     call this%gnc_add(matrix, ghost_node_rs_fc(a))
   end subroutine gnc_fc
+
+  !> @brief Arguments of the GNC stage of a GWF model for Rust
+  !!
+  !! The Newton-Raphson terms use the model's saturated conductances,
+  !! vertical conductance option, and cell types.
+  !<
+  function gnc_stage_args(this, condsat, ivarcv, icelltype) result(a)
+    class(GhostNodeType) :: this
+    real(DP), dimension(:), intent(in), target :: condsat
+    integer(I4B), intent(in) :: ivarcv
+    integer(I4B), dimension(:), intent(in), target :: icelltype
+    type(GncStageArgsType) :: a
+    !
+    a%smgnc = 0
+    if (this%smgnc) a%smgnc = 1
+    call this%gnc_args(a%fc)
+    call this%gnc_args(a%fn)
+    a%fn%icelltype1 = c_loc(icelltype)
+    a%fn%icelltype2 = c_loc(icelltype)
+    a%ncondsat = size(condsat)
+    a%condsat = c_loc(condsat)
+    a%ivarcv = ivarcv
+  end function gnc_stage_args
 
   !> @brief Fill GNC Newton terms
   !!

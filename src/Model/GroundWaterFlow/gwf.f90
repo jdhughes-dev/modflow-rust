@@ -20,7 +20,7 @@ module GwfModule
   use GwfMvrModule, only: GwfMvrType
   use BudgetModule, only: BudgetType
   use GwfOcModule, only: GwfOcType
-  use GhostNodeModule, only: GhostNodeType, gnc_cr
+  use GhostNodeModule, only: GhostNodeType, gnc_cr, GncStageArgsType
   use GwfObsModule, only: GwfObsType, gwf_obs_cr
   use MatrixBaseModule
   use VectorBaseModule
@@ -51,6 +51,7 @@ module GwfModule
     type(c_ptr) :: bnd_cf !< cf arguments of each boundary package, or null
     type(c_ptr) :: buy !< BUY stage arguments, or null
     type(c_ptr) :: npf !< NPF stage arguments, or null
+    type(c_ptr) :: gnc !< GNC stage arguments, or null
   end type GwfFcArgsType
 
   ! -- stage codes (rust/src/model/ground_water_flow/gwf.rs)
@@ -559,6 +560,7 @@ contains
     type(CsubStageArgsType), target :: csub_args
     type(BuyStageArgsType), target :: buy_args
     type(NpfStageArgsType), target :: npf_args
+    type(GncStageArgsType), target :: gnc_args
     real(DP), dimension(:), pointer, contiguous :: amat
     integer(I4B), dimension(:), allocatable :: bnd_inewton
     type(BndFcArgsType), dimension(:), allocatable, target :: bnd_args
@@ -598,6 +600,12 @@ contains
     if (p%nbnd > 0) then
       a%bnd = c_loc(bnd_args)
       a%bnd_cf = c_loc(bnd_cf_args)
+    end if
+    a%gnc = c_null_ptr
+    if (this%ingnc > 0) then
+      gnc_args = this%gnc%gnc_stage_args(this%npf%condsat, this%npf%ivarcv, &
+                                         this%npf%icelltype)
+      a%gnc = c_loc(gnc_args)
     end if
     a%npf = c_null_ptr
     if (this%innpf > 0) then

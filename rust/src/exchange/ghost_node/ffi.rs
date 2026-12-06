@@ -14,6 +14,8 @@
 use super::{Additions, Gnc, GncConnections, GncModel, GncRhs};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
+use crate::utilities::constants::DZERO;
+use crate::utilities::matrix::matrix_base::add_at;
 
 #[repr(C)]
 pub struct GncArgs {
@@ -194,4 +196,57 @@ pub unsafe extern "C" fn ghost_node_rs_cq(a: *const GncArgs, flowja: *mut f64) {
         let a = &*a;
         gnc(a).cq(&conn(a), values_mut(flowja, size(a.nja)));
     }
+}
+
+/// The arguments of the GNC stage of a GWF model run from Rust: the
+/// arguments of the standard and the Newton-Raphson terms (the latter with
+/// the cell types of the model), whether the GNC is within one model
+/// (`smgnc`; the Fortran runs the stage otherwise), and the saturated
+/// conductances and vertical conductance option of the Newton-Raphson
+/// terms.
+#[repr(C)]
+pub struct GncStageArgs {
+    pub fc: GncArgs,
+    pub fn_: GncArgs,
+    pub smgnc: i32,
+    pub ncondsat: i32,
+    pub condsat: *const f64,
+    pub ivarcv: i32,
+}
+
+/// Run the GNC fill-coefficients stage (gnc_fc: the conductances read
+/// from the matrix values, then the ghost-node terms) or its Newton-Raphson
+/// terms when `newton` (gnc_fn), adding them to the matrix values `amat`.
+/// Returns false when the Fortran must run the stage.
+///
+/// # Safety
+/// The arrays of the arguments hold the sizes they give, and the matrix
+/// positions are within `amat`.
+pub unsafe fn run_stage(s: &GncStageArgs, newton: bool, amat: &mut [f64]) -> bool {
+    if s.smgnc == 0 {
+        return false;
+    }
+    unsafe {
+        let (a, n) = if newton {
+            let n = ghost_node_rs_fn(&s.fn_, s.ncondsat, s.condsat, std::ptr::null(), s.ivarcv);
+            (&s.fn_, n)
+        } else {
+            // the saturated conductance of each ghost-node connection
+            // (gnc_fmsav)
+            let nexg = s.fc.nexg.max(0) as usize;
+            let idxglo = values(s.fc.idxglo, nexg);
+            let cond = values_mut(s.fc.cond as *mut f64, nexg);
+            for i in 0..nexg {
+                cond[i] = if idxglo[i] > 0 {
+                    amat[(idxglo[i] - 1) as usize]
+                } else {
+                    DZERO
+                };
+            }
+            (&s.fc, ghost_node_rs_fc(&s.fc))
+        };
+        let n = n.max(0) as usize;
+        add_at(values(a.addpos, n), values(a.addval, n), amat);
+    }
+    true
 }

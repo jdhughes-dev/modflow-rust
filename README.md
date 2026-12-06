@@ -402,7 +402,8 @@ Newton-Raphson terms run from Rust as well (`buy_stage_args`), and its
 cf stage (`buy_cf_args`, the cell elevations), and so do NPF's
 fill-coefficients and Newton-Raphson terms without XT3D or an extension
 formulation (`npf_stage_args`, which first sets up the connection
-normals). This is the first part of moving a
+normals), and GNC's terms within one model (`gnc_stage_args`; Rust reads
+the saturated conductances from the matrix values). This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 
