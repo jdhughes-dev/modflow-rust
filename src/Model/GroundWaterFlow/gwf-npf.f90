@@ -36,6 +36,7 @@ module GwfNpfModule
   public :: GwfNpfType
   public :: npf_cr
   public :: NpfArgsType
+  public :: NpfStageArgsType
 
   type, extends(NumericalPackageType) :: GwfNpfType
 
@@ -127,6 +128,7 @@ module GwfNpfModule
     procedure :: npf_cf
     procedure :: npf_initial_saturation
     procedure :: npf_fc
+    procedure :: npf_stage_args
     procedure :: npf_fn
     procedure :: npf_cq
     procedure :: npf_save_model_flows
@@ -217,6 +219,13 @@ module GwfNpfModule
 
   !> @brief Cell geometry and saturation options passed to Rust
   !<
+  !> @brief Arguments of the NPF stage of a GWF model run from Rust
+  type, bind(C) :: NpfStageArgsType
+    type(NpfArgsType) :: args
+    integer(c_int) :: ext !< 1 when XT3D or an extension formulation is used
+    type(c_ptr) :: cond, perched, term, upstream
+  end type NpfStageArgsType
+
   type, bind(C) :: CellArgsType
     integer(c_int) :: nodes
     integer(c_int) :: inewton
@@ -835,6 +844,39 @@ contains
     end if
 
   end subroutine npf_fc
+
+  !> @brief Arguments of the NPF stage for Rust
+  !!
+  !! The Fortran runs the stage with XT3D or an extension formulation.
+  !<
+  function npf_stage_args(this) result(a)
+    class(GwfNpfType) :: this
+    type(NpfStageArgsType) :: a
+    ! -- local
+    integer(I4B) :: iform
+    !
+    a%ext = 0
+    a%cond = c_null_ptr
+    a%perched = c_null_ptr
+    a%term = c_null_ptr
+    a%upstream = c_null_ptr
+    if (this%ixt3d /= 0) a%ext = 1
+    do iform = 1, MAX_EXT_FLOW_FORMS
+      if (associated(this%flow_formulations(iform)%form)) a%ext = 1
+    end do
+    if (a%ext /= 0) return
+    select type (f => this%default_form)
+    type is (DefaultFlowFormulationType)
+      if (.not. allocated(f%cond)) call f%rs_setup()
+      a%args = f%rs_args()
+      a%cond = c_loc(f%cond)
+      a%perched = c_loc(f%perched)
+      a%term = c_loc(f%term)
+      a%upstream = c_loc(f%upstream)
+    class default
+      a%ext = 1
+    end select
+  end function npf_stage_args
 
   !> @brief Allocate the work arrays of the Rust kernel and the unit normals
   !! the effective conductivity needs

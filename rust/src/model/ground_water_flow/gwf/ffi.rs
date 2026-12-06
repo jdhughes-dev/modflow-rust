@@ -10,13 +10,16 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_CF, BND_FC, BND_FN, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages, STO_FC,
-    STO_FN, Stage, cf_stages, fc_stages, next_stage,
+    BND_CF, BND_FC, BND_FN, BUY_CF, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages,
+    NPF_FC, NPF_FN, STO_FC, STO_FN, Stage, cf_stages, fc_stages, next_stage,
 };
-use crate::model::ground_water_flow::gwf_buy::ffi::{BuyStageArgs, run_stage as run_buy};
+use crate::model::ground_water_flow::gwf_buy::ffi::{
+    BuyCfArgs, BuyStageArgs, run_cf_stage as run_buy_cf, run_stage as run_buy,
+};
 use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
 use crate::model::ground_water_flow::gwf_drn::ffi::{gwf_drn_cf, gwf_drn_fn};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
+use crate::model::ground_water_flow::gwf_npf::ffi::{NpfStageArgs, run_stage as run_npf};
 use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
 use crate::model::ground_water_flow::gwf_sto::ffi::{StoStageArgs, run_stage as run_sto};
 use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
@@ -114,12 +117,13 @@ unsafe fn run_bnd_fn(
 
 /// Run the calculate-coefficients stages of a GWF model from position
 /// `next` (0-based) that Rust runs, given the cf arguments of each boundary
-/// package (`p.nbnd`), and write the next one the Fortran runs to `code`
+/// package (`p.nbnd`) and of BUY (or null), and write the next one the Fortran runs to `code`
 /// and `ip`; returns 1, or 0 when no stage is left.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwf_rs_cf_next(
     p: &GwfPackages,
     bnd: *const BndCfArgs,
+    buy: *const BuyCfArgs,
     next: &mut i32,
     code: &mut i32,
     ip: &mut i32,
@@ -130,6 +134,10 @@ pub unsafe extern "C" fn gwf_rs_cf_next(
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
             if s.code == BND_CF && !bnd.is_empty() && run_bnd_cf(&bnd[s.ip as usize - 1]) {
+                return None;
+            }
+            if s.code == BUY_CF && !buy.is_null() {
+                run_buy_cf(&*buy);
                 return None;
             }
             Some(s)
@@ -157,8 +165,8 @@ fn put_stage(found: Option<Stage>, code: &mut i32, ip: &mut i32) -> i32 {
 /// matrix values (`namat`), the STO and CSUB stage arguments, or null when
 /// the Fortran runs the stage, and the fill-coefficients and
 /// calculate-coefficients arguments of each boundary package (`p.nbnd`),
-/// the latter for its Newton-Raphson terms, and the BUY stage arguments, or
-/// null.
+/// the latter for its Newton-Raphson terms, and the BUY and NPF stage
+/// arguments, or null.
 #[repr(C)]
 pub struct GwfFcArgs {
     nodes: i32,
@@ -175,6 +183,7 @@ pub struct GwfFcArgs {
     bnd: *const BndFcArgs,
     bnd_cf: *const BndCfArgs,
     buy: *const BuyStageArgs,
+    npf: *const NpfStageArgs,
 }
 
 /// Run the fill-coefficients stages of a GWF model from position `next`
@@ -211,6 +220,18 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
                 }
             } else if s.code == BND_FC && !bnd.is_empty() {
                 if run_fc_stage(&bnd[s.ip as usize - 1], ia, idxglo, rhs, amat) {
+                    return None;
+                }
+            } else if (s.code == NPF_FC || s.code == NPF_FN) && !a.npf.is_null() {
+                if run_npf(
+                    &*a.npf,
+                    s.code == NPF_FN,
+                    hnew.as_ptr(),
+                    rhs.as_mut_ptr(),
+                    idxglo.as_ptr(),
+                    amat.len() as i32,
+                    amat.as_mut_ptr(),
+                ) {
                     return None;
                 }
             } else if (s.code == BUY_FC || s.code == BUY_FN) && !a.buy.is_null() {

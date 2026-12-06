@@ -21,6 +21,7 @@ module GwfBuyModule
   private
   public :: GwfBuyType
   public :: BuyStageArgsType
+  public :: BuyCfArgsType
   public :: buy_cr
 
   type :: ConcentrationPointer
@@ -62,6 +63,7 @@ module GwfBuyModule
     procedure :: buy_cf_bnd
     procedure :: buy_fc
     procedure :: buy_stage_args
+    procedure :: buy_cf_args
     procedure :: buy_fn
     procedure, private :: add_terms
     procedure :: buy_ot_dv
@@ -91,6 +93,13 @@ module GwfBuyModule
     type(c_ptr) :: dense, elev
     integer(c_int) :: npf_inewton
   end type BuyStageArgsType
+
+  !> @brief Arguments of the BUY cf stage run from Rust
+  type, bind(C) :: BuyCfArgsType
+    integer(c_int) :: run !< 1 to recalculate the cell elevations
+    integer(c_int) :: nodes
+    type(c_ptr) :: top, bot, sat, elev
+  end type BuyCfArgsType
 
   type, bind(C) :: BuyBndArgsType
     integer(c_int) :: nodes, nbound, naux, nrhospecies, locdense, locelev
@@ -541,6 +550,23 @@ contains
     a%elev = c_loc(this%elev)
     a%npf_inewton = this%npf%inewton
   end function buy_stage_args
+
+  !> @brief Arguments of the BUY cf stage for Rust
+  !<
+  function buy_cf_args(this) result(a)
+    class(GwfBuyType) :: this
+    type(BuyCfArgsType) :: a
+    !
+    a%run = 0
+    if (this%ireadelev == 0) then
+      if (this%iform == 1 .or. this%iform == 2) a%run = 1
+    end if
+    a%nodes = this%dis%nodes
+    a%top = c_loc(this%dis%top)
+    a%bot = c_loc(this%dis%bot)
+    a%sat = c_loc(this%npf%sat)
+    a%elev = c_loc(this%elev)
+  end function buy_cf_args
 
   !> @brief Fill Newton terms
   !!

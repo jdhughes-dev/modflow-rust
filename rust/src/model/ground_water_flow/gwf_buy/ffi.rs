@@ -320,3 +320,27 @@ pub unsafe fn run_stage(
         }
     }
 }
+
+/// The arguments of the BUY calculate-coefficients stage run from Rust:
+/// whether the cell elevations are recalculated (`run`), and the arrays
+/// they are calculated from.
+#[repr(C)]
+pub struct BuyCfArgs {
+    pub run: i32,
+    pub nodes: i32,
+    pub top: *const f64,
+    pub bot: *const f64,
+    pub sat: *const f64,
+    pub elev: *mut f64,
+}
+
+/// Run the BUY calculate-coefficients stage (buy_cf): recalculate the cell
+/// elevations when they were not read and the formulation uses them.
+///
+/// # Safety
+/// The arrays hold `nodes` values.
+pub unsafe fn run_cf_stage(s: &BuyCfArgs) {
+    if s.run != 0 {
+        unsafe { buy_rs_calcelev(s.nodes, s.top, s.bot, s.sat, s.elev) };
+    }
+}

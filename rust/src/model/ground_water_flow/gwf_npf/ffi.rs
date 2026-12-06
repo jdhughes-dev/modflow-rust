@@ -542,3 +542,47 @@ pub unsafe extern "C" fn gwf_npf_assemble_fn(
         );
     }
 }
+
+/// The arguments of the NPF stage of a GWF model run from Rust: the NPF
+/// arguments, whether XT3D or an extension formulation is used (the
+/// Fortran then runs the stage), and the default formulation's work arrays.
+#[repr(C)]
+pub struct NpfStageArgs {
+    pub args: NpfArgs,
+    pub ext: i32,
+    pub cond: *mut f64,
+    pub perched: *mut i32,
+    pub term: *mut f64,
+    pub upstream: *mut i32,
+}
+
+/// Run the NPF fill-coefficients stage (default_flow_fc), or its
+/// Newton-Raphson terms when `newton` (default_flow_fn), adding the terms
+/// to the model right-hand side `rhs` and the matrix values `amat`
+/// (`namat` entries). Returns false when the Fortran must run the stage.
+///
+/// # Safety
+/// `hnew` and `rhs` hold the model's nodes and `idxglo` its connections.
+pub unsafe fn run_stage(
+    s: &NpfStageArgs,
+    newton: bool,
+    hnew: *const f64,
+    rhs: *mut f64,
+    idxglo: *const i32,
+    namat: i32,
+    amat: *mut f64,
+) -> bool {
+    if s.ext != 0 {
+        return false;
+    }
+    unsafe {
+        if newton {
+            gwf_npf_fn(&s.args, hnew, rhs, s.term, s.upstream);
+            gwf_npf_assemble_fn(&s.args, s.term, s.upstream, idxglo, namat, amat);
+        } else {
+            gwf_npf_fc(&s.args, hnew, rhs, s.cond, s.perched);
+            gwf_npf_assemble_fc(&s.args, s.cond, s.perched, idxglo, namat, amat);
+        }
+    }
+    true
+}

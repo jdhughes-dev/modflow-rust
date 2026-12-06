@@ -398,7 +398,11 @@ the same way (`gwf_rs_cf_next`): Rust runs the GHB, RIV, DRN, and WEL cf
 stages (`bnd_cf_args`), unless WEL has a flow reduction provider, and,
 with the same arguments, their Newton-Raphson stages (DRN with a drainage
 depth and WEL; GHB and RIV have none). BUY's own fill-coefficients and
-Newton-Raphson terms run from Rust as well (`buy_stage_args`). This is the first part of moving a
+Newton-Raphson terms run from Rust as well (`buy_stage_args`), and its
+cf stage (`buy_cf_args`, the cell elevations), and so do NPF's
+fill-coefficients and Newton-Raphson terms without XT3D or an extension
+formulation (`npf_stage_args`, which first sets up the connection
+normals). This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 
