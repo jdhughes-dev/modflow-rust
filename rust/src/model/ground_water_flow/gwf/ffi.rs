@@ -10,15 +10,16 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_CF, BND_FC, CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages, STO_FC, STO_FN, Stage, cf_stages,
-    fc_stages, next_stage,
+    BND_CF, BND_FC, BND_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages, STO_FC, STO_FN, Stage,
+    cf_stages, fc_stages, next_stage,
 };
 use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
-use crate::model::ground_water_flow::gwf_drn::ffi::gwf_drn_cf;
+use crate::model::ground_water_flow::gwf_drn::ffi::{gwf_drn_cf, gwf_drn_fn};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
 use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
 use crate::model::ground_water_flow::gwf_sto::ffi::{StoStageArgs, run_stage as run_sto};
-use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf};
+use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
+use crate::model::model_utilities::boundary_package::assemble_diagonal;
 use crate::model::model_utilities::boundary_package::ffi::{
     BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
 };
@@ -72,6 +73,44 @@ unsafe fn run_bnd_cf(b: &BndCfArgs) -> bool {
     b.kind != CF_FORTRAN
 }
 
+/// Run a boundary package's Newton-Raphson stage, adding its terms to the
+/// model right-hand side and the matrix values; false when the Fortran runs
+/// it. GHB and RIV have no Newton-Raphson terms, and DRN only with a
+/// drainage depth (drn_fn, wel_fn).
+unsafe fn run_bnd_fn(
+    b: &BndCfArgs,
+    ia: &[i32],
+    idxglo: &[i32],
+    rhs: &mut [f64],
+    amat: &mut [f64],
+) -> bool {
+    let nb = b.args.nbound.max(0) as usize;
+    let mut terms = vec![0.0; nb];
+    unsafe {
+        match b.kind {
+            CF_GHB | CF_RIV => return true,
+            CF_DRN => {
+                if b.iauxddrncol == 0 {
+                    return true;
+                }
+                gwf_drn_fn(
+                    &b.args,
+                    b.iauxddrncol,
+                    b.icubic_scaling,
+                    b.cond,
+                    b.head,
+                    rhs.as_mut_ptr(),
+                    terms.as_mut_ptr(),
+                );
+            }
+            CF_WEL => gwf_wel_fn(&b.args, b.wel, b.rhs, rhs.as_mut_ptr(), terms.as_mut_ptr()),
+            _ => return false,
+        }
+        assemble_diagonal(values(b.args.nodelist, nb), &terms, ia, idxglo, amat);
+    }
+    true
+}
+
 /// Run the calculate-coefficients stages of a GWF model from position
 /// `next` (0-based) that Rust runs, given the cf arguments of each boundary
 /// package (`p.nbnd`), and write the next one the Fortran runs to `code`
@@ -115,8 +154,9 @@ fn put_stage(found: Option<Stage>, code: &mut i32, ip: &mut i32) -> i32 {
 /// current heads and the right-hand side (`nodes`), the row pointers
 /// (`nodes + 1`) and solution positions (`nja`) of its connections, the
 /// matrix values (`namat`), the STO and CSUB stage arguments, or null when
-/// the Fortran runs the stage, and the fill-coefficients arguments of each
-/// boundary package (`p.nbnd`).
+/// the Fortran runs the stage, and the fill-coefficients and
+/// calculate-coefficients arguments of each boundary package (`p.nbnd`),
+/// the latter for its Newton-Raphson terms.
 #[repr(C)]
 pub struct GwfFcArgs {
     nodes: i32,
@@ -131,6 +171,7 @@ pub struct GwfFcArgs {
     sto: *const StoStageArgs,
     csub: *const CsubStageArgs,
     bnd: *const BndFcArgs,
+    bnd_cf: *const BndCfArgs,
 }
 
 /// Run the fill-coefficients stages of a GWF model from position `next`
@@ -158,6 +199,7 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         let idxglo = values(a.idxglo, a.nja.max(0) as usize);
         let amat = values_mut(a.amat, a.namat.max(0) as usize);
         let bnd = values(a.bnd, p.nbnd.max(0) as usize);
+        let bnd_cf = values(a.bnd_cf, p.nbnd.max(0) as usize);
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
             if (s.code == STO_FC || s.code == STO_FN) && !a.sto.is_null() {
@@ -166,6 +208,10 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
                 }
             } else if s.code == BND_FC && !bnd.is_empty() {
                 if run_fc_stage(&bnd[s.ip as usize - 1], ia, idxglo, rhs, amat) {
+                    return None;
+                }
+            } else if s.code == BND_FN && !bnd_cf.is_empty() {
+                if run_bnd_fn(&bnd_cf[s.ip as usize - 1], ia, idxglo, rhs, amat) {
                     return None;
                 }
             } else if (s.code == CSUB_FC || s.code == CSUB_FN) && !a.csub.is_null() {

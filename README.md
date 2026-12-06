@@ -395,7 +395,9 @@ stored (`CSUB_CHECK`), and the boundary packages whose fc only copies
 their terms into the solution (`bnd_fc_args`: RCH and EVT, and GHB, RIV,
 DRN, and WEL without the mover). The calculate-coefficients stages run
 the same way (`gwf_rs_cf_next`): Rust runs the GHB, RIV, DRN, and WEL cf
-stages (`bnd_cf_args`), unless WEL has a flow reduction provider. This is the first part of moving a
+stages (`bnd_cf_args`), unless WEL has a flow reduction provider, and,
+with the same arguments, their Newton-Raphson stages (DRN with a drainage
+depth and WEL; GHB and RIV have none). This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 
