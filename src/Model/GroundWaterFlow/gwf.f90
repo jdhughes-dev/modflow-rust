@@ -7,7 +7,7 @@ module GwfModule
   use BaseModelModule, only: BaseModelType
   use SimVariablesModule, only: errmsg
   use NumericalModelModule, only: NumericalModelType
-  use BndModule, only: BndType, AddBndToList, GetBndFromList
+  use BndModule, only: BndType, BndFcArgsType, AddBndToList, GetBndFromList
   use GwfIcModule, only: GwfIcType
   use GwfNpfModule, only: GwfNpfType
   use Xt3dModule, only: Xt3dType
@@ -46,6 +46,7 @@ module GwfModule
     type(c_ptr) :: xold, x, rhs, ia, idxglo, amat
     type(c_ptr) :: sto !< STO stage arguments, or null
     type(c_ptr) :: csub !< CSUB stage arguments, or null
+    type(c_ptr) :: bnd !< fc arguments of each boundary package, or null
   end type GwfFcArgsType
 
   ! -- stage codes (rust/src/model/ground_water_flow/gwf.rs)
@@ -539,14 +540,17 @@ contains
     type(CsubStageArgsType), target :: csub_args
     real(DP), dimension(:), pointer, contiguous :: amat
     integer(I4B), dimension(:), allocatable :: bnd_inewton
+    type(BndFcArgsType), dimension(:), allocatable, target :: bnd_args
     integer(I4B) :: i, next, code, ipak
     !
     ! -- Newton-Raphson flag of each boundary package
     call this%gwf_packages(p)
     allocate (bnd_inewton(max(p%nbnd, 1)))
+    allocate (bnd_args(max(p%nbnd, 1)))
     do i = 1, p%nbnd
       packobj => GetBndFromList(this%bndlist, i)
       bnd_inewton(i) = packobj%inewton
+      bnd_args(i) = packobj%bnd_fc_args()
     end do
     !
     ! -- model arrays, and the stages Rust runs itself
@@ -565,6 +569,8 @@ contains
       sto_args = this%sto%sto_stage_args()
       a%sto = c_loc(sto_args)
     end if
+    a%bnd = c_null_ptr
+    if (p%nbnd > 0) a%bnd = c_loc(bnd_args)
     a%csub = c_null_ptr
     if (this%incsub > 0) then
       csub_args = this%csub%csub_stage_args()

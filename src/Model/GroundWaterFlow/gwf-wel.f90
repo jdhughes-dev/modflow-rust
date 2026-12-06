@@ -21,7 +21,7 @@ module WelModule
   use SimModule, only: count_errors, store_error, store_error_filename, &
                        store_warning
   use MemoryHelperModule, only: create_mem_path
-  use BndModule, only: BndType, BndArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use SmoothingModule, only: sQSaturation, sQSaturationDerivative
@@ -89,6 +89,7 @@ module WelModule
     procedure, private :: reduction_factor
     procedure, private :: wel_args
     procedure :: bnd_fc => wel_fc
+    procedure :: bnd_fc_args => wel_fc_args
     procedure :: bnd_fn => wel_fn
     procedure :: bnd_da => wel_da
     procedure :: define_listlabel
@@ -617,6 +618,19 @@ contains
       end if
     end do
   end subroutine wel_fc
+
+  !> @brief Arguments of the fc stage for Rust: the terms are copied into the solution when the mover is off
+  !<
+  function wel_fc_args(this) result(a)
+    class(WelType) :: this
+    type(BndFcArgsType) :: a
+    !
+    if (this%imover == 0) then
+      a = this%fc_args_rs(0)
+    else
+      a = this%fc_args_rs(-1)
+    end if
+  end function wel_fc_args
 
   !> @brief Add Newton-Raphson terms for package into solution.
     !!

@@ -36,7 +36,7 @@ module BndModule
   implicit none
 
   private
-  public :: BndType, BndArgsType, AddBndToList, GetBndFromList
+  public :: BndType, BndArgsType, BndFcArgsType, AddBndToList, GetBndFromList
   public :: save_print_model_flows
   private :: CastAsBndClass
 
@@ -97,6 +97,13 @@ module BndModule
   !!  Generic boundary package type.  This derived type can be overridden to
   !!  become concrete boundary package types.
   !<
+  !> @brief Arguments of a boundary package's fc stage run from Rust
+  type, bind(C) :: BndFcArgsType
+    integer(c_int) :: nbound
+    integer(c_int) :: wetlake !< 1 or 0 to leave out wet lake cells or not; -1 when the package fills its own terms
+    type(c_ptr) :: nodelist, ibound, hcof, rhs
+  end type BndFcArgsType
+
   type, extends(NumericalPackageType) :: BndType
     ! -- characters
     character(len=LENLISTLABEL), pointer :: listlabel => null() !< title of table written for RP
@@ -177,6 +184,8 @@ module BndModule
     procedure :: bnd_cf
     procedure :: bnd_fc
     procedure :: bnd_fc_rs
+    procedure :: bnd_fc_args
+    procedure :: fc_args_rs
     procedure :: bnd_add_diagonal_rs
     procedure :: bnd_fn
     procedure :: bnd_nur
@@ -542,6 +551,39 @@ contains
                    this%nodelist, this%ibound, wetlake, this%hcof, &
                    this%rhs, ia, idxglo, rhs, amat)
   end subroutine bnd_fc_rs
+
+  !> @brief Arguments of the fc stage for Rust
+  !!
+  !! A package whose fc only copies its terms into the solution overrides
+  !! this with fc_args_rs; by default the package fills its own terms.
+  !<
+  function bnd_fc_args(this) result(a)
+    class(BndType) :: this !< BndType object
+    type(BndFcArgsType) :: a
+    !
+    a = this%fc_args_rs(-1)
+  end function bnd_fc_args
+
+  !> @brief Arguments of an fc stage that copies the terms into the solution
+  !<
+  function fc_args_rs(this, wetlake) result(a)
+    class(BndType) :: this !< BndType object
+    integer(I4B), intent(in) :: wetlake !< 1 to leave out wet lake cells, 0 not to, -1 for the Fortran fc
+    type(BndFcArgsType) :: a
+    !
+    a%nbound = this%nbound
+    a%wetlake = wetlake
+    a%nodelist = c_null_ptr
+    a%ibound = c_null_ptr
+    a%hcof = c_null_ptr
+    a%rhs = c_null_ptr
+    if (this%nbound > 0) then
+      a%nodelist = c_loc(this%nodelist)
+      a%ibound = c_loc(this%ibound)
+      a%hcof = c_loc(this%hcof)
+      a%rhs = c_loc(this%rhs)
+    end if
+  end function fc_args_rs
 
   !> @brief Add the nonzero diagonal term of each boundary to the matrix
   !<

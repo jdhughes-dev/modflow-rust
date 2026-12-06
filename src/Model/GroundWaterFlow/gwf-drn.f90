@@ -7,7 +7,7 @@ module DrnModule
   use MemoryHelperModule, only: create_mem_path
   use SmoothingModule, only: sQSaturation, sQSaturationDerivative, &
                              sQuadraticSaturation
-  use BndModule, only: BndType, BndArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
@@ -58,6 +58,7 @@ module DrnModule
     procedure :: bnd_ck => drn_ck
     procedure :: bnd_cf => drn_cf
     procedure :: bnd_fc => drn_fc
+    procedure :: bnd_fc_args => drn_fc_args
     procedure :: bnd_fn => drn_fn
     procedure :: bnd_da => drn_da
     procedure :: define_listlabel
@@ -418,6 +419,19 @@ contains
       end if
     end do
   end subroutine drn_fc
+
+  !> @brief Arguments of the fc stage for Rust: the terms are copied into the solution when the mover is off
+  !<
+  function drn_fc_args(this) result(a)
+    class(DrnType) :: this
+    type(BndFcArgsType) :: a
+    !
+    if (this%imover == 0) then
+      a = this%fc_args_rs(0)
+    else
+      a = this%fc_args_rs(-1)
+    end if
+  end function drn_fc_args
 
   !> @brief Fill newton terms
   !<

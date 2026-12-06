@@ -185,3 +185,50 @@ pub unsafe extern "C" fn bnd_rs_add_diagonal(
         );
     }
 }
+
+/// The arguments of a boundary package's fill-coefficients stage run from
+/// Rust: its number of boundaries, `wetlake` (1 to leave out wet lake
+/// cells, 0 not to, or -1 when the package fills its own terms in the
+/// Fortran), and its cell numbers and terms.
+#[repr(C)]
+pub struct BndFcArgs {
+    pub nbound: i32,
+    pub wetlake: i32,
+    pub nodelist: *const i32,
+    pub ibound: *const i32,
+    pub hcof: *mut f64,
+    pub rhs: *mut f64,
+}
+
+/// Add a boundary package's terms to the model right-hand side and the
+/// matrix values (bnd_fc). Returns false when the package fills its own
+/// terms in the Fortran.
+///
+/// # Safety
+/// The arrays of `b` hold `nbound` values, and `ibound` the model's nodes.
+pub unsafe fn run_fc_stage(
+    b: &BndFcArgs,
+    ia: &[i32],
+    idxglo: &[i32],
+    rhs: &mut [f64],
+    amat: &mut [f64],
+) -> bool {
+    if b.wetlake < 0 {
+        return false;
+    }
+    let nb = b.nbound.max(0) as usize;
+    unsafe {
+        assemble(
+            values(b.nodelist, nb),
+            values(b.ibound, rhs.len()),
+            b.wetlake != 0,
+            values_mut(b.hcof, nb),
+            values_mut(b.rhs, nb),
+            ia,
+            idxglo,
+            rhs,
+            amat,
+        );
+    }
+    true
+}

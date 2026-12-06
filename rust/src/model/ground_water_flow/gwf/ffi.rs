@@ -9,11 +9,14 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages, STO_FC, STO_FN, Stage, cf_stages, fc_next, fc_stages,
+    BND_FC, CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages, STO_FC, STO_FN, Stage, cf_stages, fc_next,
+    fc_stages,
 };
 use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
 use crate::model::ground_water_flow::gwf_sto::ffi::{StoStageArgs, run_stage as run_sto};
-use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
+use crate::model::model_utilities::boundary_package::ffi::{
+    BndFcArgs, run_fc_stage, values, values_mut,
+};
 
 /// Write each stage's code and package number; returns the number of
 /// stages, or -1 when there are more than `maxstage`.
@@ -44,8 +47,9 @@ pub unsafe extern "C" fn gwf_rs_cf_stages(
 /// The arrays of a GWF model the stages run from Rust use: the previous and
 /// current heads and the right-hand side (`nodes`), the row pointers
 /// (`nodes + 1`) and solution positions (`nja`) of its connections, the
-/// matrix values (`namat`), and the STO and CSUB stage arguments, or null
-/// when the Fortran runs the stage.
+/// matrix values (`namat`), the STO and CSUB stage arguments, or null when
+/// the Fortran runs the stage, and the fill-coefficients arguments of each
+/// boundary package (`p.nbnd`).
 #[repr(C)]
 pub struct GwfFcArgs {
     nodes: i32,
@@ -59,6 +63,7 @@ pub struct GwfFcArgs {
     amat: *mut f64,
     sto: *const StoStageArgs,
     csub: *const CsubStageArgs,
+    bnd: *const BndFcArgs,
 }
 
 /// Run the fill-coefficients stages of a GWF model from position `next`
@@ -76,8 +81,8 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
     ip: &mut i32,
 ) -> i32 {
     unsafe {
-        let bnd = values(bnd_inewton, p.nbnd.max(0) as usize);
-        let stages = fc_stages(p, inwtflag, bnd);
+        let newton = values(bnd_inewton, p.nbnd.max(0) as usize);
+        let stages = fc_stages(p, inwtflag, newton);
         let n = a.nodes.max(0) as usize;
         let hold = values(a.xold, n);
         let hnew = values(a.x, n);
@@ -85,10 +90,15 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         let ia = values(a.ia, n + 1);
         let idxglo = values(a.idxglo, a.nja.max(0) as usize);
         let amat = values_mut(a.amat, a.namat.max(0) as usize);
+        let bnd = values(a.bnd, p.nbnd.max(0) as usize);
         let mut k = (*next).max(0) as usize;
         let found = fc_next(&stages, &mut k, |s| {
             if (s.code == STO_FC || s.code == STO_FN) && !a.sto.is_null() {
                 if run_sto(&*a.sto, s.code == STO_FN, hold, hnew, rhs, ia, idxglo, amat) {
+                    return None;
+                }
+            } else if s.code == BND_FC && !bnd.is_empty() {
+                if run_fc_stage(&bnd[s.ip as usize - 1], ia, idxglo, rhs, amat) {
                     return None;
                 }
             } else if (s.code == CSUB_FC || s.code == CSUB_FN) && !a.csub.is_null() {

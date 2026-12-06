@@ -4,7 +4,7 @@ module EvtModule
   use ConstantsModule, only: DZERO, DONE, LENFTYPE, LENPACKAGENAME, MAXCHARLEN, &
                              IWETLAKE
   use MemoryHelperModule, only: create_mem_path
-  use BndModule, only: BndType, BndArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType
   use BndExtModule, only: BndExtType
   use SimModule, only: store_error, store_error_filename, count_errors
   use SimVariablesModule, only: errmsg
@@ -71,6 +71,7 @@ module EvtModule
     procedure :: set_nodesontop
     procedure :: bnd_cf => evt_cf
     procedure :: bnd_fc => evt_fc
+    procedure :: bnd_fc_args => evt_fc_args
     procedure :: bnd_da => evt_da
     procedure :: define_listlabel => evt_define_listlabel
     procedure :: bound_value => evt_bound_value
@@ -508,6 +509,15 @@ contains
     ! -- Copy package rhs and hcof into solution rhs and amat
     call this%bnd_fc_rs(rhs, ia, idxglo, matrix_sln, 1)
   end subroutine evt_fc
+
+  !> @brief Arguments of the fc stage for Rust: the terms are copied into the solution, leaving out wet lake cells
+  !<
+  function evt_fc_args(this) result(a)
+    class(EvtType) :: this
+    type(BndFcArgsType) :: a
+    !
+    a = this%fc_args_rs(1)
+  end function evt_fc_args
 
   !> @brief Deallocate
   !<
