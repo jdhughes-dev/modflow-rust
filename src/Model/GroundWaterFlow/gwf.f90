@@ -12,7 +12,8 @@ module GwfModule
   use GwfIcModule, only: GwfIcType
   use GwfNpfModule, only: GwfNpfType, NpfStageArgsType
   use Xt3dModule, only: Xt3dType
-  use GwfBuyModule, only: GwfBuyType, BuyStageArgsType, BuyCfArgsType
+  use GwfBuyModule, only: GwfBuyType, BuyStageArgsType, BuyCfArgsType, &
+                          BuyBndCfArgsType
   use GwfVscModule, only: GwfVscType
   use GwfHfbModule, only: GwfHfbType
   use GwfStoModule, only: GwfStoType, StoStageArgsType
@@ -24,7 +25,7 @@ module GwfModule
   use GwfObsModule, only: GwfObsType, gwf_obs_cr
   use MatrixBaseModule
   use VectorBaseModule
-  use iso_c_binding, only: c_int, c_ptr, c_loc, c_null_ptr
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
 
   implicit none
 
@@ -64,12 +65,13 @@ module GwfModule
                              STO_FN = 24, CSUB_FN = 25, BND_FN = 26
 
   interface
-    function gwf_rs_cf_next(p, bnd, buy, next, code, ip) result(more) &
-      bind(C, name='gwf_rs_cf_next')
-      import :: GwfPackagesType, BndCfArgsType, c_int, c_ptr
+    function gwf_rs_cf_next(p, bnd, buy, buybnd, hnew, next, code, ip) &
+      result(more) bind(C, name='gwf_rs_cf_next')
+      import :: GwfPackagesType, BndCfArgsType, c_int, c_double, c_ptr
       type(GwfPackagesType), intent(in) :: p
       type(BndCfArgsType), dimension(*), intent(in) :: bnd
-      type(c_ptr), value :: buy
+      type(c_ptr), value :: buy, buybnd
+      real(c_double), dimension(*), intent(in) :: hnew
       integer(c_int), intent(inout) :: next
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
@@ -509,16 +511,24 @@ contains
     type(GwfPackagesType) :: p
     type(BndCfArgsType), dimension(:), allocatable :: bnd_args
     type(BuyCfArgsType), target :: buy_args
-    type(c_ptr) :: buy
+    type(BuyBndCfArgsType), dimension(:), allocatable, target :: buybnd_args
+    type(c_ptr) :: buy, buybnd
     integer(I4B) :: i, next, code, ipak
     !
     ! -- cf arguments of BUY and of each boundary package
+    call this%gwf_packages(p)
     buy = c_null_ptr
+    buybnd = c_null_ptr
     if (this%inbuy > 0) then
       buy_args = this%buy%buy_cf_args()
       buy = c_loc(buy_args)
+      allocate (buybnd_args(max(p%nbnd, 1)))
+      do i = 1, p%nbnd
+        packobj => GetBndFromList(this%bndlist, i)
+        buybnd_args(i) = this%buy%buy_bnd_cf_args(packobj, i, p%nbnd)
+      end do
+      buybnd = c_loc(buybnd_args)
     end if
-    call this%gwf_packages(p)
     allocate (bnd_args(max(p%nbnd, 1)))
     do i = 1, p%nbnd
       packobj => GetBndFromList(this%bndlist, i)
@@ -528,7 +538,8 @@ contains
     ! -- run the package cf routines in the order Rust gives; Rust runs the
     !    stages it can itself
     next = 0
-    do while (gwf_rs_cf_next(p, bnd_args, buy, next, code, ipak) /= 0)
+    do while (gwf_rs_cf_next(p, bnd_args, buy, buybnd, this%x, next, code, &
+                             ipak) /= 0)
       select case (code)
       case (NPF_CF)
         call this%npf%npf_cf(kiter, this%dis%nodes, this%x)

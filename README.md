@@ -400,7 +400,9 @@ the highest active cell), unless WEL has a flow reduction provider, and,
 with the same arguments, their Newton-Raphson stages (DRN with a drainage
 depth and WEL; GHB and RIV have none). BUY's own fill-coefficients and
 Newton-Raphson terms run from Rust as well (`buy_stage_args`), and its
-cf stage (`buy_cf_args`, the cell elevations), and so do NPF's
+cf stage (`buy_cf_args`, the cell elevations) and its density terms of
+the GHB, RIV, DRN, LAK, SFR, and MAW boundaries (`buy_bnd_cf_args`, which
+finds the auxiliary columns once for each cf call), and so do NPF's
 fill-coefficients and Newton-Raphson terms without XT3D or an extension
 formulation (`npf_stage_args`, which first sets up the connection
 normals), and GNC's terms within one model (`gnc_stage_args`; Rust reads

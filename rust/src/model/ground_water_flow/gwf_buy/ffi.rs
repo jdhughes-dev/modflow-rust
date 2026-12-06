@@ -344,3 +344,62 @@ pub unsafe fn run_cf_stage(s: &BuyCfArgs) {
         unsafe { buy_rs_calcelev(s.nodes, s.top, s.bot, s.sat, s.elev) };
     }
 }
+
+/// Kinds of the BUY boundary stage (buy_cf_bnd).
+const BND_NONE: i32 = 0;
+const BND_GHB: i32 = 1;
+const BND_RIV: i32 = 2;
+const BND_DRN: i32 = 3;
+const BND_ADV: i32 = 4;
+
+/// The arguments of the BUY boundary stage of one package run from Rust:
+/// the kind (none, GHB, RIV, DRN, or LAK, SFR, and MAW), the BUY boundary
+/// arguments, the GHB head or RIV stage, the RIV bottom, the conductance
+/// and its auxiliary multiplier column, the terms to correct, and the
+/// density terms of LAK, SFR, and MAW.
+#[repr(C)]
+pub struct BuyBndCfArgs {
+    pub kind: i32,
+    pub args: BndArgs,
+    pub head: *const f64,
+    pub rbot: *const f64,
+    pub cond: *const f64,
+    pub iauxmultcol: i32,
+    pub hcof: *mut f64,
+    pub rhs: *mut f64,
+    pub denseterms: *mut [f64; 3],
+}
+
+/// Run the BUY boundary stage of one package (buy_cf_bnd) with the model
+/// heads `hnew`.
+///
+/// # Safety
+/// The arrays hold the sizes given by the arguments.
+pub unsafe fn run_bnd_cf_stage(b: &BuyBndCfArgs, hnew: *const f64) {
+    unsafe {
+        let a = &b.args;
+        let nb = size(a.nbound);
+        // the conductance with its multiplier (cond_mult)
+        let mut cond = Vec::new();
+        if b.kind == BND_GHB || b.kind == BND_RIV {
+            let c = values(b.cond, nb);
+            let naux = size(a.naux);
+            let aux = values(a.auxvar, naux * nb);
+            for i in 0..nb {
+                if b.iauxmultcol > 0 {
+                    cond.push(c[i] * aux[i * naux + b.iauxmultcol as usize - 1]);
+                } else {
+                    cond.push(c[i]);
+                }
+            }
+        }
+        match b.kind {
+            BND_GHB => buy_rs_cf_ghb(a, b.head, cond.as_ptr(), b.hcof, b.rhs),
+            BND_RIV => buy_rs_cf_riv(a, hnew, b.head, b.rbot, cond.as_ptr(), b.hcof, b.rhs),
+            BND_DRN => buy_rs_cf_drn(a, b.hcof, b.rhs),
+            BND_ADV => buy_rs_cf_adv(a, b.denseterms),
+            BND_NONE => {}
+            _ => {}
+        }
+    }
+}

@@ -22,6 +22,7 @@ module GwfBuyModule
   public :: GwfBuyType
   public :: BuyStageArgsType
   public :: BuyCfArgsType
+  public :: BuyBndCfArgsType
   public :: buy_cr
 
   type :: ConcentrationPointer
@@ -53,6 +54,7 @@ module GwfBuyModule
     real(DP), dimension(:, :), pointer, contiguous :: normal_nm => null() !< unit normal from n to m of each connection
     real(DP), dimension(:, :), pointer, contiguous :: normal_mn => null() !< unit normal from m to n of each connection
 
+    integer(I4B), dimension(:, :), allocatable :: locconc_rs !< aux column of each species of each package, for Rust
   contains
     procedure :: buy_df
     procedure :: buy_ar
@@ -64,6 +66,8 @@ module GwfBuyModule
     procedure :: buy_fc
     procedure :: buy_stage_args
     procedure :: buy_cf_args
+    procedure :: buy_bnd_cf_args
+    procedure, private :: bnd_locs
     procedure :: buy_fn
     procedure, private :: add_terms
     procedure :: buy_ot_dv
@@ -107,6 +111,15 @@ module GwfBuyModule
     type(c_ptr) :: nodelist, ibound, auxvar, locconc, drhodc, crhoref, dense, &
                    elev
   end type BuyBndArgsType
+
+  !> @brief Arguments of the BUY boundary stage of one package run from Rust
+  type, bind(C) :: BuyBndCfArgsType
+    integer(c_int) :: kind !< 0 none, 1 GHB, 2 RIV, 3 DRN, 4 LAK, SFR, or MAW
+    type(BuyBndArgsType) :: args
+    type(c_ptr) :: head, rbot, cond
+    integer(c_int) :: iauxmultcol
+    type(c_ptr) :: hcof, rhs, denseterms
+  end type BuyBndCfArgsType
 
   interface
     subroutine buy_rs_add_species(nodes, drhodc, crhoref, conc, icbund, &
@@ -388,7 +401,6 @@ contains
     class(BndType), pointer :: packobj
     real(DP), intent(in), dimension(:) :: hnew
     ! -- local
-    integer(I4B) :: i, j
     integer(I4B) :: n, locdense, locelev
     integer(I4B), dimension(:), allocatable, target :: locconc
     real(DP), dimension(:), allocatable :: cond
@@ -398,40 +410,8 @@ contains
     !    entered as freshwater equivalents
     if (this%iform == 0) return
     !
-    ! -- initialize
-    locdense = 0
-    locelev = 0
     allocate (locconc(max(this%nrhospecies, 1)))
-    do i = 1, size(locconc)
-      locconc(i) = 0
-    end do
-    !
-    ! -- Add buoyancy terms for head-dependent boundaries
-    do n = 1, packobj%naux
-      if (packobj%auxname(n) == 'DENSITY') then
-        locdense = n
-      else if (packobj%auxname(n) == 'ELEVATION') then
-        locelev = n
-      end if
-    end do
-    !
-    ! -- find aux columns for concentrations that affect density
-    do i = 1, this%nrhospecies
-      locconc(i) = 0
-      do j = 1, packobj%naux
-        if (this%cauxspeciesname(i) == packobj%auxname(j)) then
-          locconc(i) = j
-          exit
-        end if
-      end do
-      if (locconc(i) == 0) then
-        ! -- one not found, so don't use and mark all as 0
-        do j = 1, size(locconc)
-          locconc(j) = 0
-        end do
-        exit
-      end if
-    end do
+    call this%bnd_locs(packobj, locdense, locelev, locconc)
     args = this%bnd_args(packobj, locdense, locelev, locconc)
     !
     ! -- Add density terms based on boundary package type
@@ -484,6 +464,142 @@ contains
     ! -- deallocate
     deallocate (locconc)
   end subroutine buy_cf_bnd
+
+  !> @brief Auxiliary columns of the density, elevation, and species of a
+  !! package
+  !<
+  subroutine bnd_locs(this, packobj, locdense, locelev, locconc)
+    use BndModule, only: BndType
+    class(GwfBuyType) :: this
+    class(BndType), pointer :: packobj
+    integer(I4B), intent(out) :: locdense
+    integer(I4B), intent(out) :: locelev
+    integer(I4B), dimension(:), intent(inout) :: locconc
+    ! -- local
+    integer(I4B) :: i, j, n
+    !
+    ! -- initialize
+    locdense = 0
+    locelev = 0
+    do i = 1, size(locconc)
+      locconc(i) = 0
+    end do
+    !
+    ! -- Add buoyancy terms for head-dependent boundaries
+    do n = 1, packobj%naux
+      if (packobj%auxname(n) == 'DENSITY') then
+        locdense = n
+      else if (packobj%auxname(n) == 'ELEVATION') then
+        locelev = n
+      end if
+    end do
+    !
+    ! -- find aux columns for concentrations that affect density
+    do i = 1, this%nrhospecies
+      locconc(i) = 0
+      do j = 1, packobj%naux
+        if (this%cauxspeciesname(i) == packobj%auxname(j)) then
+          locconc(i) = j
+          exit
+        end if
+      end do
+      if (locconc(i) == 0) then
+        ! -- one not found, so don't use and mark all as 0
+        do j = 1, size(locconc)
+          locconc(j) = 0
+        end do
+        exit
+      end if
+    end do
+  end subroutine bnd_locs
+
+  !> @brief Arguments of the BUY boundary stage of package ip for Rust
+  !!
+  !! The auxiliary columns are kept in the BUY object until the stage runs.
+  !<
+  function buy_bnd_cf_args(this, packobj, ip, nbnd) result(a)
+    use BndModule, only: BndType
+    use GhbModule, only: GhbType
+    use RivModule, only: RivType
+    use DrnModule, only: DrnType
+    use LakModule, only: LakType
+    use SfrModule, only: SfrType
+    use MawModule, only: MawType
+    class(GwfBuyType), target :: this
+    class(BndType), pointer :: packobj
+    integer(I4B), intent(in) :: ip !< package number
+    integer(I4B), intent(in) :: nbnd !< number of boundary packages
+    type(BuyBndCfArgsType) :: a
+    ! -- local
+    integer(I4B) :: locdense, locelev
+    !
+    a%kind = 0
+    a%head = c_null_ptr
+    a%rbot = c_null_ptr
+    a%cond = c_null_ptr
+    a%iauxmultcol = packobj%iauxmultcol
+    a%hcof = c_null_ptr
+    a%rhs = c_null_ptr
+    a%denseterms = c_null_ptr
+    if (this%iform == 0) return
+    if (allocated(this%locconc_rs)) then
+      if (size(this%locconc_rs, 2) /= nbnd) deallocate (this%locconc_rs)
+    end if
+    if (.not. allocated(this%locconc_rs)) &
+      allocate (this%locconc_rs(max(this%nrhospecies, 1), nbnd))
+    call this%bnd_locs(packobj, locdense, locelev, this%locconc_rs(:, ip))
+    a%args = this%bnd_args(packobj, locdense, locelev, &
+                           this%locconc_rs(:, ip))
+    if (packobj%nbound > 0) then
+      a%hcof = c_loc(packobj%hcof)
+      a%rhs = c_loc(packobj%rhs)
+    end if
+    select case (packobj%filtyp)
+    case ('GHB')
+      select type (packobj)
+      type is (GhbType)
+        a%kind = 1
+        if (packobj%nbound > 0) then
+          a%head = c_loc(packobj%bhead)
+          a%cond = c_loc(packobj%cond)
+        end if
+      end select
+    case ('RIV')
+      select type (packobj)
+      type is (RivType)
+        a%kind = 2
+        if (packobj%nbound > 0) then
+          a%head = c_loc(packobj%stage)
+          a%rbot = c_loc(packobj%rbot)
+          a%cond = c_loc(packobj%cond)
+        end if
+      end select
+    case ('DRN')
+      select type (packobj)
+      type is (DrnType)
+        a%kind = 3
+      end select
+    case ('LAK')
+      select type (packobj)
+      type is (LakType)
+        a%kind = 4
+        if (size(packobj%denseterms) > 0) a%denseterms = c_loc(packobj%denseterms)
+      end select
+    case ('SFR')
+      select type (packobj)
+      type is (SfrType)
+        a%kind = 4
+        if (size(packobj%denseterms) > 0) a%denseterms = c_loc(packobj%denseterms)
+      end select
+    case ('MAW')
+      select type (packobj)
+      type is (MawType)
+        a%kind = 4
+        if (size(packobj%denseterms) > 0) a%denseterms = c_loc(packobj%denseterms)
+      end select
+    case default
+    end select
+  end function buy_bnd_cf_args
 
   !> @brief Boundaries of a package and the equation of state for Rust
   !<

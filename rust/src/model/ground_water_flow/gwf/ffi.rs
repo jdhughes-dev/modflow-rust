@@ -10,12 +10,14 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_CF, BND_FC, BND_FN, BUY_CF, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, GNC_FC, GNC_FN,
-    GwfPackages, NPF_FC, NPF_FN, STO_FC, STO_FN, Stage, cf_stages, fc_stages, next_stage,
+    BND_CF, BND_FC, BND_FN, BUY_CF, BUY_CF_BND, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN,
+    GNC_FC, GNC_FN, GwfPackages, NPF_FC, NPF_FN, STO_FC, STO_FN, Stage, cf_stages, fc_stages,
+    next_stage,
 };
 use crate::exchange::ghost_node::ffi::{GncStageArgs, run_stage as run_gnc};
 use crate::model::ground_water_flow::gwf_buy::ffi::{
-    BuyCfArgs, BuyStageArgs, run_cf_stage as run_buy_cf, run_stage as run_buy,
+    BuyBndCfArgs, BuyCfArgs, BuyStageArgs, run_bnd_cf_stage as run_buy_bnd_cf,
+    run_cf_stage as run_buy_cf, run_stage as run_buy,
 };
 use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
 use crate::model::ground_water_flow::gwf_drn::ffi::{gwf_drn_cf, gwf_drn_fn};
@@ -162,13 +164,16 @@ unsafe fn run_bnd_fn(
 
 /// Run the calculate-coefficients stages of a GWF model from position
 /// `next` (0-based) that Rust runs, given the cf arguments of each boundary
-/// package (`p.nbnd`) and of BUY (or null), and write the next one the Fortran runs to `code`
+/// package (`p.nbnd`), of BUY (or null), and of the BUY terms of each
+/// boundary package (or null) with the model heads `hnew`, and write the next one the Fortran runs to `code`
 /// and `ip`; returns 1, or 0 when no stage is left.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwf_rs_cf_next(
     p: &GwfPackages,
     bnd: *const BndCfArgs,
     buy: *const BuyCfArgs,
+    buybnd: *const BuyBndCfArgs,
+    hnew: *const f64,
     next: &mut i32,
     code: &mut i32,
     ip: &mut i32,
@@ -183,6 +188,10 @@ pub unsafe extern "C" fn gwf_rs_cf_next(
             }
             if s.code == BUY_CF && !buy.is_null() {
                 run_buy_cf(&*buy);
+                return None;
+            }
+            if s.code == BUY_CF_BND && !buybnd.is_null() {
+                run_buy_bnd_cf(&*buybnd.add(s.ip as usize - 1), hnew);
                 return None;
             }
             Some(s)
