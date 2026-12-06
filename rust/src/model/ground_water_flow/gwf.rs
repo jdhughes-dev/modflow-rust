@@ -21,6 +21,8 @@ pub const STO_FC: i32 = 15;
 pub const CSUB_FC: i32 = 16;
 pub const MVR_FC: i32 = 17;
 pub const BND_FC: i32 = 18;
+/// The CSUB error check the Fortran makes after Rust ran CSUB_FC.
+pub const CSUB_CHECK: i32 = 19;
 pub const NPF_FN: i32 = 21;
 pub const BUY_FN: i32 = 22;
 pub const GNC_FN: i32 = 23;
@@ -146,18 +148,19 @@ pub fn fc_stages(p: &GwfPackages, inwtflag: i32, bnd_inewton: &[i32]) -> Vec<Sta
 }
 
 /// The next stage the Fortran runs, from position `next` (0-based) of
-/// `stages`, which moves past it. A stage `run_in_rust` runs, returning
-/// true, is skipped. None when no stage is left.
+/// `stages`, which moves past it. `run_in_rust` runs a stage it can and
+/// returns the stage the Fortran runs in its place: the stage itself when
+/// Rust did not run it, a follow-up stage, or None.
 pub fn fc_next(
     stages: &[Stage],
     next: &mut usize,
-    mut run_in_rust: impl FnMut(Stage) -> bool,
+    mut run_in_rust: impl FnMut(Stage) -> Option<Stage>,
 ) -> Option<Stage> {
     while *next < stages.len() {
         let s = stages[*next];
         *next += 1;
-        if !run_in_rust(s) {
-            return Some(s);
+        if let Some(f) = run_in_rust(s) {
+            return Some(f);
         }
     }
     None
@@ -211,16 +214,23 @@ mod tests {
         let mut ran = Vec::new();
         let mut fortran = Vec::new();
         while let Some(st) = fc_next(&s, &mut next, |st| {
-            let rust = st.code == STO_FC;
-            if rust {
+            if st.code == STO_FC {
                 ran.push(st.code);
+                Some(Stage {
+                    code: CSUB_CHECK,
+                    ip: 0,
+                })
+            } else if st.code == BND_FC {
+                ran.push(st.code);
+                None
+            } else {
+                Some(st)
             }
-            rust
         }) {
             fortran.push(st.code);
         }
-        assert_eq!(ran, [STO_FC]);
-        assert_eq!(fortran, [NPF_FC, BND_FC, BND_FC]);
+        assert_eq!(ran, [STO_FC, BND_FC, BND_FC]);
+        assert_eq!(fortran, [NPF_FC, CSUB_CHECK]);
     }
 
     #[test]

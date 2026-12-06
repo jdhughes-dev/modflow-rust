@@ -388,7 +388,10 @@ their Newton-Raphson flags. The replacement `gwf.f90` runs the list of
 stages it is given, one at a time (`gwf_rs_fc_next`), and Rust runs the
 stages it can itself in between: STO's fill-coefficients and
 Newton-Raphson terms (`sto_stage_args`), unless an extension formulation
-is active or the time step length is zero, which the Fortran reports. This is the first part of moving a
+is active or the time step length is zero, which the Fortran reports,
+and CSUB's (`csub_stage_args`: the stress update and the coarse-grained
+and interbed terms), after which the Fortran checks the errors the terms
+stored (`CSUB_CHECK`). This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 

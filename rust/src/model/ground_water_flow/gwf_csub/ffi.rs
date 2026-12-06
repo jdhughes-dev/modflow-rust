@@ -14,6 +14,8 @@
 
 use std::ffi::c_void;
 
+use crate::utilities::constants::DONE;
+
 use super::{Csub, CsubError};
 use crate::model::ground_water_flow::submodules::gwf_csub_budget::CsubBudget;
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
@@ -613,5 +615,49 @@ pub unsafe extern "C" fn csub_rs_interbed_assemble(
             values_mut(rhs, nodes),
             values_mut(amat, namat.max(0) as usize),
         );
+    }
+}
+
+/// The arguments of the CSUB stage of a GWF model run from Rust: the CSUB
+/// and grid arguments and the model's steady-state flag.
+#[repr(C)]
+pub struct CsubStageArgs {
+    pub args: CsubArgs,
+    pub grid: GridArgs,
+    pub gwfiss: i32,
+}
+
+/// Run the CSUB fill-coefficients stage (csub_fc: the geostatic stress
+/// update, then the coarse-grained and interbed terms of a transient
+/// period), or its Newton-Raphson terms when `newton` (csub_fn), adding the
+/// terms to the model right-hand side and the matrix values. Errors go to
+/// the Fortran through the error callback, and the Fortran checks them
+/// after the standard terms.
+///
+/// # Safety
+/// `hold`, `hnew`, and `rhs` hold the model's nodes, `idxglo` its
+/// connections, and `amat` the matrix values.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn run_stage(
+    s: &CsubStageArgs,
+    newton: bool,
+    hold: &[f64],
+    hnew: &[f64],
+    idxglo: &[i32],
+    rhs: &mut [f64],
+    amat: &mut [f64],
+) {
+    unsafe {
+        let mut c = csub(&s.args, &s.grid);
+        if !newton {
+            c.cg_calc_stress(hnew);
+        }
+        if s.gwfiss == 0 {
+            let tled = DONE / c.delt;
+            c.cg_assemble(newton, tled, hnew, hold, idxglo, rhs, amat);
+            if c.ninterbeds != 0 {
+                c.interbed_assemble(newton, tled, hnew, hold, idxglo, rhs, amat);
+            }
+        }
     }
 }

@@ -15,7 +15,7 @@ module GwfModule
   use GwfVscModule, only: GwfVscType
   use GwfHfbModule, only: GwfHfbType
   use GwfStoModule, only: GwfStoType, StoStageArgsType
-  use GwfCsubModule, only: GwfCsubType
+  use GwfCsubModule, only: GwfCsubType, CsubStageArgsType
   use GwfMvrModule, only: GwfMvrType
   use BudgetModule, only: BudgetType
   use GwfOcModule, only: GwfOcType
@@ -45,6 +45,7 @@ module GwfModule
     integer(c_int) :: nodes, nja, namat
     type(c_ptr) :: xold, x, rhs, ia, idxglo, amat
     type(c_ptr) :: sto !< STO stage arguments, or null
+    type(c_ptr) :: csub !< CSUB stage arguments, or null
   end type GwfFcArgsType
 
   ! -- stage codes (rust/src/model/ground_water_flow/gwf.rs)
@@ -52,7 +53,7 @@ module GwfModule
                              BUY_CF_BND = 4
   integer(I4B), parameter :: NPF_FC = 11, BUY_FC = 12, HFB_FC = 13, &
                              GNC_FC = 14, STO_FC = 15, CSUB_FC = 16, &
-                             MVR_FC = 17, BND_FC = 18
+                             MVR_FC = 17, BND_FC = 18, CSUB_CHECK = 19
   integer(I4B), parameter :: NPF_FN = 21, BUY_FN = 22, GNC_FN = 23, &
                              STO_FN = 24, CSUB_FN = 25, BND_FN = 26
 
@@ -535,6 +536,7 @@ contains
     type(GwfPackagesType) :: p
     type(GwfFcArgsType) :: a
     type(StoStageArgsType), target :: sto_args
+    type(CsubStageArgsType), target :: csub_args
     real(DP), dimension(:), pointer, contiguous :: amat
     integer(I4B), dimension(:), allocatable :: bnd_inewton
     integer(I4B) :: i, next, code, ipak
@@ -563,6 +565,11 @@ contains
       sto_args = this%sto%sto_stage_args()
       a%sto = c_loc(sto_args)
     end if
+    a%csub = c_null_ptr
+    if (this%incsub > 0) then
+      csub_args = this%csub%csub_stage_args()
+      a%csub = c_loc(csub_args)
+    end if
     !
     ! -- run the package fc and fn routines in the order Rust gives; Rust
     !    runs the stages it can itself
@@ -584,6 +591,8 @@ contains
       case (CSUB_FC)
         call this%csub%csub_fc(kiter, this%xold, this%x, matrix_sln, &
                                this%idxglo, this%rhs)
+      case (CSUB_CHECK)
+        call this%csub%csub_check()
       case (MVR_FC)
         call this%mvr%mvr_fc()
       case (BND_FC)

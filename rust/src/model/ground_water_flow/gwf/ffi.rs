@@ -8,8 +8,11 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{GwfPackages, STO_FC, STO_FN, Stage, cf_stages, fc_next, fc_stages};
-use crate::model::ground_water_flow::gwf_sto::ffi::{StoStageArgs, run_stage};
+use super::{
+    CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages, STO_FC, STO_FN, Stage, cf_stages, fc_next, fc_stages,
+};
+use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
+use crate::model::ground_water_flow::gwf_sto::ffi::{StoStageArgs, run_stage as run_sto};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 
 /// Write each stage's code and package number; returns the number of
@@ -41,8 +44,8 @@ pub unsafe extern "C" fn gwf_rs_cf_stages(
 /// The arrays of a GWF model the stages run from Rust use: the previous and
 /// current heads and the right-hand side (`nodes`), the row pointers
 /// (`nodes + 1`) and solution positions (`nja`) of its connections, the
-/// matrix values (`namat`), and the STO stage arguments, or null when the
-/// Fortran runs STO.
+/// matrix values (`namat`), and the STO and CSUB stage arguments, or null
+/// when the Fortran runs the stage.
 #[repr(C)]
 pub struct GwfFcArgs {
     nodes: i32,
@@ -55,6 +58,7 @@ pub struct GwfFcArgs {
     idxglo: *const i32,
     amat: *mut f64,
     sto: *const StoStageArgs,
+    csub: *const CsubStageArgs,
 }
 
 /// Run the fill-coefficients stages of a GWF model from position `next`
@@ -84,10 +88,20 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         let mut k = (*next).max(0) as usize;
         let found = fc_next(&stages, &mut k, |s| {
             if (s.code == STO_FC || s.code == STO_FN) && !a.sto.is_null() {
-                run_stage(&*a.sto, s.code == STO_FN, hold, hnew, rhs, ia, idxglo, amat)
-            } else {
-                false
+                if run_sto(&*a.sto, s.code == STO_FN, hold, hnew, rhs, ia, idxglo, amat) {
+                    return None;
+                }
+            } else if (s.code == CSUB_FC || s.code == CSUB_FN) && !a.csub.is_null() {
+                run_csub(&*a.csub, s.code == CSUB_FN, hold, hnew, idxglo, rhs, amat);
+                if s.code == CSUB_FC {
+                    return Some(Stage {
+                        code: CSUB_CHECK,
+                        ip: 0,
+                    });
+                }
+                return None;
             }
+            Some(s)
         });
         *next = k as i32;
         match found {

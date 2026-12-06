@@ -56,6 +56,7 @@ module GwfCsubModule
   private
   public :: csub_cr
   public :: GwfCsubType
+  public :: CsubStageArgsType
   !
   ! -- local parameter
   real(DP), parameter :: dlog10es = 0.4342942_DP !< derivative of the log of effective stress
@@ -124,6 +125,13 @@ module GwfCsubModule
   end type CsubArgsType
 
   !> @brief Budget arrays of a GwfCsubType passed to Rust
+  !> @brief Arguments of the CSUB stage of a GWF model run from Rust
+  type, bind(C) :: CsubStageArgsType
+    type(CsubArgsType) :: args
+    type(GridArgsType) :: grid
+    integer(c_int) :: gwfiss !< steady-state flag of the model
+  end type CsubStageArgsType
+
   type, bind(C) :: CsubBudgetArgsType
     type(c_ptr) :: cg_stor = c_null_ptr, cell_wcstor = c_null_ptr, &
                    cell_thick = c_null_ptr, storagee = c_null_ptr, &
@@ -330,6 +338,8 @@ module GwfCsubModule
     procedure :: csub_ad
     procedure, private :: csub_restore_state
     procedure :: csub_fc
+    procedure :: csub_stage_args
+    procedure :: csub_check
     procedure :: csub_fn
     !> @brief Final convergence check
     !!
@@ -1732,6 +1742,27 @@ contains
       call store_error_filename(this%input_fname)
     end if
   end subroutine csub_fc
+
+  !> @brief Arguments of the CSUB stage for Rust
+  !<
+  function csub_stage_args(this) result(a)
+    class(GwfCsubType) :: this
+    type(CsubStageArgsType) :: a
+    !
+    a%args = this%csub_args()
+    a%grid = this%dis%rs_args()
+    a%gwfiss = this%gwfiss
+  end function csub_stage_args
+
+  !> @brief Stop for the errors the CSUB terms stored (csub_fc)
+  !<
+  subroutine csub_check(this)
+    class(GwfCsubType) :: this
+    !
+    if (count_errors() > 0) then
+      call store_error_filename(this%input_fname)
+    end if
+  end subroutine csub_check
 
   !> @brief Fill Newton-Raphson terms in A and r for the package
   !!
