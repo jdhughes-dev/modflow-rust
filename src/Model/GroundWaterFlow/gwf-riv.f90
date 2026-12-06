@@ -4,7 +4,8 @@ module rivmodule
   use SimVariablesModule, only: errmsg
   use SimModule, only: count_errors, store_error, store_error_filename
   use MemoryHelperModule, only: create_mem_path
-  use BndModule, only: BndType, BndArgsType, BndFcArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, &
+                       BND_CF_RIV
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
@@ -44,6 +45,7 @@ module rivmodule
     procedure :: bnd_cf => riv_cf
     procedure :: bnd_fc => riv_fc
     procedure :: bnd_fc_args => riv_fc_args
+    procedure :: bnd_cf_args => riv_cf_args
     procedure :: bnd_da => riv_da
     procedure :: define_listlabel
     procedure :: bound_value => riv_bound_value
@@ -344,6 +346,19 @@ contains
       a = this%fc_args_rs(-1)
     end if
   end function riv_fc_args
+
+  !> @brief Arguments of the cf stage for Rust
+  !<
+  function riv_cf_args(this) result(a)
+    class(RivType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_RIV)
+    if (a%kind /= BND_CF_RIV) return
+    a%cond = c_loc(this%cond)
+    a%head = c_loc(this%stage)
+    a%rbot = c_loc(this%rbot)
+  end function riv_cf_args
 
   !> @brief Define the list heading that is written to iout when PRINT_INPUT
   !! option is used.

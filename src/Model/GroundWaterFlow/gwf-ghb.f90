@@ -4,7 +4,8 @@ module ghbmodule
   use SimVariablesModule, only: errmsg
   use SimModule, only: count_errors, store_error, store_error_filename
   use MemoryHelperModule, only: create_mem_path
-  use BndModule, only: BndType, BndArgsType, BndFcArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, &
+                       BND_CF_GHB
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
@@ -41,6 +42,7 @@ module ghbmodule
     procedure :: bnd_cf => ghb_cf
     procedure :: bnd_fc => ghb_fc
     procedure :: bnd_fc_args => ghb_fc_args
+    procedure :: bnd_cf_args => ghb_cf_args
     procedure :: bnd_da => ghb_da
     procedure :: define_listlabel
     procedure :: bound_value => ghb_bound_value
@@ -318,6 +320,18 @@ contains
       a = this%fc_args_rs(-1)
     end if
   end function ghb_fc_args
+
+  !> @brief Arguments of the cf stage for Rust
+  !<
+  function ghb_cf_args(this) result(a)
+    class(GhbType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_GHB)
+    if (a%kind /= BND_CF_GHB) return
+    a%cond = c_loc(this%cond)
+    a%head = c_loc(this%bhead)
+  end function ghb_cf_args
 
   !> @brief Define the list heading that is written to iout when PRINT_INPUT
   !! option is used

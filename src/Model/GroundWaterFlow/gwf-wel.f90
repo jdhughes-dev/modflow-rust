@@ -21,7 +21,8 @@ module WelModule
   use SimModule, only: count_errors, store_error, store_error_filename, &
                        store_warning
   use MemoryHelperModule, only: create_mem_path
-  use BndModule, only: BndType, BndArgsType, BndFcArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, &
+                       BND_CF_WEL, BND_CF_FORTRAN
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use SmoothingModule, only: sQSaturation, sQSaturationDerivative
@@ -79,6 +80,7 @@ module WelModule
     integer(I4B), pointer :: iflowredlen => null() !< flag indicating flowred variable is a length value
     integer(I4B), pointer :: iafrauxcol => null() !< column index in auxvar for AUTO_FLOW_REDUCE_AUXNAME (0 if not active)
     class(FlowReductionType), pointer :: flowred_provider => null() !< supplies the flow-reduction factor; null when no formulation does
+    type(WelArgsType) :: wargs_rs !< WEL arguments of the cf stage run from Rust
   contains
     procedure :: allocate_scalars => wel_allocate_scalars
     procedure :: allocate_arrays => wel_allocate_arrays
@@ -90,6 +92,7 @@ module WelModule
     procedure, private :: wel_args
     procedure :: bnd_fc => wel_fc
     procedure :: bnd_fc_args => wel_fc_args
+    procedure :: bnd_cf_args => wel_cf_args
     procedure :: bnd_fn => wel_fn
     procedure :: bnd_da => wel_da
     procedure :: define_listlabel
@@ -631,6 +634,20 @@ contains
       a = this%fc_args_rs(-1)
     end if
   end function wel_fc_args
+
+  !> @brief Arguments of the cf stage for Rust; the Fortran runs it when a
+  !! flow reduction provider is set
+  !<
+  function wel_cf_args(this) result(a)
+    class(WelType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_WEL)
+    if (associated(this%flowred_provider)) a%kind = BND_CF_FORTRAN
+    if (a%kind /= BND_CF_WEL) return
+    this%wargs_rs = this%wel_args()
+    a%wel = c_loc(this%wargs_rs)
+  end function wel_cf_args
 
   !> @brief Add Newton-Raphson terms for package into solution.
     !!

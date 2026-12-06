@@ -36,7 +36,8 @@ module BndModule
   implicit none
 
   private
-  public :: BndType, BndArgsType, BndFcArgsType, AddBndToList, GetBndFromList
+  public :: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, AddBndToList, &
+            GetBndFromList
   public :: save_print_model_flows
   private :: CastAsBndClass
 
@@ -103,6 +104,23 @@ module BndModule
     integer(c_int) :: wetlake !< 1 or 0 to leave out wet lake cells or not; -1 when the package fills its own terms
     type(c_ptr) :: nodelist, ibound, hcof, rhs
   end type BndFcArgsType
+
+  !> @brief Arguments of a boundary package's cf stage run from Rust
+  type, bind(C) :: BndCfArgsType
+    integer(c_int) :: kind !< package kind, 0 when the Fortran runs the stage
+    type(BndArgsType) :: args
+    type(c_ptr) :: cond !< conductance
+    type(c_ptr) :: head !< GHB head, RIV stage, or DRN elevation
+    type(c_ptr) :: rbot !< RIV bottom
+    integer(c_int) :: iauxddrncol, icubic_scaling !< DRN options
+    type(c_ptr) :: wel !< WEL arguments
+    type(c_ptr) :: hcof, rhs
+  end type BndCfArgsType
+
+  ! -- boundary package kinds whose cf stage Rust runs
+  integer(I4B), parameter, public :: BND_CF_FORTRAN = 0, BND_CF_GHB = 1, &
+                                     BND_CF_RIV = 2, BND_CF_DRN = 3, &
+                                     BND_CF_WEL = 4
 
   type, extends(NumericalPackageType) :: BndType
     ! -- characters
@@ -185,6 +203,8 @@ module BndModule
     procedure :: bnd_fc
     procedure :: bnd_fc_rs
     procedure :: bnd_fc_args
+    procedure :: bnd_cf_args
+    procedure :: cf_args_rs
     procedure :: fc_args_rs
     procedure :: bnd_add_diagonal_rs
     procedure :: bnd_fn
@@ -584,6 +604,39 @@ contains
       a%rhs = c_loc(this%rhs)
     end if
   end function fc_args_rs
+
+  !> @brief Arguments of the cf stage for Rust
+  !!
+  !! A package whose cf only calls its Rust kernel overrides this with
+  !! cf_args_rs; by default the Fortran runs the stage.
+  !<
+  function bnd_cf_args(this) result(a)
+    class(BndType), target :: this !< BndType object
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_FORTRAN)
+  end function bnd_cf_args
+
+  !> @brief Arguments of a cf stage run from Rust, without the package's
+  !! own arrays, which the package sets
+  !<
+  function cf_args_rs(this, kind) result(a)
+    class(BndType), target :: this !< BndType object
+    integer(I4B), intent(in) :: kind !< package kind
+    type(BndCfArgsType) :: a
+    !
+    a%kind = kind
+    if (this%nbound == 0) a%kind = BND_CF_FORTRAN
+    a%args = this%rs_args()
+    a%cond = c_null_ptr
+    a%head = c_null_ptr
+    a%rbot = c_null_ptr
+    a%iauxddrncol = 0
+    a%icubic_scaling = 0
+    a%wel = c_null_ptr
+    a%hcof = c_loc(this%hcof)
+    a%rhs = c_loc(this%rhs)
+  end function cf_args_rs
 
   !> @brief Add the nonzero diagonal term of each boundary to the matrix
   !<

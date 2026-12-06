@@ -1,47 +1,114 @@
 //! C entry points for the order of the stages of a GWF model.
 //!
 //! # Safety
-//! `bnd_inewton` holds `p.nbnd` values, and `code` and `ip` `maxstage`.
-//! The arrays of [`GwfFcArgs`] hold the sizes it gives, and `sto` is null
-//! or points to the STO stage arguments.
+//! `bnd_inewton` and `bnd` hold `p.nbnd` values. The arrays of
+//! [`GwfFcArgs`] hold the sizes it gives, and `sto` and `csub` are null or
+//! point to the stage arguments. The pointers of [`BndCfArgs`] are those
+//! the package's cf entry point takes.
 
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_FC, CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages, STO_FC, STO_FN, Stage, cf_stages, fc_next,
-    fc_stages,
+    BND_CF, BND_FC, CSUB_CHECK, CSUB_FC, CSUB_FN, GwfPackages, STO_FC, STO_FN, Stage, cf_stages,
+    fc_stages, next_stage,
 };
 use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
+use crate::model::ground_water_flow::gwf_drn::ffi::gwf_drn_cf;
+use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
+use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
 use crate::model::ground_water_flow::gwf_sto::ffi::{StoStageArgs, run_stage as run_sto};
+use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf};
 use crate::model::model_utilities::boundary_package::ffi::{
-    BndFcArgs, run_fc_stage, values, values_mut,
+    BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
 };
 
-/// Write each stage's code and package number; returns the number of
-/// stages, or -1 when there are more than `maxstage`.
-unsafe fn put(stages: &[Stage], maxstage: i32, code: *mut i32, ip: *mut i32) -> i32 {
-    let n = stages.len();
-    if n > maxstage.max(0) as usize {
-        return -1;
-    }
-    let (code, ip) = unsafe { (values_mut(code, n), values_mut(ip, n)) };
-    for (i, s) in stages.iter().enumerate() {
-        code[i] = s.code;
-        ip[i] = s.ip;
-    }
-    n as i32
+// Boundary packages whose cf stage Rust runs (BndCfArgs.kind)
+const CF_FORTRAN: i32 = 0;
+const CF_GHB: i32 = 1;
+const CF_RIV: i32 = 2;
+const CF_DRN: i32 = 3;
+const CF_WEL: i32 = 4;
+
+/// The arguments of a boundary package's calculate-coefficients stage run
+/// from Rust: the package kind (`CF_FORTRAN` when the Fortran runs the
+/// stage), the boundary arguments, the package's arrays (the conductance;
+/// the GHB head, RIV stage, or DRN elevation; the RIV bottom), the DRN
+/// options, the WEL arguments, and the terms to fill.
+#[repr(C)]
+pub struct BndCfArgs {
+    kind: i32,
+    args: BoundaryArgs,
+    cond: *const f64,
+    head: *const f64,
+    rbot: *const f64,
+    iauxddrncol: i32,
+    icubic_scaling: i32,
+    wel: *const WellArgs,
+    hcof: *mut f64,
+    rhs: *mut f64,
 }
 
-/// The calculate-coefficients stages of a GWF model (gwf_cf).
+/// Run a boundary package's calculate-coefficients stage; false when the
+/// Fortran runs it.
+unsafe fn run_bnd_cf(b: &BndCfArgs) -> bool {
+    unsafe {
+        match b.kind {
+            CF_GHB => gwf_ghb_cf(&b.args, b.cond, b.head, b.hcof, b.rhs),
+            CF_RIV => gwf_riv_cf(&b.args, b.cond, b.head, b.rbot, b.hcof, b.rhs),
+            CF_DRN => gwf_drn_cf(
+                &b.args,
+                b.iauxddrncol,
+                b.icubic_scaling,
+                b.cond,
+                b.head,
+                b.hcof,
+                b.rhs,
+            ),
+            CF_WEL => gwf_wel_cf(&b.args, b.wel, b.hcof, b.rhs),
+            _ => return false,
+        }
+    }
+    b.kind != CF_FORTRAN
+}
+
+/// Run the calculate-coefficients stages of a GWF model from position
+/// `next` (0-based) that Rust runs, given the cf arguments of each boundary
+/// package (`p.nbnd`), and write the next one the Fortran runs to `code`
+/// and `ip`; returns 1, or 0 when no stage is left.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gwf_rs_cf_stages(
+pub unsafe extern "C" fn gwf_rs_cf_next(
     p: &GwfPackages,
-    maxstage: i32,
-    code: *mut i32,
-    ip: *mut i32,
+    bnd: *const BndCfArgs,
+    next: &mut i32,
+    code: &mut i32,
+    ip: &mut i32,
 ) -> i32 {
-    unsafe { put(&cf_stages(p), maxstage, code, ip) }
+    unsafe {
+        let stages = cf_stages(p);
+        let bnd = values(bnd, p.nbnd.max(0) as usize);
+        let mut k = (*next).max(0) as usize;
+        let found = next_stage(&stages, &mut k, |s| {
+            if s.code == BND_CF && !bnd.is_empty() && run_bnd_cf(&bnd[s.ip as usize - 1]) {
+                return None;
+            }
+            Some(s)
+        });
+        *next = k as i32;
+        put_stage(found, code, ip)
+    }
+}
+
+/// Write a stage's code and package number; 1, or 0 when there is none.
+fn put_stage(found: Option<Stage>, code: &mut i32, ip: &mut i32) -> i32 {
+    match found {
+        Some(s) => {
+            *code = s.code;
+            *ip = s.ip;
+            1
+        }
+        None => 0,
+    }
 }
 
 /// The arrays of a GWF model the stages run from Rust use: the previous and
@@ -92,7 +159,7 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         let amat = values_mut(a.amat, a.namat.max(0) as usize);
         let bnd = values(a.bnd, p.nbnd.max(0) as usize);
         let mut k = (*next).max(0) as usize;
-        let found = fc_next(&stages, &mut k, |s| {
+        let found = next_stage(&stages, &mut k, |s| {
             if (s.code == STO_FC || s.code == STO_FN) && !a.sto.is_null() {
                 if run_sto(&*a.sto, s.code == STO_FN, hold, hnew, rhs, ia, idxglo, amat) {
                     return None;
@@ -114,13 +181,6 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
             Some(s)
         });
         *next = k as i32;
-        match found {
-            Some(s) => {
-                *code = s.code;
-                *ip = s.ip;
-                1
-            }
-            None => 0,
-        }
+        put_stage(found, code, ip)
     }
 }

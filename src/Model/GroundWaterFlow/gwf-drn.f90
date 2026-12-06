@@ -7,7 +7,8 @@ module DrnModule
   use MemoryHelperModule, only: create_mem_path
   use SmoothingModule, only: sQSaturation, sQSaturationDerivative, &
                              sQuadraticSaturation
-  use BndModule, only: BndType, BndArgsType, BndFcArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, &
+                       BND_CF_DRN
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
@@ -59,6 +60,7 @@ module DrnModule
     procedure :: bnd_cf => drn_cf
     procedure :: bnd_fc => drn_fc
     procedure :: bnd_fc_args => drn_fc_args
+    procedure :: bnd_cf_args => drn_cf_args
     procedure :: bnd_fn => drn_fn
     procedure :: bnd_da => drn_da
     procedure :: define_listlabel
@@ -432,6 +434,20 @@ contains
       a = this%fc_args_rs(-1)
     end if
   end function drn_fc_args
+
+  !> @brief Arguments of the cf stage for Rust
+  !<
+  function drn_cf_args(this) result(a)
+    class(DrnType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_DRN)
+    if (a%kind /= BND_CF_DRN) return
+    a%cond = c_loc(this%cond)
+    a%head = c_loc(this%elev)
+    a%iauxddrncol = this%iauxddrncol
+    a%icubic_scaling = this%icubic_scaling
+  end function drn_cf_args
 
   !> @brief Fill newton terms
   !<

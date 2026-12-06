@@ -393,7 +393,9 @@ and CSUB's (`csub_stage_args`: the stress update and the coarse-grained
 and interbed terms), after which the Fortran checks the errors the terms
 stored (`CSUB_CHECK`), and the boundary packages whose fc only copies
 their terms into the solution (`bnd_fc_args`: RCH and EVT, and GHB, RIV,
-DRN, and WEL without the mover). This is the first part of moving a
+DRN, and WEL without the mover). The calculate-coefficients stages run
+the same way (`gwf_rs_cf_next`): Rust runs the GHB, RIV, DRN, and WEL cf
+stages (`bnd_cf_args`), unless WEL has a flow reduction provider. This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 

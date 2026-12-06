@@ -151,7 +151,7 @@ pub fn fc_stages(p: &GwfPackages, inwtflag: i32, bnd_inewton: &[i32]) -> Vec<Sta
 /// `stages`, which moves past it. `run_in_rust` runs a stage it can and
 /// returns the stage the Fortran runs in its place: the stage itself when
 /// Rust did not run it, a follow-up stage, or None.
-pub fn fc_next(
+pub fn next_stage(
     stages: &[Stage],
     next: &mut usize,
     mut run_in_rust: impl FnMut(Stage) -> Option<Stage>,
@@ -213,7 +213,7 @@ mod tests {
         let mut next = 0;
         let mut ran = Vec::new();
         let mut fortran = Vec::new();
-        while let Some(st) = fc_next(&s, &mut next, |st| {
+        while let Some(st) = next_stage(&s, &mut next, |st| {
             if st.code == STO_FC {
                 ran.push(st.code);
                 Some(Stage {

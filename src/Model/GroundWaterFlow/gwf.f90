@@ -7,7 +7,8 @@ module GwfModule
   use BaseModelModule, only: BaseModelType
   use SimVariablesModule, only: errmsg
   use NumericalModelModule, only: NumericalModelType
-  use BndModule, only: BndType, BndFcArgsType, AddBndToList, GetBndFromList
+  use BndModule, only: BndType, BndFcArgsType, BndCfArgsType, AddBndToList, &
+                       GetBndFromList
   use GwfIcModule, only: GwfIcType
   use GwfNpfModule, only: GwfNpfType
   use Xt3dModule, only: Xt3dType
@@ -59,14 +60,15 @@ module GwfModule
                              STO_FN = 24, CSUB_FN = 25, BND_FN = 26
 
   interface
-    function gwf_rs_cf_stages(p, maxstage, code, ip) result(n) &
-      bind(C, name='gwf_rs_cf_stages')
-      import :: GwfPackagesType, c_int
+    function gwf_rs_cf_next(p, bnd, next, code, ip) result(more) &
+      bind(C, name='gwf_rs_cf_next')
+      import :: GwfPackagesType, BndCfArgsType, c_int
       type(GwfPackagesType), intent(in) :: p
-      integer(c_int), value :: maxstage
-      integer(c_int), dimension(*), intent(inout) :: code, ip
-      integer(c_int) :: n
-    end function gwf_rs_cf_stages
+      type(BndCfArgsType), dimension(*), intent(in) :: bnd
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function gwf_rs_cf_next
     function gwf_rs_fc_next(p, inwtflag, bnd_inewton, a, next, code, ip) &
       result(more) bind(C, name='gwf_rs_fc_next')
       import :: GwfPackagesType, GwfFcArgsType, c_int
@@ -500,25 +502,31 @@ contains
     ! -- local
     class(BndType), pointer :: packobj
     type(GwfPackagesType) :: p
-    integer(I4B), dimension(:), allocatable :: code, ipak
-    integer(I4B) :: i, n
+    type(BndCfArgsType), dimension(:), allocatable :: bnd_args
+    integer(I4B) :: i, next, code, ipak
     !
-    ! -- run the package cf routines in the order Rust gives
+    ! -- cf arguments of each boundary package
     call this%gwf_packages(p)
-    allocate (code(2 + 2 * p%nbnd))
-    allocate (ipak(2 + 2 * p%nbnd))
-    n = gwf_rs_cf_stages(p, size(code), code, ipak)
-    do i = 1, n
-      select case (code(i))
+    allocate (bnd_args(max(p%nbnd, 1)))
+    do i = 1, p%nbnd
+      packobj => GetBndFromList(this%bndlist, i)
+      bnd_args(i) = packobj%bnd_cf_args()
+    end do
+    !
+    ! -- run the package cf routines in the order Rust gives; Rust runs the
+    !    stages it can itself
+    next = 0
+    do while (gwf_rs_cf_next(p, bnd_args, next, code, ipak) /= 0)
+      select case (code)
       case (NPF_CF)
         call this%npf%npf_cf(kiter, this%dis%nodes, this%x)
       case (BUY_CF)
         call this%buy%buy_cf(kiter)
       case (BND_CF)
-        packobj => GetBndFromList(this%bndlist, ipak(i))
+        packobj => GetBndFromList(this%bndlist, ipak)
         call packobj%bnd_cf()
       case (BUY_CF_BND)
-        packobj => GetBndFromList(this%bndlist, ipak(i))
+        packobj => GetBndFromList(this%bndlist, ipak)
         call this%buy%buy_cf_bnd(packobj, this%x)
       end select
     end do
