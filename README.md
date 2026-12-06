@@ -379,7 +379,15 @@ terms, and the FLW, CDB, and ZDG terms without the mover are added this
 way. XT3D (for NPF, DSP, and CND) adds its saved terms of permanently
 confined connections and each buffer of terms the Rust kernel fills from
 Rust too, and the implicit LAK formulation adds its lake rows and the
-lake-aquifer coupling from Rust (`gwf_lak_implicit.rs`). This is the first part of moving a
+lake-aquifer coupling from Rust (`gwf_lak_implicit.rs`).
+
+Stage order: `gwf.rs` decides which package routines a GWF model runs to
+calculate and fill its coefficients (`gwf_cf`, `gwf_fc`), in which order,
+and which Newton-Raphson terms are added, from the packages in use and
+their Newton-Raphson flags. The replacement `gwf.f90` runs the list of
+stages it is given. This is the model-level part of Rust deciding when;
+the stages whose Fortran is only arguments and a Rust call move into
+Rust next. This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 

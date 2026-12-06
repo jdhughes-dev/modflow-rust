@@ -1,5 +1,6 @@
 //! Groundwater flow model (modflow6/src/Model/GroundWaterFlow).
 
+pub mod gwf;
 pub mod gwf_buy;
 pub mod gwf_chd;
 pub mod gwf_csub;

@@ -1,0 +1,213 @@
+//! The order of the stages of a GWF model (gwf.f90).
+//!
+//! Rust decides which package routines run in the calculate-coefficients
+//! (`gwf_cf`) and fill-coefficients (`gwf_fc`) stages, in which order, and
+//! which Newton-Raphson terms are added. The Fortran runs the list of
+//! stages it is given.
+
+pub mod ffi;
+
+// Stage codes, shared with gwf.f90. A boundary package stage also names the
+// package (1-based) in the boundary package list.
+pub const NPF_CF: i32 = 1;
+pub const BUY_CF: i32 = 2;
+pub const BND_CF: i32 = 3;
+pub const BUY_CF_BND: i32 = 4;
+pub const NPF_FC: i32 = 11;
+pub const BUY_FC: i32 = 12;
+pub const HFB_FC: i32 = 13;
+pub const GNC_FC: i32 = 14;
+pub const STO_FC: i32 = 15;
+pub const CSUB_FC: i32 = 16;
+pub const MVR_FC: i32 = 17;
+pub const BND_FC: i32 = 18;
+pub const NPF_FN: i32 = 21;
+pub const BUY_FN: i32 = 22;
+pub const GNC_FN: i32 = 23;
+pub const STO_FN: i32 = 24;
+pub const CSUB_FN: i32 = 25;
+pub const BND_FN: i32 = 26;
+
+/// The packages of a GWF model: the input unit of each (zero when the
+/// package is not used), the number of boundary packages, and the
+/// Newton-Raphson flags of NPF, STO, and CSUB.
+#[repr(C)]
+pub struct GwfPackages {
+    pub innpf: i32,
+    pub inbuy: i32,
+    pub inhfb: i32,
+    pub ingnc: i32,
+    pub insto: i32,
+    pub incsub: i32,
+    pub inmvr: i32,
+    pub nbnd: i32,
+    pub npf_inewton: i32,
+    pub sto_inewton: i32,
+    pub csub_inewton: i32,
+}
+
+/// A stage to run: its code and, for a boundary package stage, the
+/// package number (1-based); zero otherwise.
+#[derive(Debug, PartialEq, Clone, Copy)]
+pub struct Stage {
+    pub code: i32,
+    pub ip: i32,
+}
+
+fn stage(code: i32) -> Stage {
+    Stage { code, ip: 0 }
+}
+
+/// The calculate-coefficients stages (gwf_cf): NPF, BUY, then each
+/// boundary package followed by its BUY terms.
+pub fn cf_stages(p: &GwfPackages) -> Vec<Stage> {
+    let mut s = Vec::new();
+    if p.innpf > 0 {
+        s.push(stage(NPF_CF));
+    }
+    if p.inbuy > 0 {
+        s.push(stage(BUY_CF));
+    }
+    for ip in 1..=p.nbnd {
+        s.push(Stage { code: BND_CF, ip });
+        if p.inbuy > 0 {
+            s.push(Stage {
+                code: BUY_CF_BND,
+                ip,
+            });
+        }
+    }
+    s
+}
+
+/// The fill-coefficients stages (gwf_fc): the standard terms of each
+/// package, then the Newton-Raphson terms. `inwtflag` is the solution's
+/// Newton-Raphson flag; when it is 1 each package's own flag decides,
+/// with `bnd_inewton` holding the flag of each boundary package.
+pub fn fc_stages(p: &GwfPackages, inwtflag: i32, bnd_inewton: &[i32]) -> Vec<Stage> {
+    let newton = |own: i32| if inwtflag == 1 { own } else { inwtflag };
+    let inwt = newton(p.npf_inewton);
+    let inwtsto = if p.insto > 0 {
+        newton(p.sto_inewton)
+    } else {
+        inwtflag
+    };
+    let inwtcsub = if p.incsub > 0 {
+        newton(p.csub_inewton)
+    } else {
+        inwtflag
+    };
+    let mut s = Vec::new();
+    if p.innpf > 0 {
+        s.push(stage(NPF_FC));
+    }
+    if p.inbuy > 0 {
+        s.push(stage(BUY_FC));
+    }
+    if p.inhfb > 0 {
+        s.push(stage(HFB_FC));
+    }
+    if p.ingnc > 0 {
+        s.push(stage(GNC_FC));
+    }
+    if p.insto > 0 {
+        s.push(stage(STO_FC));
+    }
+    if p.incsub > 0 {
+        s.push(stage(CSUB_FC));
+    }
+    if p.inmvr > 0 {
+        s.push(stage(MVR_FC));
+    }
+    for ip in 1..=p.nbnd {
+        s.push(Stage { code: BND_FC, ip });
+    }
+    if p.innpf > 0 && inwt != 0 {
+        s.push(stage(NPF_FN));
+        if p.inbuy > 0 {
+            s.push(stage(BUY_FN));
+        }
+    }
+    if p.ingnc > 0 && inwt != 0 {
+        s.push(stage(GNC_FN));
+    }
+    if p.insto > 0 && inwtsto != 0 {
+        s.push(stage(STO_FN));
+    }
+    if p.incsub > 0 && inwtcsub != 0 {
+        s.push(stage(CSUB_FN));
+    }
+    for ip in 1..=p.nbnd {
+        if newton(bnd_inewton[ip as usize - 1]) != 0 {
+            s.push(Stage { code: BND_FN, ip });
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn packages() -> GwfPackages {
+        GwfPackages {
+            innpf: 1,
+            inbuy: 0,
+            inhfb: 0,
+            ingnc: 0,
+            insto: 1,
+            incsub: 0,
+            inmvr: 0,
+            nbnd: 2,
+            npf_inewton: 1,
+            sto_inewton: 0,
+            csub_inewton: 0,
+        }
+    }
+
+    fn codes(s: &[Stage]) -> Vec<(i32, i32)> {
+        s.iter().map(|s| (s.code, s.ip)).collect()
+    }
+
+    #[test]
+    fn cf_runs_each_boundary_package_with_its_buy_terms() {
+        let mut p = packages();
+        p.inbuy = 1;
+        assert_eq!(
+            codes(&cf_stages(&p)),
+            [
+                (NPF_CF, 0),
+                (BUY_CF, 0),
+                (BND_CF, 1),
+                (BUY_CF_BND, 1),
+                (BND_CF, 2),
+                (BUY_CF_BND, 2)
+            ]
+        );
+    }
+
+    #[test]
+    fn fc_without_newton_has_only_standard_terms() {
+        let s = fc_stages(&packages(), 0, &[1, 1]);
+        assert_eq!(
+            codes(&s),
+            [(NPF_FC, 0), (STO_FC, 0), (BND_FC, 1), (BND_FC, 2)]
+        );
+    }
+
+    #[test]
+    fn fc_with_newton_follows_each_package_flag() {
+        let s = fc_stages(&packages(), 1, &[0, 1]);
+        assert_eq!(
+            codes(&s),
+            [
+                (NPF_FC, 0),
+                (STO_FC, 0),
+                (BND_FC, 1),
+                (BND_FC, 2),
+                (NPF_FN, 0),
+                (BND_FN, 2)
+            ]
+        );
+    }
+}
