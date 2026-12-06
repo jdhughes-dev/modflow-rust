@@ -27,7 +27,7 @@ module BndModule
   use TimeSeriesManagerModule, only: TimeSeriesManagerType
   use ListModule, only: ListType
   use PackageMoverModule, only: PackageMoverType
-  use BaseDisModule, only: DisBaseType
+  use BaseDisModule, only: DisBaseType, GridArgsType
   use BlockParserModule, only: BlockParserType
   use TableModule, only: TableType, table_cr
   use CharacterStringModule, only: CharacterStringType
@@ -115,12 +115,17 @@ module BndModule
     integer(c_int) :: iauxddrncol, icubic_scaling !< DRN options
     type(c_ptr) :: wel !< WEL arguments
     type(c_ptr) :: hcof, rhs
+    type(GridArgsType) :: grid !< grid of RCH and EVT
+    type(c_ptr) :: nodesontop !< RCH and EVT cells on top, null for fixed cells
+    type(c_ptr) :: recharge, area !< RCH rates and cell areas
+    type(c_ptr) :: evt !< EVT arguments
   end type BndCfArgsType
 
   ! -- boundary package kinds whose cf stage Rust runs
   integer(I4B), parameter, public :: BND_CF_FORTRAN = 0, BND_CF_GHB = 1, &
                                      BND_CF_RIV = 2, BND_CF_DRN = 3, &
-                                     BND_CF_WEL = 4
+                                     BND_CF_WEL = 4, BND_CF_RCH = 5, &
+                                     BND_CF_EVT = 6
 
   type, extends(NumericalPackageType) :: BndType
     ! -- characters
@@ -636,6 +641,11 @@ contains
     a%wel = c_null_ptr
     a%hcof = c_loc(this%hcof)
     a%rhs = c_loc(this%rhs)
+    a%grid = this%dis%rs_args()
+    a%nodesontop = c_null_ptr
+    a%recharge = c_null_ptr
+    a%area = c_null_ptr
+    a%evt = c_null_ptr
   end function cf_args_rs
 
   !> @brief Add the nonzero diagonal term of each boundary to the matrix

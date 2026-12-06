@@ -4,7 +4,8 @@ module RchModule
   use ConstantsModule, only: DZERO, LENFTYPE, LENPACKAGENAME, MAXCHARLEN, &
                              IWETLAKE, LINELENGTH
   use MemoryHelperModule, only: create_mem_path
-  use BndModule, only: BndType, BndArgsType, BndFcArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, &
+                       BND_CF_RCH
   use BndExtModule, only: BndExtType
   use SimModule, only: store_error, store_error_filename
   use SimVariablesModule, only: errmsg
@@ -48,6 +49,7 @@ module RchModule
     procedure :: bnd_cf => rch_cf
     procedure :: bnd_fc => rch_fc
     procedure :: bnd_fc_args => rch_fc_args
+    procedure :: bnd_cf_args => rch_cf_args
     procedure :: bnd_da => rch_da
     procedure :: set_nodesontop
     procedure :: define_listlabel => rch_define_listlabel
@@ -298,6 +300,19 @@ contains
     !
     a = this%fc_args_rs(1)
   end function rch_fc_args
+
+  !> @brief Arguments of the cf stage for Rust
+  !<
+  function rch_cf_args(this) result(a)
+    class(RchType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_RCH)
+    if (a%kind /= BND_CF_RCH) return
+    if (.not. this%fixed_cell) a%nodesontop = c_loc(this%nodesontop)
+    a%recharge = c_loc(this%recharge)
+    a%area = c_loc(this%dis%area)
+  end function rch_cf_args
 
   !> @brief Deallocate memory
   !<

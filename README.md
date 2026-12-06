@@ -394,8 +394,9 @@ and interbed terms), after which the Fortran checks the errors the terms
 stored (`CSUB_CHECK`), and the boundary packages whose fc only copies
 their terms into the solution (`bnd_fc_args`: RCH and EVT, and GHB, RIV,
 DRN, and WEL without the mover). The calculate-coefficients stages run
-the same way (`gwf_rs_cf_next`): Rust runs the GHB, RIV, DRN, and WEL cf
-stages (`bnd_cf_args`), unless WEL has a flow reduction provider, and,
+the same way (`gwf_rs_cf_next`): Rust runs the GHB, RIV, DRN, WEL, RCH,
+and EVT cf stages (`bnd_cf_args`; RCH and EVT first move each boundary to
+the highest active cell), unless WEL has a flow reduction provider, and,
 with the same arguments, their Newton-Raphson stages (DRN with a drainage
 depth and WEL; GHB and RIV have none). BUY's own fill-coefficients and
 Newton-Raphson terms run from Rust as well (`buy_stage_args`), and its

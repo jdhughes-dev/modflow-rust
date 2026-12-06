@@ -4,7 +4,8 @@ module EvtModule
   use ConstantsModule, only: DZERO, DONE, LENFTYPE, LENPACKAGENAME, MAXCHARLEN, &
                              IWETLAKE
   use MemoryHelperModule, only: create_mem_path
-  use BndModule, only: BndType, BndArgsType, BndFcArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, &
+                       BND_CF_EVT
   use BndExtModule, only: BndExtType
   use SimModule, only: store_error, store_error_filename, count_errors
   use SimVariablesModule, only: errmsg
@@ -60,6 +61,7 @@ module EvtModule
     real(DP), dimension(:, :), pointer, contiguous :: petm => null() !< proportion of max ET flux rate at bottom of segment
     real(DP), dimension(:), pointer, contiguous :: petm0 => null() !< proportion of max ET flux rate that will apply when head is at or above ET surface
     integer(I4B), dimension(:), pointer, contiguous :: nodesontop => null()
+    type(EvtArgsType) :: eargs_rs !< EVT arguments of the cf stage run from Rust
   contains
     procedure :: evt_allocate_scalars
     procedure :: allocate_arrays => evt_allocate_arrays
@@ -72,6 +74,8 @@ module EvtModule
     procedure :: bnd_cf => evt_cf
     procedure :: bnd_fc => evt_fc
     procedure :: bnd_fc_args => evt_fc_args
+    procedure :: bnd_cf_args => evt_cf_args
+    procedure, private :: evt_rs_args
     procedure :: bnd_da => evt_da
     procedure :: define_listlabel => evt_define_listlabel
     procedure :: bound_value => evt_bound_value
@@ -479,19 +483,7 @@ contains
     end if
     !
     ! -- Calculate hcof and rhs for each ET node
-    eargs%nseg = this%nseg
-    eargs%surface = c_loc(this%surface)
-    eargs%rate = c_loc(this%rate)
-    eargs%depth = c_loc(this%depth)
-    eargs%pxdp = c_null_ptr
-    eargs%petm = c_null_ptr
-    eargs%petm0 = c_null_ptr
-    if (this%nseg > 1) then
-      eargs%pxdp = c_loc(this%pxdp)
-      eargs%petm = c_loc(this%petm)
-    end if
-    if (this%surfratespecified) eargs%petm0 = c_loc(this%petm0)
-    eargs%area = c_loc(this%dis%area)
+    eargs = this%evt_rs_args()
     args = this%rs_args()
     call gwf_evt_cf(args, eargs, ptop, this%hcof, this%rhs)
   end subroutine evt_cf
@@ -518,6 +510,40 @@ contains
     !
     a = this%fc_args_rs(1)
   end function evt_fc_args
+
+  !> @brief EVT arguments for Rust
+  !<
+  function evt_rs_args(this) result(eargs)
+    class(EvtType), target :: this
+    type(EvtArgsType) :: eargs
+    !
+    eargs%nseg = this%nseg
+    eargs%surface = c_loc(this%surface)
+    eargs%rate = c_loc(this%rate)
+    eargs%depth = c_loc(this%depth)
+    eargs%pxdp = c_null_ptr
+    eargs%petm = c_null_ptr
+    eargs%petm0 = c_null_ptr
+    if (this%nseg > 1) then
+      eargs%pxdp = c_loc(this%pxdp)
+      eargs%petm = c_loc(this%petm)
+    end if
+    if (this%surfratespecified) eargs%petm0 = c_loc(this%petm0)
+    eargs%area = c_loc(this%dis%area)
+  end function evt_rs_args
+
+  !> @brief Arguments of the cf stage for Rust
+  !<
+  function evt_cf_args(this) result(a)
+    class(EvtType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_EVT)
+    if (a%kind /= BND_CF_EVT) return
+    if (.not. this%fixed_cell) a%nodesontop = c_loc(this%nodesontop)
+    this%eargs_rs = this%evt_rs_args()
+    a%evt = c_loc(this%eargs_rs)
+  end function evt_cf_args
 
   !> @brief Deallocate
   !<

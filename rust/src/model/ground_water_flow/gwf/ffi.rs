@@ -19,8 +19,10 @@ use crate::model::ground_water_flow::gwf_buy::ffi::{
 };
 use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
 use crate::model::ground_water_flow::gwf_drn::ffi::{gwf_drn_cf, gwf_drn_fn};
+use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
 use crate::model::ground_water_flow::gwf_npf::ffi::{NpfStageArgs, run_stage as run_npf};
+use crate::model::ground_water_flow::gwf_rch::ffi::gwf_rch_cf;
 use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
 use crate::model::ground_water_flow::gwf_sto::ffi::{StoStageArgs, run_stage as run_sto};
 use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
@@ -28,6 +30,7 @@ use crate::model::model_utilities::boundary_package::assemble_diagonal;
 use crate::model::model_utilities::boundary_package::ffi::{
     BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
 };
+use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
 
 // Boundary packages whose cf stage Rust runs (BndCfArgs.kind)
 const CF_FORTRAN: i32 = 0;
@@ -35,12 +38,16 @@ const CF_GHB: i32 = 1;
 const CF_RIV: i32 = 2;
 const CF_DRN: i32 = 3;
 const CF_WEL: i32 = 4;
+const CF_RCH: i32 = 5;
+const CF_EVT: i32 = 6;
 
 /// The arguments of a boundary package's calculate-coefficients stage run
 /// from Rust: the package kind (`CF_FORTRAN` when the Fortran runs the
 /// stage), the boundary arguments, the package's arrays (the conductance;
 /// the GHB head, RIV stage, or DRN elevation; the RIV bottom), the DRN
-/// options, the WEL arguments, and the terms to fill.
+/// options, the WEL arguments, the terms to fill, and for RCH and EVT the
+/// grid, the cells on top of each boundary (null for fixed cells), the
+/// recharge rates and cell areas (RCH), and the EVT arguments.
 #[repr(C)]
 pub struct BndCfArgs {
     kind: i32,
@@ -53,6 +60,11 @@ pub struct BndCfArgs {
     wel: *const WellArgs,
     hcof: *mut f64,
     rhs: *mut f64,
+    grid: GridArgs,
+    nodesontop: *const i32,
+    recharge: *const f64,
+    area: *const f64,
+    evt: *const EvtArgs,
 }
 
 /// Run a boundary package's calculate-coefficients stage; false when the
@@ -72,10 +84,42 @@ unsafe fn run_bnd_cf(b: &BndCfArgs) -> bool {
                 b.rhs,
             ),
             CF_WEL => gwf_wel_cf(&b.args, b.wel, b.hcof, b.rhs),
+            CF_RCH => {
+                move_to_highest_active(b);
+                gwf_rch_cf(&b.args, b.nodesontop, b.recharge, b.area, b.hcof, b.rhs);
+            }
+            CF_EVT => {
+                move_to_highest_active(b);
+                gwf_evt_cf(&b.args, b.evt, b.nodesontop, b.hcof, b.rhs);
+            }
             _ => return false,
         }
     }
     b.kind != CF_FORTRAN
+}
+
+/// Apply each RCH or EVT boundary to the highest active cell below the
+/// cell it was given for, unless the cells are fixed (rch_cf, evt_cf).
+unsafe fn move_to_highest_active(b: &BndCfArgs) {
+    if b.nodesontop.is_null() {
+        return;
+    }
+    let nb = b.args.nbound.max(0) as usize;
+    unsafe {
+        let top = values(b.nodesontop, nb);
+        let nodelist = values_mut(b.args.nodelist as *mut i32, nb);
+        let ibound = values(b.args.ibound, b.args.nodes.max(0) as usize);
+        for i in 0..nb {
+            let mut node = top[i];
+            if node <= 0 {
+                continue;
+            }
+            if ibound[node as usize - 1] == 0 {
+                node = dis_rs_highest_active(&b.grid, node, b.args.ibound);
+            }
+            nodelist[i] = node;
+        }
+    }
 }
 
 /// Run a boundary package's Newton-Raphson stage, adding its terms to the
