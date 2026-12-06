@@ -589,8 +589,8 @@ GNC (`exchange/ghost_node.rs`) adds the ghost-node terms to the matrix or,
 for an explicit correction, to the right-hand sides, adds the Newton terms,
 and computes the correction flows, for a single model and for a GWF-GWF
 exchange. The Fortran still finds the matrix positions, reads the saturated
-conductances out of the matrix for a single model, and makes the matrix
-additions Rust lists, in order.
+conductances out of the matrix for a single model; the matrix additions
+Rust lists are made in order from Rust (`matrix_rs_add_at`).
 
 ## GWF-GWF exchange
 

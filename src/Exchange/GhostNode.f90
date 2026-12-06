@@ -517,11 +517,11 @@ contains
     class(MatrixBaseType), pointer :: matrix
     integer(I4B), intent(in) :: nadd
     ! -- local
-    integer(I4B) :: i
+    real(DP), dimension(:), pointer, contiguous :: amat
     !
-    do i = 1, nadd
-      call matrix%add_value_pos(this%addpos(i), this%addval(i))
-    end do
+    if (nadd < 1) return
+    amat => matrix%get_values()
+    call matrix_rs_add_at(nadd, this%addpos, this%addval, size(amat), amat)
   end subroutine gnc_add
 
   !> @brief Allocate gnc scalar variables
