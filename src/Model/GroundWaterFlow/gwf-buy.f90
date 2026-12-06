@@ -20,6 +20,7 @@ module GwfBuyModule
 
   private
   public :: GwfBuyType
+  public :: BuyStageArgsType
   public :: buy_cr
 
   type :: ConcentrationPointer
@@ -60,6 +61,7 @@ module GwfBuyModule
     procedure :: buy_cf
     procedure :: buy_cf_bnd
     procedure :: buy_fc
+    procedure :: buy_stage_args
     procedure :: buy_fn
     procedure, private :: add_terms
     procedure :: buy_ot_dv
@@ -81,6 +83,15 @@ module GwfBuyModule
   end type GwfBuyType
 
   !> @brief Boundaries of a package passed to the Rust density kernels
+  !> @brief Arguments of the BUY stage of a GWF model run from Rust
+  type, bind(C) :: BuyStageArgsType
+    type(NpfArgsType) :: npf
+    integer(c_int) :: iform, ireadelev
+    real(c_double) :: denseref
+    type(c_ptr) :: dense, elev
+    integer(c_int) :: npf_inewton
+  end type BuyStageArgsType
+
   type, bind(C) :: BuyBndArgsType
     integer(c_int) :: nodes, nbound, naux, nrhospecies, locdense, locelev
     real(c_double) :: denseref
@@ -515,6 +526,21 @@ contains
     !
     call this%add_terms(0, matrix_sln, idxglo, rhs, hnew)
   end subroutine buy_fc
+
+  !> @brief Arguments of the BUY stage for Rust
+  !<
+  function buy_stage_args(this) result(a)
+    class(GwfBuyType) :: this
+    type(BuyStageArgsType) :: a
+    !
+    a%npf = this%npf_args()
+    a%iform = this%iform
+    a%ireadelev = this%ireadelev
+    a%denseref = this%denseref
+    a%dense = c_loc(this%dense)
+    a%elev = c_loc(this%elev)
+    a%npf_inewton = this%npf%inewton
+  end function buy_stage_args
 
   !> @brief Fill Newton terms
   !!

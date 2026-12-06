@@ -264,3 +264,59 @@ pub unsafe extern "C" fn buy_rs_cf_adv(args: *const BndArgs, denseterms: *mut [f
         cf_adv(&eos(a), &bounds(a), values_mut(denseterms, size(a.nbound)));
     }
 }
+
+/// The arguments of the BUY stage of a GWF model run from Rust: the NPF
+/// arguments, the density options and arrays, and the NPF Newton-Raphson
+/// flag.
+#[repr(C)]
+pub struct BuyStageArgs {
+    pub npf: NpfArgs,
+    pub iform: i32,
+    pub ireadelev: i32,
+    pub denseref: f64,
+    pub dense: *const f64,
+    pub elev: *const f64,
+    pub npf_inewton: i32,
+}
+
+/// Run the BUY fill-coefficients stage (buy_fc), or its Newton-Raphson
+/// terms when `newton` (buy_fn, only with the NPF Newton-Raphson
+/// formulation), adding the terms to the model right-hand side and to the
+/// matrix values `amat` at the solution position `idxglo` of each
+/// connection.
+///
+/// # Safety
+/// `hnew` and `rhs` hold the model's nodes and `idxglo` its connections.
+pub unsafe fn run_stage(
+    s: &BuyStageArgs,
+    newton: bool,
+    hnew: &[f64],
+    rhs: &mut [f64],
+    idxglo: &[i32],
+    amat: &mut [f64],
+) {
+    if newton && s.npf_inewton == 0 {
+        return;
+    }
+    unsafe {
+        let p = npf(&s.npf);
+        let nodes = p.ibound.len();
+        let b = Buy {
+            iform: s.iform,
+            ireadelev: s.ireadelev,
+            denseref: s.denseref,
+            dense: values(s.dense, nodes),
+            elev: values(s.elev, nodes),
+            npf: &p,
+        };
+        let mut adds = Vec::new();
+        if newton {
+            b.fn_(hnew, rhs, &mut adds);
+        } else {
+            b.fc(hnew, rhs, &mut adds);
+        }
+        for &(i, x) in &adds {
+            amat[(idxglo[i as usize - 1] - 1) as usize] += x;
+        }
+    }
+}

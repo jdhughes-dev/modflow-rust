@@ -12,7 +12,7 @@ module GwfModule
   use GwfIcModule, only: GwfIcType
   use GwfNpfModule, only: GwfNpfType
   use Xt3dModule, only: Xt3dType
-  use GwfBuyModule, only: GwfBuyType
+  use GwfBuyModule, only: GwfBuyType, BuyStageArgsType
   use GwfVscModule, only: GwfVscType
   use GwfHfbModule, only: GwfHfbType
   use GwfStoModule, only: GwfStoType, StoStageArgsType
@@ -49,6 +49,7 @@ module GwfModule
     type(c_ptr) :: csub !< CSUB stage arguments, or null
     type(c_ptr) :: bnd !< fc arguments of each boundary package, or null
     type(c_ptr) :: bnd_cf !< cf arguments of each boundary package, or null
+    type(c_ptr) :: buy !< BUY stage arguments, or null
   end type GwfFcArgsType
 
   ! -- stage codes (rust/src/model/ground_water_flow/gwf.rs)
@@ -547,6 +548,7 @@ contains
     type(GwfFcArgsType) :: a
     type(StoStageArgsType), target :: sto_args
     type(CsubStageArgsType), target :: csub_args
+    type(BuyStageArgsType), target :: buy_args
     real(DP), dimension(:), pointer, contiguous :: amat
     integer(I4B), dimension(:), allocatable :: bnd_inewton
     type(BndFcArgsType), dimension(:), allocatable, target :: bnd_args
@@ -586,6 +588,11 @@ contains
     if (p%nbnd > 0) then
       a%bnd = c_loc(bnd_args)
       a%bnd_cf = c_loc(bnd_cf_args)
+    end if
+    a%buy = c_null_ptr
+    if (this%inbuy > 0) then
+      buy_args = this%buy%buy_stage_args()
+      a%buy = c_loc(buy_args)
     end if
     a%csub = c_null_ptr
     if (this%incsub > 0) then
