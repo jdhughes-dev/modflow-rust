@@ -25,7 +25,8 @@ module GwfModule
   use GwfObsModule, only: GwfObsType, gwf_obs_cr
   use MatrixBaseModule
   use VectorBaseModule
-  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr, &
+                           c_associated
 
   implicit none
 
@@ -42,18 +43,23 @@ module GwfModule
     integer(c_int) :: npf_inewton, sto_inewton, csub_inewton
   end type GwfPackagesType
 
-  !> @brief Model arrays for the stages run from Rust
-  type, bind(C) :: GwfFcArgsType
+  !> @brief Stage arguments of a GWF model for Rust; each is null when the
+  !! Fortran runs the stage
+  type, bind(C) :: GwfModelArgsType
+    type(GwfPackagesType) :: p
+    type(c_ptr) :: bnd_inewton !< Newton-Raphson flag of each boundary package
+    type(c_ptr) :: bnd_fc !< fc arguments of each boundary package
+    type(c_ptr) :: bnd_cf !< cf arguments of each boundary package
+    type(c_ptr) :: buy_bnd !< BUY terms of each boundary package
+    type(c_ptr) :: npf_cf, buy_cf !< NPF and BUY cf arguments
+    type(c_ptr) :: sto, csub, buy, npf, gnc !< fc stage arguments
+  end type GwfModelArgsType
+
+  !> @brief Solution arrays of a GWF model for the fc stages run from Rust
+  type, bind(C) :: GwfMatrixArgsType
     integer(c_int) :: nodes, nja, namat
     type(c_ptr) :: xold, x, rhs, ia, idxglo, amat
-    type(c_ptr) :: sto !< STO stage arguments, or null
-    type(c_ptr) :: csub !< CSUB stage arguments, or null
-    type(c_ptr) :: bnd !< fc arguments of each boundary package, or null
-    type(c_ptr) :: bnd_cf !< cf arguments of each boundary package, or null
-    type(c_ptr) :: buy !< BUY stage arguments, or null
-    type(c_ptr) :: npf !< NPF stage arguments, or null
-    type(c_ptr) :: gnc !< GNC stage arguments, or null
-  end type GwfFcArgsType
+  end type GwfMatrixArgsType
 
   ! -- stage codes (rust/src/model/ground_water_flow/gwf.rs)
   integer(I4B), parameter :: NPF_CF = 1, BUY_CF = 2, BND_CF = 3, &
@@ -65,26 +71,35 @@ module GwfModule
                              STO_FN = 24, CSUB_FN = 25, BND_FN = 26
 
   interface
-    function gwf_rs_cf_next(p, bnd, buy, buybnd, npf, kiter, hnew, next, &
-                            code, ip) result(more) &
+    function gwf_rs_create() result(h) bind(C, name='gwf_rs_create')
+      import :: c_ptr
+      type(c_ptr) :: h
+    end function gwf_rs_create
+    subroutine gwf_rs_free(h) bind(C, name='gwf_rs_free')
+      import :: c_ptr
+      type(c_ptr), value :: h
+    end subroutine gwf_rs_free
+    subroutine gwf_rs_set(h, a) bind(C, name='gwf_rs_set')
+      import :: c_ptr, GwfModelArgsType
+      type(c_ptr), value :: h
+      type(GwfModelArgsType), intent(in) :: a
+    end subroutine gwf_rs_set
+    function gwf_rs_cf_next(h, kiter, hnew, next, code, ip) result(more) &
       bind(C, name='gwf_rs_cf_next')
-      import :: GwfPackagesType, BndCfArgsType, c_int, c_double, c_ptr
-      type(GwfPackagesType), intent(in) :: p
-      type(BndCfArgsType), dimension(*), intent(in) :: bnd
-      type(c_ptr), value :: buy, buybnd, npf
+      import :: c_ptr, c_int, c_double
+      type(c_ptr), value :: h
       integer(c_int), value :: kiter
       real(c_double), dimension(*), intent(in) :: hnew
       integer(c_int), intent(inout) :: next
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
     end function gwf_rs_cf_next
-    function gwf_rs_fc_next(p, inwtflag, bnd_inewton, a, next, code, ip) &
-      result(more) bind(C, name='gwf_rs_fc_next')
-      import :: GwfPackagesType, GwfFcArgsType, c_int
-      type(GwfPackagesType), intent(in) :: p
+    function gwf_rs_fc_next(h, inwtflag, a, next, code, ip) result(more) &
+      bind(C, name='gwf_rs_fc_next')
+      import :: c_ptr, c_int, GwfMatrixArgsType
+      type(c_ptr), value :: h
       integer(c_int), value :: inwtflag
-      integer(c_int), dimension(*), intent(in) :: bnd_inewton
-      type(GwfFcArgsType), intent(in) :: a
+      type(GwfMatrixArgsType), intent(in) :: a
       integer(c_int), intent(inout) :: next
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
@@ -120,6 +135,8 @@ module GwfModule
     integer(I4B), pointer :: iss => null() ! steady state flag
     integer(I4B), pointer :: inewtonur => null() ! newton under relaxation flag
 
+    type(c_ptr) :: rs = c_null_ptr !< stage arguments in Rust
+    logical :: rs_each_cf = .true. !< set them for each cf, until gwf_ad is used
   contains
 
     procedure :: model_df => gwf_df
@@ -131,6 +148,8 @@ module GwfModule
     procedure :: model_cf => gwf_cf
     procedure :: model_fc => gwf_fc
     procedure, private :: gwf_packages
+    procedure :: gwf_rs_refresh
+    procedure :: gwf_rs_da
     procedure :: model_cc => gwf_cc
     procedure :: model_ptcchk => gwf_ptcchk
     procedure :: model_ptc => gwf_ptc
@@ -500,6 +519,10 @@ contains
     !
     ! -- Push simulated values to preceding time/subtime step
     call this%obs%obs_ad()
+    !
+    ! -- give Rust the stage arguments for this time step
+    this%rs_each_cf = .false.
+    call this%gwf_rs_refresh()
   end subroutine gwf_ad
 
   !> @brief GroundWater Flow Model calculate coefficients
@@ -510,44 +533,17 @@ contains
     integer(I4B), intent(in) :: kiter
     ! -- local
     class(BndType), pointer :: packobj
-    type(GwfPackagesType) :: p
-    type(BndCfArgsType), dimension(:), allocatable :: bnd_args
-    type(BuyCfArgsType), target :: buy_args
-    type(BuyBndCfArgsType), dimension(:), allocatable, target :: buybnd_args
-    type(NpfCfArgsType), target :: npf_args
-    type(c_ptr) :: buy, buybnd, npf
-    integer(I4B) :: i, next, code, ipak
+    integer(I4B) :: next, code, ipak
     !
-    ! -- cf arguments of BUY and of each boundary package
-    call this%gwf_packages(p)
-    npf = c_null_ptr
-    if (this%innpf > 0) then
-      npf_args = this%npf%npf_cf_args(this%x)
-      npf = c_loc(npf_args)
-    end if
-    buy = c_null_ptr
-    buybnd = c_null_ptr
-    if (this%inbuy > 0) then
-      buy_args = this%buy%buy_cf_args()
-      buy = c_loc(buy_args)
-      allocate (buybnd_args(max(p%nbnd, 1)))
-      do i = 1, p%nbnd
-        packobj => GetBndFromList(this%bndlist, i)
-        buybnd_args(i) = this%buy%buy_bnd_cf_args(packobj, i, p%nbnd)
-      end do
-      buybnd = c_loc(buybnd_args)
-    end if
-    allocate (bnd_args(max(p%nbnd, 1)))
-    do i = 1, p%nbnd
-      packobj => GetBndFromList(this%bndlist, i)
-      bnd_args(i) = packobj%bnd_cf_args()
-    end do
+    ! -- a model that does not advance in time (an interface model) sets the
+    !    stage arguments for each cf
+    if (this%rs_each_cf .or. .not. c_associated(this%rs)) &
+      call this%gwf_rs_refresh()
     !
     ! -- run the package cf routines in the order Rust gives; Rust runs the
     !    stages it can itself
     next = 0
-    do while (gwf_rs_cf_next(p, bnd_args, buy, buybnd, npf, kiter, this%x, &
-                             next, code, ipak) /= 0)
+    do while (gwf_rs_cf_next(this%rs, kiter, this%x, next, code, ipak) /= 0)
       select case (code)
       case (NPF_CF)
         call this%npf%npf_cf(kiter, this%dis%nodes, this%x)
@@ -575,32 +571,11 @@ contains
     integer(I4B), intent(in) :: inwtflag
     ! -- local
     class(BndType), pointer :: packobj
-    type(GwfPackagesType) :: p
-    type(GwfFcArgsType) :: a
-    type(StoStageArgsType), target :: sto_args
-    type(CsubStageArgsType), target :: csub_args
-    type(BuyStageArgsType), target :: buy_args
-    type(NpfStageArgsType), target :: npf_args
-    type(GncStageArgsType), target :: gnc_args
+    type(GwfMatrixArgsType) :: a
     real(DP), dimension(:), pointer, contiguous :: amat
-    integer(I4B), dimension(:), allocatable :: bnd_inewton
-    type(BndFcArgsType), dimension(:), allocatable, target :: bnd_args
-    type(BndCfArgsType), dimension(:), allocatable, target :: bnd_cf_args
-    integer(I4B) :: i, next, code, ipak
+    integer(I4B) :: next, code, ipak
     !
-    ! -- Newton-Raphson flag of each boundary package
-    call this%gwf_packages(p)
-    allocate (bnd_inewton(max(p%nbnd, 1)))
-    allocate (bnd_args(max(p%nbnd, 1)))
-    allocate (bnd_cf_args(max(p%nbnd, 1)))
-    do i = 1, p%nbnd
-      packobj => GetBndFromList(this%bndlist, i)
-      bnd_inewton(i) = packobj%inewton
-      bnd_args(i) = packobj%bnd_fc_args()
-      bnd_cf_args(i) = packobj%bnd_cf_args()
-    end do
-    !
-    ! -- model arrays, and the stages Rust runs itself
+    if (.not. c_associated(this%rs)) call this%gwf_rs_refresh()
     amat => matrix_sln%get_values()
     a%nodes = this%dis%nodes
     a%nja = size(this%idxglo)
@@ -611,44 +586,11 @@ contains
     a%ia = c_loc(this%ia)
     a%idxglo = c_loc(this%idxglo)
     a%amat = c_loc(amat)
-    a%sto = c_null_ptr
-    if (this%insto > 0) then
-      sto_args = this%sto%sto_stage_args()
-      a%sto = c_loc(sto_args)
-    end if
-    a%bnd = c_null_ptr
-    a%bnd_cf = c_null_ptr
-    if (p%nbnd > 0) then
-      a%bnd = c_loc(bnd_args)
-      a%bnd_cf = c_loc(bnd_cf_args)
-    end if
-    a%gnc = c_null_ptr
-    if (this%ingnc > 0) then
-      gnc_args = this%gnc%gnc_stage_args(this%npf%condsat, this%npf%ivarcv, &
-                                         this%npf%icelltype)
-      a%gnc = c_loc(gnc_args)
-    end if
-    a%npf = c_null_ptr
-    if (this%innpf > 0) then
-      npf_args = this%npf%npf_stage_args()
-      a%npf = c_loc(npf_args)
-    end if
-    a%buy = c_null_ptr
-    if (this%inbuy > 0) then
-      buy_args = this%buy%buy_stage_args()
-      a%buy = c_loc(buy_args)
-    end if
-    a%csub = c_null_ptr
-    if (this%incsub > 0) then
-      csub_args = this%csub%csub_stage_args()
-      a%csub = c_loc(csub_args)
-    end if
     !
-    ! -- run the package fc and fn routines in the order Rust gives; Rust
-    !    runs the stages it can itself
+    ! -- run the package fc routines in the order Rust gives; Rust runs the
+    !    stages it can itself
     next = 0
-    do while (gwf_rs_fc_next(p, inwtflag, bnd_inewton, a, next, code, &
-                             ipak) /= 0)
+    do while (gwf_rs_fc_next(this%rs, inwtflag, a, next, code, ipak) /= 0)
       select case (code)
       case (NPF_FC)
         call this%npf%npf_fc(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
@@ -715,6 +657,106 @@ contains
     p%csub_inewton = 0
     if (this%incsub > 0) p%csub_inewton = this%csub%inewton
   end subroutine gwf_packages
+
+  !> @brief Give Rust the arguments of the stages it runs
+  !!
+  !! The arrays they point to stay where they are until the next time step,
+  !! when gwf_ad gives them again.
+  !<
+  subroutine gwf_rs_refresh(this)
+    ! -- dummy
+    class(GwfModelType) :: this
+    ! -- local
+    class(BndType), pointer :: packobj
+    type(GwfModelArgsType) :: a
+    integer(I4B), dimension(:), allocatable, target :: bnd_inewton
+    type(BndFcArgsType), dimension(:), allocatable, target :: bnd_fc
+    type(BndCfArgsType), dimension(:), allocatable, target :: bnd_cf
+    type(BuyBndCfArgsType), dimension(:), allocatable, target :: buy_bnd
+    type(NpfCfArgsType), target :: npf_cf
+    type(BuyCfArgsType), target :: buy_cf
+    type(StoStageArgsType), target :: sto
+    type(CsubStageArgsType), target :: csub
+    type(BuyStageArgsType), target :: buy
+    type(NpfStageArgsType), target :: npf
+    type(GncStageArgsType), target :: gnc
+    integer(I4B) :: i, nbnd
+    !
+    if (.not. c_associated(this%rs)) this%rs = gwf_rs_create()
+    call this%gwf_packages(a%p)
+    nbnd = a%p%nbnd
+    !
+    ! -- boundary packages
+    allocate (bnd_inewton(max(nbnd, 1)))
+    allocate (bnd_fc(max(nbnd, 1)))
+    allocate (bnd_cf(max(nbnd, 1)))
+    do i = 1, nbnd
+      packobj => GetBndFromList(this%bndlist, i)
+      bnd_inewton(i) = packobj%inewton
+      bnd_fc(i) = packobj%bnd_fc_args()
+      bnd_cf(i) = packobj%bnd_cf_args()
+    end do
+    a%bnd_inewton = c_loc(bnd_inewton)
+    a%bnd_fc = c_loc(bnd_fc)
+    a%bnd_cf = c_loc(bnd_cf)
+    !
+    ! -- NPF
+    a%npf_cf = c_null_ptr
+    a%npf = c_null_ptr
+    if (this%innpf > 0) then
+      npf_cf = this%npf%npf_cf_args(this%x)
+      a%npf_cf = c_loc(npf_cf)
+      npf = this%npf%npf_stage_args()
+      a%npf = c_loc(npf)
+    end if
+    !
+    ! -- BUY
+    a%buy_cf = c_null_ptr
+    a%buy_bnd = c_null_ptr
+    a%buy = c_null_ptr
+    if (this%inbuy > 0) then
+      buy_cf = this%buy%buy_cf_args()
+      a%buy_cf = c_loc(buy_cf)
+      allocate (buy_bnd(max(nbnd, 1)))
+      do i = 1, nbnd
+        packobj => GetBndFromList(this%bndlist, i)
+        buy_bnd(i) = this%buy%buy_bnd_cf_args(packobj, i, nbnd)
+      end do
+      a%buy_bnd = c_loc(buy_bnd)
+      buy = this%buy%buy_stage_args()
+      a%buy = c_loc(buy)
+    end if
+    !
+    ! -- GNC, STO, and CSUB
+    a%gnc = c_null_ptr
+    if (this%ingnc > 0) then
+      gnc = this%gnc%gnc_stage_args(this%npf%condsat, this%npf%ivarcv, &
+                                    this%npf%icelltype)
+      a%gnc = c_loc(gnc)
+    end if
+    a%sto = c_null_ptr
+    if (this%insto > 0) then
+      sto = this%sto%sto_stage_args()
+      a%sto = c_loc(sto)
+    end if
+    a%csub = c_null_ptr
+    if (this%incsub > 0) then
+      csub = this%csub%csub_stage_args()
+      a%csub = c_loc(csub)
+    end if
+    !
+    call gwf_rs_set(this%rs, a)
+  end subroutine gwf_rs_refresh
+
+  !> @brief Free the stage arguments in Rust
+  !<
+  subroutine gwf_rs_da(this)
+    ! -- dummy
+    class(GwfModelType) :: this
+    !
+    if (c_associated(this%rs)) call gwf_rs_free(this%rs)
+    this%rs = c_null_ptr
+  end subroutine gwf_rs_da
 
   !> @brief GroundWater Flow Model Final Convergence Check for Boundary Packages
   !!
@@ -1244,6 +1286,9 @@ contains
     ! -- Deallocate idm memory
     call memorystore_remove(this%name, 'NAM', idm_context)
     call memorystore_remove(component=this%name, context=idm_context)
+    !
+    ! -- stage arguments in Rust
+    call this%gwf_rs_da()
     !
     ! -- Internal flow packages deallocate
     call this%dis%dis_da()

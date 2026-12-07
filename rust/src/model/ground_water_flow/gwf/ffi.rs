@@ -1,10 +1,13 @@
-//! C entry points for the order of the stages of a GWF model.
+//! C entry points for the stages of a GWF model.
+//!
+//! A [`GwfModel`] holds the arguments of the stages Rust runs, which the
+//! Fortran gives it at the start of each time step (`gwf_rs_set`), and the
+//! cursors run the stages from it.
 //!
 //! # Safety
-//! `bnd_inewton` and `bnd` hold `p.nbnd` values. The arrays of
-//! [`GwfFcArgs`] hold the sizes it gives, and `sto` and `csub` are null or
-//! point to the stage arguments. The pointers of [`BndCfArgs`] are those
-//! the package's cf entry point takes.
+//! The arrays the stage arguments point to stay where they are between
+//! `gwf_rs_set` calls. The arrays of [`GwfMatrixArgs`] hold the sizes it
+//! gives.
 
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
@@ -164,19 +167,131 @@ unsafe fn run_bnd_fn(
     true
 }
 
+/// The stage arguments of a GWF model: the packages in use and, for each
+/// stage Rust runs, its arguments (empty or none when the Fortran runs it).
+pub struct GwfModel {
+    p: GwfPackages,
+    bnd_inewton: Vec<i32>,
+    bnd_fc: Vec<BndFcArgs>,
+    bnd_cf: Vec<BndCfArgs>,
+    buy_bnd: Vec<BuyBndCfArgs>,
+    npf_cf: Option<NpfCfArgs>,
+    buy_cf: Option<BuyCfArgs>,
+    sto: Option<StoStageArgs>,
+    csub: Option<CsubStageArgs>,
+    buy: Option<BuyStageArgs>,
+    npf: Option<NpfStageArgs>,
+    gnc: Option<GncStageArgs>,
+}
+
+/// The stage arguments of a GWF model as the Fortran gives them: the
+/// packages in use, the Newton-Raphson flag and the fc and cf arguments of
+/// each boundary package (`p.nbnd`), and the BUY terms of each boundary
+/// package, and the NPF and BUY cf, and STO, CSUB, BUY, NPF, and GNC stage
+/// arguments, each null when the Fortran runs the stage.
+#[repr(C)]
+pub struct GwfModelArgs {
+    p: GwfPackages,
+    bnd_inewton: *const i32,
+    bnd_fc: *const BndFcArgs,
+    bnd_cf: *const BndCfArgs,
+    buy_bnd: *const BuyBndCfArgs,
+    npf_cf: *const NpfCfArgs,
+    buy_cf: *const BuyCfArgs,
+    sto: *const StoStageArgs,
+    csub: *const CsubStageArgs,
+    buy: *const BuyStageArgs,
+    npf: *const NpfStageArgs,
+    gnc: *const GncStageArgs,
+}
+
+/// A copy of the `n` values at `p`, or none when `p` is null.
+unsafe fn copy_all<T>(p: *const T, n: usize) -> Vec<T> {
+    let mut v = Vec::new();
+    if !p.is_null() {
+        for i in 0..n {
+            v.push(unsafe { std::ptr::read(p.add(i)) });
+        }
+    }
+    v
+}
+
+/// A copy of the value at `p`, or none when `p` is null.
+unsafe fn copy_one<T>(p: *const T) -> Option<T> {
+    if p.is_null() {
+        None
+    } else {
+        Some(unsafe { std::ptr::read(p) })
+    }
+}
+
+/// A new GWF model with no packages.
+#[unsafe(no_mangle)]
+pub extern "C" fn gwf_rs_create() -> *mut GwfModel {
+    let p = GwfPackages {
+        innpf: 0,
+        inbuy: 0,
+        inhfb: 0,
+        ingnc: 0,
+        insto: 0,
+        incsub: 0,
+        inmvr: 0,
+        nbnd: 0,
+        npf_inewton: 0,
+        sto_inewton: 0,
+        csub_inewton: 0,
+    };
+    Box::into_raw(Box::new(GwfModel {
+        p,
+        bnd_inewton: Vec::new(),
+        bnd_fc: Vec::new(),
+        bnd_cf: Vec::new(),
+        buy_bnd: Vec::new(),
+        npf_cf: None,
+        buy_cf: None,
+        sto: None,
+        csub: None,
+        buy: None,
+        npf: None,
+        gnc: None,
+    }))
+}
+
+/// Free a GWF model.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_free(h: *mut GwfModel) {
+    if !h.is_null() {
+        unsafe { drop(Box::from_raw(h)) }
+    }
+}
+
+/// Set the stage arguments of a GWF model.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
+    unsafe {
+        let nbnd = a.p.nbnd.max(0) as usize;
+        h.p = std::ptr::read(&a.p);
+        h.bnd_inewton = copy_all(a.bnd_inewton, nbnd);
+        h.bnd_fc = copy_all(a.bnd_fc, nbnd);
+        h.bnd_cf = copy_all(a.bnd_cf, nbnd);
+        h.buy_bnd = copy_all(a.buy_bnd, nbnd);
+        h.npf_cf = copy_one(a.npf_cf);
+        h.buy_cf = copy_one(a.buy_cf);
+        h.sto = copy_one(a.sto);
+        h.csub = copy_one(a.csub);
+        h.buy = copy_one(a.buy);
+        h.npf = copy_one(a.npf);
+        h.gnc = copy_one(a.gnc);
+    }
+}
+
 /// Run the calculate-coefficients stages of a GWF model from position
-/// `next` (0-based) that Rust runs, given the cf arguments of each boundary
-/// package (`p.nbnd`), of BUY (or null), and of the BUY terms of each
-/// boundary package (or null) with the model heads `hnew`, and of NPF (or
-/// null) for outer iteration `kiter`, and write the next one the Fortran runs to `code`
+/// `next` (0-based) that Rust runs, for outer iteration `kiter` with the
+/// model heads `hnew`, and write the next one the Fortran runs to `code`
 /// and `ip`; returns 1, or 0 when no stage is left.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwf_rs_cf_next(
-    p: &GwfPackages,
-    bnd: *const BndCfArgs,
-    buy: *const BuyCfArgs,
-    buybnd: *const BuyBndCfArgs,
-    npf: *const NpfCfArgs,
+    h: &GwfModel,
     kiter: i32,
     hnew: *const f64,
     next: &mut i32,
@@ -184,31 +299,37 @@ pub unsafe extern "C" fn gwf_rs_cf_next(
     ip: &mut i32,
 ) -> i32 {
     unsafe {
-        let stages = cf_stages(p);
-        let bnd = values(bnd, p.nbnd.max(0) as usize);
+        let stages = cf_stages(&h.p);
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
-            if s.code == NPF_CF && !npf.is_null() {
-                match run_npf_cf(&*npf, kiter) {
-                    NpfCf::Fortran => return Some(s),
-                    NpfCf::Done => return None,
-                    NpfCf::Messages => {
-                        return Some(Stage {
-                            code: NPF_CF_MSG,
-                            ip: 0,
-                        });
-                    }
-                }
+            if s.code == NPF_CF
+                && let Some(npf) = &h.npf_cf
+            {
+                return match run_npf_cf(npf, kiter) {
+                    NpfCf::Fortran => Some(s),
+                    NpfCf::Done => None,
+                    NpfCf::Messages => Some(Stage {
+                        code: NPF_CF_MSG,
+                        ip: 0,
+                    }),
+                };
             }
-            if s.code == BND_CF && !bnd.is_empty() && run_bnd_cf(&bnd[s.ip as usize - 1]) {
+            if s.code == BND_CF
+                && let Some(b) = h.bnd_cf.get(s.ip as usize - 1)
+                && run_bnd_cf(b)
+            {
                 return None;
             }
-            if s.code == BUY_CF && !buy.is_null() {
-                run_buy_cf(&*buy);
+            if s.code == BUY_CF
+                && let Some(buy) = &h.buy_cf
+            {
+                run_buy_cf(buy);
                 return None;
             }
-            if s.code == BUY_CF_BND && !buybnd.is_null() {
-                run_buy_bnd_cf(&*buybnd.add(s.ip as usize - 1), hnew);
+            if s.code == BUY_CF_BND
+                && let Some(b) = h.buy_bnd.get(s.ip as usize - 1)
+            {
+                run_buy_bnd_cf(b, hnew);
                 return None;
             }
             Some(s)
@@ -230,16 +351,12 @@ fn put_stage(found: Option<Stage>, code: &mut i32, ip: &mut i32) -> i32 {
     }
 }
 
-/// The arrays of a GWF model the stages run from Rust use: the previous and
-/// current heads and the right-hand side (`nodes`), the row pointers
-/// (`nodes + 1`) and solution positions (`nja`) of its connections, the
-/// matrix values (`namat`), the STO and CSUB stage arguments, or null when
-/// the Fortran runs the stage, and the fill-coefficients and
-/// calculate-coefficients arguments of each boundary package (`p.nbnd`),
-/// the latter for its Newton-Raphson terms, and the BUY, NPF, and GNC
-/// stage arguments, or null.
+/// The solution arrays of a GWF model the fill-coefficients stages add to:
+/// the previous and current heads and the right-hand side (`nodes`), the
+/// row pointers (`nodes + 1`) and solution positions (`nja`) of its
+/// connections, and the matrix values (`namat`).
 #[repr(C)]
-pub struct GwfFcArgs {
+pub struct GwfMatrixArgs {
     nodes: i32,
     nja: i32,
     namat: i32,
@@ -249,32 +366,23 @@ pub struct GwfFcArgs {
     ia: *const i32,
     idxglo: *const i32,
     amat: *mut f64,
-    sto: *const StoStageArgs,
-    csub: *const CsubStageArgs,
-    bnd: *const BndFcArgs,
-    bnd_cf: *const BndCfArgs,
-    buy: *const BuyStageArgs,
-    npf: *const NpfStageArgs,
-    gnc: *const GncStageArgs,
 }
 
 /// Run the fill-coefficients stages of a GWF model from position `next`
-/// (0-based) that Rust runs, and write the next one the Fortran runs to
-/// `code` and `ip`; returns 1, or 0 when no stage is left.
+/// (0-based) that Rust runs, with the solution's Newton-Raphson flag
+/// `inwtflag`, and write the next one the Fortran runs to `code` and `ip`;
+/// returns 1, or 0 when no stage is left.
 #[unsafe(no_mangle)]
-#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn gwf_rs_fc_next(
-    p: &GwfPackages,
+    h: &GwfModel,
     inwtflag: i32,
-    bnd_inewton: *const i32,
-    a: &GwfFcArgs,
+    a: &GwfMatrixArgs,
     next: &mut i32,
     code: &mut i32,
     ip: &mut i32,
 ) -> i32 {
     unsafe {
-        let newton = values(bnd_inewton, p.nbnd.max(0) as usize);
-        let stages = fc_stages(p, inwtflag, newton);
+        let stages = fc_stages(&h.p, inwtflag, &h.bnd_inewton);
         let n = a.nodes.max(0) as usize;
         let hold = values(a.xold, n);
         let hnew = values(a.x, n);
@@ -282,43 +390,56 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         let ia = values(a.ia, n + 1);
         let idxglo = values(a.idxglo, a.nja.max(0) as usize);
         let amat = values_mut(a.amat, a.namat.max(0) as usize);
-        let bnd = values(a.bnd, p.nbnd.max(0) as usize);
-        let bnd_cf = values(a.bnd_cf, p.nbnd.max(0) as usize);
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
-            if (s.code == STO_FC || s.code == STO_FN) && !a.sto.is_null() {
-                if run_sto(&*a.sto, s.code == STO_FN, hold, hnew, rhs, ia, idxglo, amat) {
+            let pkg = (s.ip as usize).wrapping_sub(1);
+            if s.code == STO_FC || s.code == STO_FN {
+                if let Some(sto) = &h.sto
+                    && run_sto(sto, s.code == STO_FN, hold, hnew, rhs, ia, idxglo, amat)
+                {
                     return None;
                 }
-            } else if s.code == BND_FC && !bnd.is_empty() {
-                if run_fc_stage(&bnd[s.ip as usize - 1], ia, idxglo, rhs, amat) {
+            } else if s.code == BND_FC {
+                if let Some(b) = h.bnd_fc.get(pkg)
+                    && run_fc_stage(b, ia, idxglo, rhs, amat)
+                {
                     return None;
                 }
-            } else if (s.code == NPF_FC || s.code == NPF_FN) && !a.npf.is_null() {
-                if run_npf(
-                    &*a.npf,
-                    s.code == NPF_FN,
-                    hnew.as_ptr(),
-                    rhs.as_mut_ptr(),
-                    idxglo.as_ptr(),
-                    amat.len() as i32,
-                    amat.as_mut_ptr(),
-                ) {
+            } else if s.code == NPF_FC || s.code == NPF_FN {
+                if let Some(npf) = &h.npf
+                    && run_npf(
+                        npf,
+                        s.code == NPF_FN,
+                        hnew.as_ptr(),
+                        rhs.as_mut_ptr(),
+                        idxglo.as_ptr(),
+                        amat.len() as i32,
+                        amat.as_mut_ptr(),
+                    )
+                {
                     return None;
                 }
-            } else if (s.code == GNC_FC || s.code == GNC_FN) && !a.gnc.is_null() {
-                if run_gnc(&*a.gnc, s.code == GNC_FN, amat) {
+            } else if s.code == GNC_FC || s.code == GNC_FN {
+                if let Some(gnc) = &h.gnc
+                    && run_gnc(gnc, s.code == GNC_FN, amat)
+                {
                     return None;
                 }
-            } else if (s.code == BUY_FC || s.code == BUY_FN) && !a.buy.is_null() {
-                run_buy(&*a.buy, s.code == BUY_FN, hnew, rhs, idxglo, amat);
-                return None;
-            } else if s.code == BND_FN && !bnd_cf.is_empty() {
-                if run_bnd_fn(&bnd_cf[s.ip as usize - 1], ia, idxglo, rhs, amat) {
+            } else if s.code == BUY_FC || s.code == BUY_FN {
+                if let Some(buy) = &h.buy {
+                    run_buy(buy, s.code == BUY_FN, hnew, rhs, idxglo, amat);
                     return None;
                 }
-            } else if (s.code == CSUB_FC || s.code == CSUB_FN) && !a.csub.is_null() {
-                run_csub(&*a.csub, s.code == CSUB_FN, hold, hnew, idxglo, rhs, amat);
+            } else if s.code == BND_FN {
+                if let Some(b) = h.bnd_cf.get(pkg)
+                    && run_bnd_fn(b, ia, idxglo, rhs, amat)
+                {
+                    return None;
+                }
+            } else if (s.code == CSUB_FC || s.code == CSUB_FN)
+                && let Some(csub) = &h.csub
+            {
+                run_csub(csub, s.code == CSUB_FN, hold, hnew, idxglo, rhs, amat);
                 if s.code == CSUB_FC {
                     return Some(Stage {
                         code: CSUB_CHECK,
@@ -331,5 +452,72 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         });
         *next = k as i32;
         put_stage(found, code, ip)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::ground_water_flow::gwf::{BND_FC, NPF_FC, STO_FC};
+
+    /// The stages a model without Rust stage arguments leaves to the Fortran.
+    fn fortran_stages(h: &GwfModel, cf: bool) -> Vec<(i32, i32)> {
+        let mut out = Vec::new();
+        let (mut next, mut code, mut ip) = (0, 0, 0);
+        let m = GwfMatrixArgs {
+            nodes: 0,
+            nja: 0,
+            namat: 0,
+            xold: std::ptr::null(),
+            x: std::ptr::null(),
+            rhs: std::ptr::null_mut(),
+            ia: std::ptr::null(),
+            idxglo: std::ptr::null(),
+            amat: std::ptr::null_mut(),
+        };
+        unsafe {
+            while if cf {
+                gwf_rs_cf_next(h, 1, std::ptr::null(), &mut next, &mut code, &mut ip)
+            } else {
+                gwf_rs_fc_next(h, 0, &m, &mut next, &mut code, &mut ip)
+            } != 0
+            {
+                out.push((code, ip));
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn stages_without_arguments_run_in_fortran() {
+        let h = gwf_rs_create();
+        unsafe {
+            let mut p = std::ptr::read(&(*h).p);
+            p.innpf = 1;
+            p.insto = 1;
+            p.nbnd = 1;
+            let inewton = [0];
+            let a = GwfModelArgs {
+                p,
+                bnd_inewton: inewton.as_ptr(),
+                bnd_fc: std::ptr::null(),
+                bnd_cf: std::ptr::null(),
+                buy_bnd: std::ptr::null(),
+                npf_cf: std::ptr::null(),
+                buy_cf: std::ptr::null(),
+                sto: std::ptr::null(),
+                csub: std::ptr::null(),
+                buy: std::ptr::null(),
+                npf: std::ptr::null(),
+                gnc: std::ptr::null(),
+            };
+            gwf_rs_set(&mut *h, &a);
+            assert_eq!(fortran_stages(&*h, true), [(NPF_CF, 0), (BND_CF, 1)]);
+            assert_eq!(
+                fortran_stages(&*h, false),
+                [(NPF_FC, 0), (STO_FC, 0), (BND_FC, 1)]
+            );
+            gwf_rs_free(h);
+        }
     }
 }

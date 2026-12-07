@@ -409,7 +409,16 @@ finds the auxiliary columns once for each cf call), and so do NPF's
 fill-coefficients and Newton-Raphson terms without XT3D or an extension
 formulation (`npf_stage_args`, which first sets up the connection
 normals), and GNC's terms within one model (`gnc_stage_args`; Rust reads
-the saturated conductances from the matrix values). This is the first part of moving a
+the saturated conductances from the matrix values).
+
+Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
+the stages Rust runs. The Fortran model gives them once each time step, at
+the end of `gwf_ad` (`gwf_rs_refresh`), after the packages have read the
+stress period and advanced; the arrays they point to stay where they are
+within the time step, and the cf and fc stages pass only the outer
+iteration, the solution's Newton-Raphson flag, and the solution arrays.
+The interface models of the GWF-GWF exchanges do not advance in time, so
+they give the arguments at each cf. This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 

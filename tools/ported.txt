@@ -6,6 +6,7 @@ src/Exchange/GhostNode.f90                                                a612e3
 src/Exchange/GhostNode.f90                                                a612e3f41d1f00ce03c382283dca6b9c0fe6463a  src/Exchange/GhostNode.f90
 src/Exchange/exg-gwfgwf.f90                                               bdf1fc656367521f8096ecde10f268fddc563b9a  src/Exchange/exg-gwfgwf.f90
 src/Exchange/exg-swfgwf.f90                                               fdb14a459d54f6c3a1f000307e0cde47365fda61  src/Exchange/exg-swfgwf.f90
+src/Model/Connection/GwfInterfaceModel.f90                                081b886948cddad5cfa4af411684b416aab99e5f  src/Model/Connection/GwfInterfaceModel.f90
 src/Model/Discretization/Dis.f90                                          d8ecdeba22164b96097c82b6ddf664c0e9f539ab  src/Model/Discretization/Dis.f90
 src/Model/Discretization/Disu.f90                                         a22a2b537ba83a5413ce4ae397ae65d664c47718  src/Model/Discretization/Disu.f90
 src/Model/Discretization/Disv.f90                                         b9fa68af048bd98715dae549864bc50248fa6711  src/Model/Discretization/Disv.f90
