@@ -131,3 +131,9 @@ pub unsafe extern "C" fn mem_rs_release(id: *const i32) {
 pub extern "C" fn mem_rs_clear() {
     STORE.lock().unwrap().clear();
 }
+
+/// Run `f` with the hybrid's store, for the entry points of a model that
+/// read its variables.
+pub fn with_store<R>(f: impl FnOnce(&mut MemoryStore) -> R) -> R {
+    f(&mut STORE.lock().unwrap())
+}

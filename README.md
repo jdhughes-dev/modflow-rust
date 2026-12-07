@@ -418,7 +418,11 @@ stress period and advanced; the arrays they point to stay where they are
 within the time step, and the cf and fc stages pass only the outer
 iteration, the solution's Newton-Raphson flag, and the solution arrays.
 The interface models of the GWF-GWF exchanges do not advance in time, so
-they give the arguments at each cf. This is the first part of moving a
+they give the arguments at each cf. The handle reads STO's stage
+arguments from the memory store by the model's memory path (`<model>/STO`,
+`<model>/DIS`, the model's `ISS` and `IBOUND`, and `TDIS/DELT`); the STO
+object gives only whether an extension formulation is active and the
+default formulation's terms (`sto_object_args`). This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 

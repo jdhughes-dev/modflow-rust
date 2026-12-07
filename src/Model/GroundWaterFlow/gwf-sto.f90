@@ -50,14 +50,12 @@ module GwfStoModule
     type(c_ptr) :: oldsy
   end type StoArgsType
 
-  !> @brief Arguments of the STO stage of a GWF model run from Rust
-  type, bind(C) :: StoStageArgsType
-    type(StoArgsType) :: args
-    integer(c_int) :: iss !< steady-state flag
+  !> @brief What the STO object holds for its stage run from Rust
+  type, bind(C) :: StoObjectArgsType
     integer(c_int) :: ext !< 1 when an extension formulation is active
     type(c_ptr) :: terms !< diagonal terms of the default formulation
     type(c_ptr) :: nterm !< number of diagonal terms of each cell
-  end type StoStageArgsType
+  end type StoObjectArgsType
 
   interface
     subroutine gwf_sto_fc(args, hold, hnew, rhs, amat, nterm) &
@@ -142,7 +140,7 @@ module GwfStoModule
     procedure, private :: log_options
     procedure, private :: save_old_ss_sy
     procedure, private :: rs_args
-    procedure :: sto_stage_args
+    procedure :: sto_object_args
 
   end type
 
@@ -417,16 +415,17 @@ contains
     if (associated(this%oldsy)) args%oldsy = c_loc(this%oldsy)
   end function rs_args
 
-  !> @brief Arguments of the STO stage for Rust
+  !> @brief What the STO object holds for its stage run from Rust
+  !!
+  !! Rust reads the rest of the stage arguments from the memory store. The
+  !! Fortran runs the stage with an extension formulation.
   !<
-  function sto_stage_args(this) result(a)
+  function sto_object_args(this) result(a)
     class(GwfStoType) :: this !< GwfStoType object
-    type(StoStageArgsType) :: a
+    type(StoObjectArgsType) :: a
     ! -- local
     integer(I4B) :: iform
     !
-    a%args = this%rs_args()
-    a%iss = this%iss
     a%ext = 0
     do iform = 1, MAX_EXT_STO_FORMS
       if (this%sto_formulations(iform)%is_active) a%ext = 1
@@ -440,7 +439,7 @@ contains
     class default
       a%ext = 1
     end select
-  end function sto_stage_args
+  end function sto_object_args
 
   !> @brief Fill Newton-Raphson terms in A and right-hand side for the package
   !!

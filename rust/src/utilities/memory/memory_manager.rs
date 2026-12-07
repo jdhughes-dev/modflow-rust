@@ -109,6 +109,15 @@ impl MemoryStore {
             .copied()
     }
 
+    /// Address of the values of the variable with a path and name, or null
+    /// when there is none or its values were freed.
+    pub fn data_of(&mut self, path: &str, name: &str) -> *mut u8 {
+        match self.find(path, name) {
+            Some(id) => self.vars[id - 1].data(),
+            None => std::ptr::null_mut(),
+        }
+    }
+
     fn add(&mut self, var: Variable) -> usize {
         self.vars.push(var);
         let id = self.vars.len();

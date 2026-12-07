@@ -16,7 +16,7 @@ module GwfModule
                           BuyBndCfArgsType
   use GwfVscModule, only: GwfVscType
   use GwfHfbModule, only: GwfHfbType
-  use GwfStoModule, only: GwfStoType, StoStageArgsType
+  use GwfStoModule, only: GwfStoType, StoObjectArgsType
   use GwfCsubModule, only: GwfCsubType, CsubStageArgsType
   use GwfMvrModule, only: GwfMvrType
   use BudgetModule, only: BudgetType
@@ -26,7 +26,7 @@ module GwfModule
   use MatrixBaseModule
   use VectorBaseModule
   use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr, &
-                           c_associated
+                           c_associated, c_char, c_null_char
 
   implicit none
 
@@ -52,7 +52,8 @@ module GwfModule
     type(c_ptr) :: bnd_cf !< cf arguments of each boundary package
     type(c_ptr) :: buy_bnd !< BUY terms of each boundary package
     type(c_ptr) :: npf_cf, buy_cf !< NPF and BUY cf arguments
-    type(c_ptr) :: sto, csub, buy, npf, gnc !< fc stage arguments
+    type(c_ptr) :: sto !< what the STO object holds
+    type(c_ptr) :: csub, buy, npf, gnc !< fc stage arguments
   end type GwfModelArgsType
 
   !> @brief Solution arrays of a GWF model for the fc stages run from Rust
@@ -71,8 +72,9 @@ module GwfModule
                              STO_FN = 24, CSUB_FN = 25, BND_FN = 26
 
   interface
-    function gwf_rs_create() result(h) bind(C, name='gwf_rs_create')
-      import :: c_ptr
+    function gwf_rs_create(path) result(h) bind(C, name='gwf_rs_create')
+      import :: c_ptr, c_char
+      character(kind=c_char), dimension(*), intent(in) :: path
       type(c_ptr) :: h
     end function gwf_rs_create
     subroutine gwf_rs_free(h) bind(C, name='gwf_rs_free')
@@ -675,14 +677,15 @@ contains
     type(BuyBndCfArgsType), dimension(:), allocatable, target :: buy_bnd
     type(NpfCfArgsType), target :: npf_cf
     type(BuyCfArgsType), target :: buy_cf
-    type(StoStageArgsType), target :: sto
+    type(StoObjectArgsType), target :: sto
     type(CsubStageArgsType), target :: csub
     type(BuyStageArgsType), target :: buy
     type(NpfStageArgsType), target :: npf
     type(GncStageArgsType), target :: gnc
     integer(I4B) :: i, nbnd
     !
-    if (.not. c_associated(this%rs)) this%rs = gwf_rs_create()
+    if (.not. c_associated(this%rs)) &
+      this%rs = gwf_rs_create(trim(this%memoryPath)//c_null_char)
     call this%gwf_packages(a%p)
     nbnd = a%p%nbnd
     !
@@ -736,7 +739,7 @@ contains
     end if
     a%sto = c_null_ptr
     if (this%insto > 0) then
-      sto = this%sto%sto_stage_args()
+      sto = this%sto%sto_object_args()
       a%sto = c_loc(sto)
     end if
     a%csub = c_null_ptr

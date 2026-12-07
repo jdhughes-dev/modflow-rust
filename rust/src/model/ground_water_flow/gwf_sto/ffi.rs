@@ -10,6 +10,7 @@
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use super::Storage;
+use crate::utilities::memory::memory_manager::MemoryStore;
 
 /// Options and per-cell input, as the Fortran passes them.
 #[repr(C)]
@@ -225,4 +226,66 @@ pub unsafe fn run_stage(
         super::assemble(terms, nterm, ia, idxglo, amat);
     }
     true
+}
+
+/// What the Fortran STO object holds for its stage run from Rust: whether
+/// an extension formulation is active, or the default formulation is not
+/// used (the Fortran then runs the stage), and the default formulation's
+/// terms and their count.
+#[repr(C)]
+pub struct StoObjectArgs {
+    pub ext: i32,
+    pub terms: *mut [f64; 2],
+    pub nterm: *mut i32,
+}
+
+/// The value of the scalar variable `name` at `path`, or the default.
+unsafe fn scalar<T: Copy + Default>(store: &mut MemoryStore, path: &str, name: &str) -> T {
+    let p = store.data_of(path, name) as *const T;
+    if p.is_null() {
+        T::default()
+    } else {
+        unsafe { *p }
+    }
+}
+
+/// The STO stage arguments of the GWF model at memory path `model`, read
+/// from the memory store, with the arguments the Fortran STO object holds.
+///
+/// # Safety
+/// The variables of the model, its DIS and STO, and TDIS are allocated.
+pub unsafe fn stage_args_from_store(
+    store: &mut MemoryStore,
+    model: &str,
+    o: &StoObjectArgs,
+) -> StoStageArgs {
+    let sto = format!("{model}/STO");
+    let dis = format!("{model}/DIS");
+    unsafe {
+        StoStageArgs {
+            args: StorageArgs {
+                nodes: scalar(store, &dis, "NODES"),
+                delt: scalar(store, "TDIS", "DELT"),
+                satomega: scalar(store, &sto, "SATOMEGA"),
+                istor_coef: scalar(store, &sto, "ISTOR_COEF"),
+                iorig_ss: scalar(store, &sto, "IORIG_SS"),
+                iconf_ss: scalar(store, &sto, "ICONF_SS"),
+                integratechanges: scalar(store, &sto, "INTEGRATECHANGES"),
+                ibound: store.data_of(model, "IBOUND") as *const i32,
+                iformulation: store.data_of(&sto, "IFORM") as *const i32,
+                iconvert: store.data_of(&sto, "ICONVERT") as *const i32,
+                top: store.data_of(&dis, "TOP") as *const f64,
+                bot: store.data_of(&dis, "BOT") as *const f64,
+                area: store.data_of(&dis, "AREA") as *const f64,
+                ss: store.data_of(&sto, "SS") as *const f64,
+                sy: store.data_of(&sto, "SY") as *const f64,
+                oldss: store.data_of(&sto, "OLDSS") as *const f64,
+                oldsy: store.data_of(&sto, "OLDSY") as *const f64,
+            },
+            iss: scalar(store, model, "ISS"),
+            ext: o.ext,
+            terms: o.terms,
+            nterm: o.nterm,
+        }
+    }
 }
