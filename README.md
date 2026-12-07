@@ -422,7 +422,11 @@ they give the arguments at each cf. The handle reads STO's stage
 arguments from the memory store by the model's memory path (`<model>/STO`,
 `<model>/DIS`, the model's `ISS` and `IBOUND`, and `TDIS/DELT`); the STO
 object gives only whether an extension formulation is active and the
-default formulation's terms (`sto_object_args`). This is the first part of moving a
+default formulation's terms (`sto_object_args`). NPF's arguments come
+from the store the same way (`<model>/NPF` and the connections, whose
+memory path the handle is given because an interface model's connections
+belong to its grid connection), with the work arrays and connection normals of the
+default formulation (`npf_object_args`). This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 

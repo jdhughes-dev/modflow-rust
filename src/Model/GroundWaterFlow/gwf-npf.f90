@@ -36,7 +36,7 @@ module GwfNpfModule
   public :: GwfNpfType
   public :: npf_cr
   public :: NpfArgsType
-  public :: NpfStageArgsType
+  public :: NpfObjectArgsType
   public :: NpfCfArgsType
 
   !> @brief Problem that stopped the drying: code, cell, top, bottom, and
@@ -143,7 +143,7 @@ module GwfNpfModule
     procedure :: npf_cf
     procedure :: npf_initial_saturation
     procedure :: npf_fc
-    procedure :: npf_stage_args
+    procedure :: npf_object_args
     procedure :: npf_cf_args
     procedure :: npf_cf_msg
     procedure, private :: wd_storage
@@ -237,12 +237,12 @@ module GwfNpfModule
 
   !> @brief Cell geometry and saturation options passed to Rust
   !<
-  !> @brief Arguments of the NPF stage of a GWF model run from Rust
-  type, bind(C) :: NpfStageArgsType
-    type(NpfArgsType) :: args
+  !> @brief What the NPF object holds for its stage run from Rust
+  type, bind(C) :: NpfObjectArgsType
     integer(c_int) :: ext !< 1 when XT3D or an extension formulation is used
     type(c_ptr) :: cond, perched, term, upstream
-  end type NpfStageArgsType
+    type(c_ptr) :: normal_nm, normal_mn !< connection normals, or null
+  end type NpfObjectArgsType
 
   type, bind(C) :: CellArgsType
     integer(c_int) :: nodes
@@ -863,13 +863,14 @@ contains
 
   end subroutine npf_fc
 
-  !> @brief Arguments of the NPF stage for Rust
+  !> @brief What the NPF object holds for its stage run from Rust
   !!
-  !! The Fortran runs the stage with XT3D or an extension formulation.
+  !! Rust reads the rest of the stage arguments from the memory store. The
+  !! Fortran runs the stage with XT3D or an extension formulation.
   !<
-  function npf_stage_args(this) result(a)
+  function npf_object_args(this) result(a)
     class(GwfNpfType) :: this
-    type(NpfStageArgsType) :: a
+    type(NpfObjectArgsType) :: a
     ! -- local
     integer(I4B) :: iform
     !
@@ -878,6 +879,8 @@ contains
     a%perched = c_null_ptr
     a%term = c_null_ptr
     a%upstream = c_null_ptr
+    a%normal_nm = c_null_ptr
+    a%normal_mn = c_null_ptr
     if (this%ixt3d /= 0) a%ext = 1
     do iform = 1, MAX_EXT_FLOW_FORMS
       if (associated(this%flow_formulations(iform)%form)) a%ext = 1
@@ -886,15 +889,18 @@ contains
     select type (f => this%default_form)
     type is (DefaultFlowFormulationType)
       if (.not. allocated(f%cond)) call f%rs_setup()
-      a%args = f%rs_args()
       a%cond = c_loc(f%cond)
       a%perched = c_loc(f%perched)
       a%term = c_loc(f%term)
       a%upstream = c_loc(f%upstream)
+      if (associated(f%normal_nm)) then
+        a%normal_nm = c_loc(f%normal_nm)
+        a%normal_mn = c_loc(f%normal_mn)
+      end if
     class default
       a%ext = 1
     end select
-  end function npf_stage_args
+  end function npf_object_args
 
   !> @brief Arguments of the NPF cf stage for Rust
   !!

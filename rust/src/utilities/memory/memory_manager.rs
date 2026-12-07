@@ -118,6 +118,28 @@ impl MemoryStore {
         }
     }
 
+    /// Number of values of the variable with a path and name, or 0.
+    pub fn len_of(&self, path: &str, name: &str) -> usize {
+        match self.find(path, name) {
+            Some(id) => self.vars[id - 1].len(),
+            None => 0,
+        }
+    }
+
+    /// The value of the scalar variable with a path and name, or the
+    /// default when there is none.
+    ///
+    /// # Safety
+    /// The variable holds a value of type `T`.
+    pub unsafe fn scalar<T: Copy + Default>(&mut self, path: &str, name: &str) -> T {
+        let p = self.data_of(path, name) as *const T;
+        if p.is_null() {
+            T::default()
+        } else {
+            unsafe { *p }
+        }
+    }
+
     fn add(&mut self, var: Variable) -> usize {
         self.vars.push(var);
         let id = self.vars.len();

@@ -10,7 +10,7 @@ module GwfModule
   use BndModule, only: BndType, BndFcArgsType, BndCfArgsType, AddBndToList, &
                        GetBndFromList
   use GwfIcModule, only: GwfIcType
-  use GwfNpfModule, only: GwfNpfType, NpfStageArgsType, NpfCfArgsType
+  use GwfNpfModule, only: GwfNpfType, NpfObjectArgsType, NpfCfArgsType
   use Xt3dModule, only: Xt3dType
   use GwfBuyModule, only: GwfBuyType, BuyStageArgsType, BuyCfArgsType, &
                           BuyBndCfArgsType
@@ -52,8 +52,11 @@ module GwfModule
     type(c_ptr) :: bnd_cf !< cf arguments of each boundary package
     type(c_ptr) :: buy_bnd !< BUY terms of each boundary package
     type(c_ptr) :: npf_cf, buy_cf !< NPF and BUY cf arguments
+    ! -- in the order of GwfModelArgs (rust/src/model/ground_water_flow/gwf/ffi.rs)
     type(c_ptr) :: sto !< what the STO object holds
-    type(c_ptr) :: csub, buy, npf, gnc !< fc stage arguments
+    type(c_ptr) :: csub, buy !< fc stage arguments
+    type(c_ptr) :: npf !< what the NPF object holds
+    type(c_ptr) :: gnc !< fc stage arguments
   end type GwfModelArgsType
 
   !> @brief Solution arrays of a GWF model for the fc stages run from Rust
@@ -72,9 +75,10 @@ module GwfModule
                              STO_FN = 24, CSUB_FN = 25, BND_FN = 26
 
   interface
-    function gwf_rs_create(path) result(h) bind(C, name='gwf_rs_create')
+    function gwf_rs_create(path, con_path) result(h) &
+      bind(C, name='gwf_rs_create')
       import :: c_ptr, c_char
-      character(kind=c_char), dimension(*), intent(in) :: path
+      character(kind=c_char), dimension(*), intent(in) :: path, con_path
       type(c_ptr) :: h
     end function gwf_rs_create
     subroutine gwf_rs_free(h) bind(C, name='gwf_rs_free')
@@ -680,12 +684,13 @@ contains
     type(StoObjectArgsType), target :: sto
     type(CsubStageArgsType), target :: csub
     type(BuyStageArgsType), target :: buy
-    type(NpfStageArgsType), target :: npf
+    type(NpfObjectArgsType), target :: npf
     type(GncStageArgsType), target :: gnc
     integer(I4B) :: i, nbnd
     !
     if (.not. c_associated(this%rs)) &
-      this%rs = gwf_rs_create(trim(this%memoryPath)//c_null_char)
+      this%rs = gwf_rs_create(trim(this%memoryPath)//c_null_char, &
+                              trim(this%dis%con%memoryPath)//c_null_char)
     call this%gwf_packages(a%p)
     nbnd = a%p%nbnd
     !
@@ -709,7 +714,7 @@ contains
     if (this%innpf > 0) then
       npf_cf = this%npf%npf_cf_args(this%x)
       a%npf_cf = c_loc(npf_cf)
-      npf = this%npf%npf_stage_args()
+      npf = this%npf%npf_object_args()
       a%npf = c_loc(npf)
     end if
     !

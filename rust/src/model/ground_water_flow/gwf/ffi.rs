@@ -27,7 +27,8 @@ use crate::model::ground_water_flow::gwf_drn::ffi::{gwf_drn_cf, gwf_drn_fn};
 use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
 use crate::model::ground_water_flow::gwf_npf::ffi::{
-    NpfCf, NpfCfArgs, NpfStageArgs, run_cf_stage as run_npf_cf, run_stage as run_npf,
+    NpfCf, NpfCfArgs, NpfObjectArgs, NpfStageArgs, run_cf_stage as run_npf_cf,
+    run_stage as run_npf, stage_args_from_store as npf_from_store,
 };
 use crate::model::ground_water_flow::gwf_rch::ffi::gwf_rch_cf;
 use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
@@ -174,8 +175,9 @@ unsafe fn run_bnd_fn(
 /// The stage arguments of a GWF model: the packages in use and, for each
 /// stage Rust runs, its arguments (empty or none when the Fortran runs it).
 pub struct GwfModel {
-    /// memory path of the model
+    /// memory paths of the model and of its connections
     path: String,
+    con_path: String,
     p: GwfPackages,
     bnd_inewton: Vec<i32>,
     bnd_fc: Vec<BndFcArgs>,
@@ -195,7 +197,8 @@ pub struct GwfModel {
 /// each boundary package (`p.nbnd`), and the BUY terms of each boundary
 /// package, and the NPF and BUY cf, and CSUB, BUY, NPF, and GNC stage
 /// arguments, each null when the Fortran runs the stage. Rust reads the STO
-/// stage arguments from the memory store, with what the STO object holds.
+/// and NPF stage arguments from the memory store, with what the STO and NPF
+/// objects hold.
 #[repr(C)]
 pub struct GwfModelArgs {
     p: GwfPackages,
@@ -208,7 +211,7 @@ pub struct GwfModelArgs {
     sto: *const StoObjectArgs,
     csub: *const CsubStageArgs,
     buy: *const BuyStageArgs,
-    npf: *const NpfStageArgs,
+    npf: *const NpfObjectArgs,
     gnc: *const GncStageArgs,
 }
 
@@ -232,13 +235,21 @@ unsafe fn copy_one<T>(p: *const T) -> Option<T> {
     }
 }
 
-/// A new GWF model with no packages, with its memory path.
+/// A new GWF model with no packages, with the memory paths of the model
+/// and of its connections.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gwf_rs_create(path: *const c_char) -> *mut GwfModel {
-    let path = unsafe { CStr::from_ptr(path) }
-        .to_str()
-        .unwrap_or("")
-        .to_string();
+pub unsafe extern "C" fn gwf_rs_create(
+    path: *const c_char,
+    con_path: *const c_char,
+) -> *mut GwfModel {
+    let text = |p: *const c_char| {
+        unsafe { CStr::from_ptr(p) }
+            .to_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    let path = text(path);
+    let con_path = text(con_path);
     let p = GwfPackages {
         innpf: 0,
         inbuy: 0,
@@ -254,6 +265,7 @@ pub unsafe extern "C" fn gwf_rs_create(path: *const c_char) -> *mut GwfModel {
     };
     Box::into_raw(Box::new(GwfModel {
         path,
+        con_path,
         p,
         bnd_inewton: Vec::new(),
         bnd_fc: Vec::new(),
@@ -290,10 +302,12 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.npf_cf = copy_one(a.npf_cf);
         h.buy_cf = copy_one(a.buy_cf);
         let path = &h.path;
+        let con_path = &h.con_path;
         h.sto = copy_one(a.sto).map(|o| with_store(|store| sto_from_store(store, path, &o)));
         h.csub = copy_one(a.csub);
         h.buy = copy_one(a.buy);
-        h.npf = copy_one(a.npf);
+        h.npf =
+            copy_one(a.npf).map(|o| with_store(|store| npf_from_store(store, path, con_path, &o)));
         h.gnc = copy_one(a.gnc);
     }
 }
@@ -504,7 +518,7 @@ mod tests {
     #[test]
     fn stages_without_arguments_run_in_fortran() {
         unsafe {
-            let h = gwf_rs_create(c"GWF".as_ptr());
+            let h = gwf_rs_create(c"GWF".as_ptr(), c"GWF/CON".as_ptr());
             let mut p = std::ptr::read(&(*h).p);
             p.innpf = 1;
             p.insto = 1;

@@ -239,16 +239,6 @@ pub struct StoObjectArgs {
     pub nterm: *mut i32,
 }
 
-/// The value of the scalar variable `name` at `path`, or the default.
-unsafe fn scalar<T: Copy + Default>(store: &mut MemoryStore, path: &str, name: &str) -> T {
-    let p = store.data_of(path, name) as *const T;
-    if p.is_null() {
-        T::default()
-    } else {
-        unsafe { *p }
-    }
-}
-
 /// The STO stage arguments of the GWF model at memory path `model`, read
 /// from the memory store, with the arguments the Fortran STO object holds.
 ///
@@ -264,13 +254,13 @@ pub unsafe fn stage_args_from_store(
     unsafe {
         StoStageArgs {
             args: StorageArgs {
-                nodes: scalar(store, &dis, "NODES"),
-                delt: scalar(store, "TDIS", "DELT"),
-                satomega: scalar(store, &sto, "SATOMEGA"),
-                istor_coef: scalar(store, &sto, "ISTOR_COEF"),
-                iorig_ss: scalar(store, &sto, "IORIG_SS"),
-                iconf_ss: scalar(store, &sto, "ICONF_SS"),
-                integratechanges: scalar(store, &sto, "INTEGRATECHANGES"),
+                nodes: store.scalar(&dis, "NODES"),
+                delt: store.scalar("TDIS", "DELT"),
+                satomega: store.scalar(&sto, "SATOMEGA"),
+                istor_coef: store.scalar(&sto, "ISTOR_COEF"),
+                iorig_ss: store.scalar(&sto, "IORIG_SS"),
+                iconf_ss: store.scalar(&sto, "ICONF_SS"),
+                integratechanges: store.scalar(&sto, "INTEGRATECHANGES"),
                 ibound: store.data_of(model, "IBOUND") as *const i32,
                 iformulation: store.data_of(&sto, "IFORM") as *const i32,
                 iconvert: store.data_of(&sto, "ICONVERT") as *const i32,
@@ -282,7 +272,7 @@ pub unsafe fn stage_args_from_store(
                 oldss: store.data_of(&sto, "OLDSS") as *const f64,
                 oldsy: store.data_of(&sto, "OLDSY") as *const f64,
             },
-            iss: scalar(store, model, "ISS"),
+            iss: store.scalar(model, "ISS"),
             ext: o.ext,
             terms: o.terms,
             nterm: o.nterm,

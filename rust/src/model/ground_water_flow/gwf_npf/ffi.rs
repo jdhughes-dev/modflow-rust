@@ -15,6 +15,7 @@ use super::Npf;
 use super::saturation::{Cells, NurResult, nur};
 use super::spdis::{SpdisInput, calc_spdis};
 use super::wetdry::{WetDry, WetDryError};
+use crate::utilities::memory::memory_manager::MemoryStore;
 
 /// Options and arrays, as the Fortran passes them.
 #[repr(C)]
@@ -642,5 +643,117 @@ pub unsafe fn run_cf_stage(s: &NpfCfArgs, kiter: i32) -> NpfCf {
         } else {
             NpfCf::Done
         }
+    }
+}
+
+/// What the Fortran NPF object holds for its stage run from Rust: whether
+/// XT3D or an extension formulation is used (the Fortran then runs the
+/// stage), the default formulation's work arrays, and the connection
+/// normals it set up (null when not used).
+#[repr(C)]
+pub struct NpfObjectArgs {
+    pub ext: i32,
+    pub cond: *mut f64,
+    pub perched: *mut i32,
+    pub term: *mut f64,
+    pub upstream: *mut i32,
+    pub normal_nm: *const [f64; 3],
+    pub normal_mn: *const [f64; 3],
+}
+
+/// The NPF arguments of the GWF model at memory path `model`, with its
+/// connections at memory path `con`, read from the memory store, with the
+/// connection normals of the NPF object.
+///
+/// # Safety
+/// The variables of the model, its DIS, connections, and NPF are allocated.
+pub unsafe fn npf_args_from_store(
+    store: &mut MemoryStore,
+    model: &str,
+    con: &str,
+    o: &NpfObjectArgs,
+) -> NpfArgs {
+    let npf = format!("{model}/NPF");
+    let dis = format!("{model}/DIS");
+    unsafe {
+        let nodes: i32 = store.scalar(&dis, "NODES");
+        // an angle is used when it is given for every cell
+        let mut angle = |name: &str| {
+            if store.len_of(&npf, name) >= nodes.max(0) as usize {
+                store.data_of(&npf, name) as *const f64
+            } else {
+                std::ptr::null()
+            }
+        };
+        let angle1 = angle("ANGLE1");
+        let angle2 = angle("ANGLE2");
+        let angle3 = angle("ANGLE3");
+        // the mask is the connections when it is not allocated
+        let mut mask = store.data_of(con, "MASK") as *const i32;
+        if mask.is_null() {
+            mask = store.data_of(con, "JA") as *const i32;
+        }
+        NpfArgs {
+            nodes,
+            nja: store.scalar(con, "NJA"),
+            njas: store.scalar(con, "NJAS"),
+            inewton: store.scalar(&npf, "INEWTON"),
+            ivarcv: store.scalar(&npf, "IVARCV"),
+            idewatcv: store.scalar(&npf, "IDEWATCV"),
+            iperched: store.scalar(&npf, "IPERCHED"),
+            ihighcellsat: store.scalar(&npf, "IHIGHCELLSAT"),
+            icellavg: store.scalar(&npf, "ICELLAVG"),
+            iavgkeff: store.scalar(&npf, "IAVGKEFF"),
+            ik22: store.scalar(&npf, "IK22"),
+            iangle1: store.scalar(&npf, "IANGLE1"),
+            iangle2: store.scalar(&npf, "IANGLE2"),
+            iangle3: store.scalar(&npf, "IANGLE3"),
+            satomega: store.scalar(&npf, "SATOMEGA"),
+            ibound: store.data_of(model, "IBOUND") as *const i32,
+            icelltype: store.data_of(&npf, "ICELLTYPE") as *const i32,
+            k11: store.data_of(&npf, "K11") as *const f64,
+            k22: store.data_of(&npf, "K22") as *const f64,
+            k33: store.data_of(&npf, "K33") as *const f64,
+            angle1,
+            angle2,
+            angle3,
+            sat: store.data_of(&npf, "SAT") as *const f64,
+            top: store.data_of(&dis, "TOP") as *const f64,
+            bot: store.data_of(&dis, "BOT") as *const f64,
+            ia: store.data_of(con, "IA") as *const i32,
+            ja: store.data_of(con, "JA") as *const i32,
+            jas: store.data_of(con, "JAS") as *const i32,
+            isym: store.data_of(con, "ISYM") as *const i32,
+            mask,
+            iformulation: store.data_of(&npf, "IFORM") as *const i32,
+            ihc: store.data_of(con, "IHC") as *const i32,
+            condsat: store.data_of(&npf, "CONDSAT") as *const f64,
+            cl1: store.data_of(con, "CL1") as *const f64,
+            cl2: store.data_of(con, "CL2") as *const f64,
+            hwva: store.data_of(con, "HWVA") as *const f64,
+            normal_nm: o.normal_nm,
+            normal_mn: o.normal_mn,
+        }
+    }
+}
+
+/// The NPF stage arguments of the GWF model at memory path `model`, with
+/// its connections at memory path `con`.
+///
+/// # Safety
+/// As for [`npf_args_from_store`].
+pub unsafe fn stage_args_from_store(
+    store: &mut MemoryStore,
+    model: &str,
+    con: &str,
+    o: &NpfObjectArgs,
+) -> NpfStageArgs {
+    NpfStageArgs {
+        args: unsafe { npf_args_from_store(store, model, con, o) },
+        ext: o.ext,
+        cond: o.cond,
+        perched: o.perched,
+        term: o.term,
+        upstream: o.upstream,
     }
 }
