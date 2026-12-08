@@ -16,6 +16,7 @@ use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
 use crate::utilities::constants::DZERO;
 use crate::utilities::matrix::matrix_base::add_at;
+use crate::utilities::memory::memory_manager::MemoryStore;
 
 #[repr(C)]
 pub struct GncArgs {
@@ -249,4 +250,102 @@ pub unsafe fn run_stage(s: &GncStageArgs, newton: bool, amat: &mut [f64]) -> boo
         add_at(values(a.addpos, n), values(a.addval, n), amat);
     }
     true
+}
+
+/// What the Fortran GNC object of a GWF model holds for its stage run from
+/// Rust: the buffers of the matrix additions.
+#[repr(C)]
+pub struct GncObjectArgs {
+    pub addpos: *mut i32,
+    pub addval: *mut f64,
+}
+
+/// The GNC stage arguments of the GWF model at memory path `model`, with
+/// its connections at memory path `con`, read from the memory store, with
+/// the addition buffers of the GNC object (gnc_args, gnc_stage_args).
+///
+/// # Safety
+/// The variables of the model, its DIS, connections, NPF, and GNC are
+/// allocated.
+pub unsafe fn stage_args_from_store(
+    store: &mut MemoryStore,
+    model: &str,
+    con: &str,
+    o: &GncObjectArgs,
+) -> GncStageArgs {
+    let gnc = format!("{model}/GNC");
+    let dis = format!("{model}/DIS");
+    let npf = format!("{model}/NPF");
+    unsafe {
+        let implicit = store.scalar::<i32>(&gnc, "IMPLICIT") != 0;
+        let smgnc = store.scalar::<i32>(&gnc, "SMGNC") != 0;
+        let nodes: i32 = store.scalar(&dis, "NODES");
+        let jpos = |store: &mut MemoryStore, name: &str| {
+            if implicit {
+                store.data_of(&gnc, name) as *const i32
+            } else {
+                std::ptr::null()
+            }
+        };
+        let ibound = store.data_of(model, "IBOUND") as *const i32;
+        let x = store.data_of(model, "X") as *const f64;
+        let top = store.data_of(&dis, "TOP") as *const f64;
+        let bot = store.data_of(&dis, "BOT") as *const f64;
+        let rhs = store.data_of(model, "RHS") as *mut f64;
+        let fc = GncArgs {
+            nexg: store.scalar(&gnc, "NEXG"),
+            numjs: store.scalar(&gnc, "NUMJS"),
+            implicit: implicit as i32,
+            nodem1: store.data_of(&gnc, "NODEM1") as *const i32,
+            nodem2: store.data_of(&gnc, "NODEM2") as *const i32,
+            nodesj: store.data_of(&gnc, "NODESJ") as *const i32,
+            alphasj: store.data_of(&gnc, "ALPHASJ") as *const f64,
+            cond: store.data_of(&gnc, "COND") as *const f64,
+            idxglo: store.data_of(&gnc, "IDXGLO") as *const i32,
+            idxsymglo: store.data_of(&gnc, "IDXSYMGLO") as *const i32,
+            idiagn: store.data_of(&gnc, "IDIAGN") as *const i32,
+            idiagm: store.data_of(&gnc, "IDIAGM") as *const i32,
+            jposinrown: jpos(store, "JPOSINROWN"),
+            jposinrowm: jpos(store, "JPOSINROWM"),
+            nodes1: nodes,
+            ibound1: ibound,
+            x1: x,
+            top1: top,
+            bot1: bot,
+            icelltype1: std::ptr::null(),
+            rhs1: rhs,
+            nodes2: nodes,
+            ibound2: ibound,
+            x2: x,
+            top2: top,
+            bot2: bot,
+            icelltype2: std::ptr::null(),
+            // the two models are one
+            rhs2: std::ptr::null_mut(),
+            nja: store.scalar(con, "NJA"),
+            njas: store.scalar(con, "NJAS"),
+            ia: store.data_of(con, "IA") as *const i32,
+            ja: store.data_of(con, "JA") as *const i32,
+            jas: store.data_of(con, "JAS") as *const i32,
+            isym: store.data_of(con, "ISYM") as *const i32,
+            ihc: store.data_of(con, "IHC") as *const i32,
+            addpos: o.addpos,
+            addval: o.addval,
+        };
+        // the Newton-Raphson terms use the cell types of the model
+        let icelltype = store.data_of(&npf, "ICELLTYPE") as *const i32;
+        let fn_ = GncArgs {
+            icelltype1: icelltype,
+            icelltype2: icelltype,
+            ..std::ptr::read(&fc)
+        };
+        GncStageArgs {
+            fc,
+            fn_,
+            smgnc: smgnc as i32,
+            ncondsat: store.len_of(&npf, "CONDSAT") as i32,
+            condsat: store.data_of(&npf, "CONDSAT") as *const f64,
+            ivarcv: store.scalar(&npf, "IVARCV"),
+        }
+    }
 }

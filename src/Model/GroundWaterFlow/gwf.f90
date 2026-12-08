@@ -21,7 +21,7 @@ module GwfModule
   use GwfMvrModule, only: GwfMvrType
   use BudgetModule, only: BudgetType
   use GwfOcModule, only: GwfOcType
-  use GhostNodeModule, only: GhostNodeType, gnc_cr, GncStageArgsType
+  use GhostNodeModule, only: GhostNodeType, gnc_cr, GncObjectArgsType
   use GwfObsModule, only: GwfObsType, gwf_obs_cr
   use MatrixBaseModule
   use VectorBaseModule
@@ -57,7 +57,7 @@ module GwfModule
     type(c_ptr) :: csub !< fc stage arguments
     type(c_ptr) :: buy !< what the BUY object holds
     type(c_ptr) :: npf !< what the NPF object holds
-    type(c_ptr) :: gnc !< fc stage arguments
+    type(c_ptr) :: gnc !< what the GNC object holds
   end type GwfModelArgsType
 
   !> @brief Solution arrays of a GWF model for the fc stages run from Rust
@@ -685,7 +685,7 @@ contains
     type(CsubStageArgsType), target :: csub
     type(BuyObjectArgsType), target :: buy
     type(NpfObjectArgsType), target :: npf
-    type(GncStageArgsType), target :: gnc
+    type(GncObjectArgsType), target :: gnc
     integer(I4B) :: i, nbnd
     !
     if (.not. c_associated(this%rs)) &
@@ -735,8 +735,7 @@ contains
     ! -- GNC, STO, and CSUB
     a%gnc = c_null_ptr
     if (this%ingnc > 0) then
-      gnc = this%gnc%gnc_stage_args(this%npf%condsat, this%npf%ivarcv, &
-                                    this%npf%icelltype)
+      gnc = this%gnc%gnc_object_args()
       a%gnc = c_loc(gnc)
     end if
     a%sto = c_null_ptr

@@ -17,7 +17,9 @@ use super::{
     GNC_FC, GNC_FN, GwfPackages, NPF_CF, NPF_CF_MSG, NPF_FC, NPF_FN, STO_FC, STO_FN, Stage,
     cf_stages, fc_stages, next_stage,
 };
-use crate::exchange::ghost_node::ffi::{GncStageArgs, run_stage as run_gnc};
+use crate::exchange::ghost_node::ffi::{
+    GncObjectArgs, GncStageArgs, run_stage as run_gnc, stage_args_from_store as gnc_from_store,
+};
 use crate::model::ground_water_flow::gwf_buy::ffi::{
     BuyBndCfArgs, BuyCfArgs, BuyObjectArgs, BuyStageArgs, cf_args_from_store as buy_cf_from_store,
     run_bnd_cf_stage as run_buy_bnd_cf, run_cf_stage as run_buy_cf, run_stage as run_buy,
@@ -196,10 +198,9 @@ pub struct GwfModel {
 /// The stage arguments of a GWF model as the Fortran gives them: the
 /// packages in use, the Newton-Raphson flag and the fc and cf arguments of
 /// each boundary package (`p.nbnd`), and the BUY terms of each boundary
-/// package, and the NPF cf, and CSUB and GNC stage arguments, each null
-/// when the Fortran runs the stage. Rust reads the STO, NPF, and BUY stage
-/// arguments from the memory store, with what the STO, NPF, and BUY
-/// objects hold.
+/// package, and the NPF cf and CSUB stage arguments, each null when the
+/// Fortran runs the stage. Rust reads the STO, NPF, BUY, and GNC stage
+/// arguments from the memory store, with what their objects hold.
 #[repr(C)]
 pub struct GwfModelArgs {
     p: GwfPackages,
@@ -212,7 +213,7 @@ pub struct GwfModelArgs {
     csub: *const CsubStageArgs,
     buy: *const BuyObjectArgs,
     npf: *const NpfObjectArgs,
-    gnc: *const GncStageArgs,
+    gnc: *const GncObjectArgs,
 }
 
 /// A copy of the `n` values at `p`, or none when `p` is null.
@@ -313,7 +314,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         };
         h.npf =
             copy_one(a.npf).map(|o| with_store(|store| npf_from_store(store, path, con_path, &o)));
-        h.gnc = copy_one(a.gnc);
+        h.gnc =
+            copy_one(a.gnc).map(|o| with_store(|store| gnc_from_store(store, path, con_path, &o)));
     }
 }
 
