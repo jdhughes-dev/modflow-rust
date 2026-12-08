@@ -20,8 +20,7 @@ module GwfBuyModule
 
   private
   public :: GwfBuyType
-  public :: BuyStageArgsType
-  public :: BuyCfArgsType
+  public :: BuyObjectArgsType
   public :: BuyBndCfArgsType
   public :: buy_cr
 
@@ -64,8 +63,7 @@ module GwfBuyModule
     procedure :: buy_cf
     procedure :: buy_cf_bnd
     procedure :: buy_fc
-    procedure :: buy_stage_args
-    procedure :: buy_cf_args
+    procedure :: buy_object_args
     procedure :: buy_bnd_cf_args
     procedure, private :: bnd_locs
     procedure :: buy_fn
@@ -88,23 +86,12 @@ module GwfBuyModule
     procedure :: set_concentration_pointer
   end type GwfBuyType
 
+  !> @brief What the BUY object holds for its stages run from Rust
+  type, bind(C) :: BuyObjectArgsType
+    type(c_ptr) :: normal_nm, normal_mn !< connection normals, or null
+  end type BuyObjectArgsType
+
   !> @brief Boundaries of a package passed to the Rust density kernels
-  !> @brief Arguments of the BUY stage of a GWF model run from Rust
-  type, bind(C) :: BuyStageArgsType
-    type(NpfArgsType) :: npf
-    integer(c_int) :: iform, ireadelev
-    real(c_double) :: denseref
-    type(c_ptr) :: dense, elev
-    integer(c_int) :: npf_inewton
-  end type BuyStageArgsType
-
-  !> @brief Arguments of the BUY cf stage run from Rust
-  type, bind(C) :: BuyCfArgsType
-    integer(c_int) :: run !< 1 to recalculate the cell elevations
-    integer(c_int) :: nodes
-    type(c_ptr) :: top, bot, sat, elev
-  end type BuyCfArgsType
-
   type, bind(C) :: BuyBndArgsType
     integer(c_int) :: nodes, nbound, naux, nrhospecies, locdense, locelev
     real(c_double) :: denseref
@@ -652,37 +639,20 @@ contains
     call this%add_terms(0, matrix_sln, idxglo, rhs, hnew)
   end subroutine buy_fc
 
-  !> @brief Arguments of the BUY stage for Rust
+  !> @brief What the BUY object holds for its stages run from Rust
+  !!
+  !! Rust reads the rest of the stage arguments from the memory store.
   !<
-  function buy_stage_args(this) result(a)
+  function buy_object_args(this) result(a)
     class(GwfBuyType) :: this
-    type(BuyStageArgsType) :: a
+    type(BuyObjectArgsType) :: a
+    ! -- local
+    type(NpfArgsType) :: npf
     !
-    a%npf = this%npf_args()
-    a%iform = this%iform
-    a%ireadelev = this%ireadelev
-    a%denseref = this%denseref
-    a%dense = c_loc(this%dense)
-    a%elev = c_loc(this%elev)
-    a%npf_inewton = this%npf%inewton
-  end function buy_stage_args
-
-  !> @brief Arguments of the BUY cf stage for Rust
-  !<
-  function buy_cf_args(this) result(a)
-    class(GwfBuyType) :: this
-    type(BuyCfArgsType) :: a
-    !
-    a%run = 0
-    if (this%ireadelev == 0) then
-      if (this%iform == 1 .or. this%iform == 2) a%run = 1
-    end if
-    a%nodes = this%dis%nodes
-    a%top = c_loc(this%dis%top)
-    a%bot = c_loc(this%dis%bot)
-    a%sat = c_loc(this%npf%sat)
-    a%elev = c_loc(this%elev)
-  end function buy_cf_args
+    npf = this%npf_args()
+    a%normal_nm = npf%normal_nm
+    a%normal_mn = npf%normal_mn
+  end function buy_object_args
 
   !> @brief Fill Newton terms
   !!

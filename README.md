@@ -426,7 +426,9 @@ default formulation's terms (`sto_object_args`). NPF's arguments come
 from the store the same way (`<model>/NPF` and the connections, whose
 memory path the handle is given because an interface model's connections
 belong to its grid connection), with the work arrays and connection normals of the
-default formulation (`npf_object_args`). This is the first part of moving a
+default formulation (`npf_object_args`). So do BUY's (`<model>/BUY`,
+with the connection normals BUY sets up, `buy_object_args`), and its cf
+stage reads only the store. This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 

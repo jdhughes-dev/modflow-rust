@@ -13,9 +13,12 @@
 #![allow(clippy::too_many_arguments)]
 
 use super::{Bounds, Buy, Eos, MatrixAdd, add_species, calcelev, cf_adv, cf_drn, cf_ghb, cf_riv};
-use crate::model::ground_water_flow::gwf_npf::ffi::{NpfArgs, npf};
+use crate::model::ground_water_flow::gwf_npf::ffi::{
+    NpfArgs, NpfObjectArgs, npf, npf_args_from_store,
+};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
+use crate::utilities::memory::memory_manager::MemoryStore;
 
 /// Add one species' change in density to the density of each cell.
 #[unsafe(no_mangle)]
@@ -400,6 +403,73 @@ pub unsafe fn run_bnd_cf_stage(b: &BuyBndCfArgs, hnew: *const f64) {
             BND_ADV => buy_rs_cf_adv(a, b.denseterms),
             BND_NONE => {}
             _ => {}
+        }
+    }
+}
+
+/// What the Fortran BUY object holds for its stages run from Rust: the
+/// connection normals it set up (null when not used).
+#[repr(C)]
+pub struct BuyObjectArgs {
+    pub normal_nm: *const [f64; 3],
+    pub normal_mn: *const [f64; 3],
+}
+
+/// The BUY stage arguments of the GWF model at memory path `model`, with
+/// its connections at memory path `con`, read from the memory store, with
+/// the connection normals of the BUY object.
+///
+/// # Safety
+/// The variables of the model, its DIS, connections, NPF, and BUY are
+/// allocated.
+pub unsafe fn stage_args_from_store(
+    store: &mut MemoryStore,
+    model: &str,
+    con: &str,
+    o: &BuyObjectArgs,
+) -> BuyStageArgs {
+    let buy = format!("{model}/BUY");
+    let npf_o = NpfObjectArgs {
+        ext: 0,
+        cond: std::ptr::null_mut(),
+        perched: std::ptr::null_mut(),
+        term: std::ptr::null_mut(),
+        upstream: std::ptr::null_mut(),
+        normal_nm: o.normal_nm,
+        normal_mn: o.normal_mn,
+    };
+    unsafe {
+        BuyStageArgs {
+            npf: npf_args_from_store(store, model, con, &npf_o),
+            iform: store.scalar(&buy, "IFORM"),
+            ireadelev: store.scalar(&buy, "IREADELEV"),
+            denseref: store.scalar(&buy, "DENSEREF"),
+            dense: store.data_of(&buy, "DENSE") as *const f64,
+            elev: store.data_of(&buy, "ELEV") as *const f64,
+            npf_inewton: store.scalar(&format!("{model}/NPF"), "INEWTON"),
+        }
+    }
+}
+
+/// The BUY cf stage arguments of the GWF model at memory path `model`,
+/// read from the memory store: the cell elevations are recalculated when
+/// they were not read and the formulation uses them (buy_cf).
+///
+/// # Safety
+/// The variables of the model, its DIS, NPF, and BUY are allocated.
+pub unsafe fn cf_args_from_store(store: &mut MemoryStore, model: &str) -> BuyCfArgs {
+    let buy = format!("{model}/BUY");
+    let dis = format!("{model}/DIS");
+    unsafe {
+        let iform: i32 = store.scalar(&buy, "IFORM");
+        let ireadelev: i32 = store.scalar(&buy, "IREADELEV");
+        BuyCfArgs {
+            run: (ireadelev == 0 && (iform == 1 || iform == 2)) as i32,
+            nodes: store.scalar(&dis, "NODES"),
+            top: store.data_of(&dis, "TOP") as *const f64,
+            bot: store.data_of(&dis, "BOT") as *const f64,
+            sat: store.data_of(&format!("{model}/NPF"), "SAT") as *const f64,
+            elev: store.data_of(&buy, "ELEV") as *mut f64,
         }
     }
 }

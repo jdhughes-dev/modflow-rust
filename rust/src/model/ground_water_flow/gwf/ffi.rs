@@ -19,8 +19,9 @@ use super::{
 };
 use crate::exchange::ghost_node::ffi::{GncStageArgs, run_stage as run_gnc};
 use crate::model::ground_water_flow::gwf_buy::ffi::{
-    BuyBndCfArgs, BuyCfArgs, BuyStageArgs, run_bnd_cf_stage as run_buy_bnd_cf,
-    run_cf_stage as run_buy_cf, run_stage as run_buy,
+    BuyBndCfArgs, BuyCfArgs, BuyObjectArgs, BuyStageArgs, cf_args_from_store as buy_cf_from_store,
+    run_bnd_cf_stage as run_buy_bnd_cf, run_cf_stage as run_buy_cf, run_stage as run_buy,
+    stage_args_from_store as buy_from_store,
 };
 use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
 use crate::model::ground_water_flow::gwf_drn::ffi::{gwf_drn_cf, gwf_drn_fn};
@@ -195,9 +196,9 @@ pub struct GwfModel {
 /// The stage arguments of a GWF model as the Fortran gives them: the
 /// packages in use, the Newton-Raphson flag and the fc and cf arguments of
 /// each boundary package (`p.nbnd`), and the BUY terms of each boundary
-/// package, and the NPF and BUY cf, and CSUB, BUY, NPF, and GNC stage
-/// arguments, each null when the Fortran runs the stage. Rust reads the STO
-/// and NPF stage arguments from the memory store, with what the STO and NPF
+/// package, and the NPF cf, and CSUB and GNC stage arguments, each null
+/// when the Fortran runs the stage. Rust reads the STO, NPF, and BUY stage
+/// arguments from the memory store, with what the STO, NPF, and BUY
 /// objects hold.
 #[repr(C)]
 pub struct GwfModelArgs {
@@ -207,10 +208,9 @@ pub struct GwfModelArgs {
     bnd_cf: *const BndCfArgs,
     buy_bnd: *const BuyBndCfArgs,
     npf_cf: *const NpfCfArgs,
-    buy_cf: *const BuyCfArgs,
     sto: *const StoObjectArgs,
     csub: *const CsubStageArgs,
-    buy: *const BuyStageArgs,
+    buy: *const BuyObjectArgs,
     npf: *const NpfObjectArgs,
     gnc: *const GncStageArgs,
 }
@@ -300,12 +300,17 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.bnd_cf = copy_all(a.bnd_cf, nbnd);
         h.buy_bnd = copy_all(a.buy_bnd, nbnd);
         h.npf_cf = copy_one(a.npf_cf);
-        h.buy_cf = copy_one(a.buy_cf);
         let path = &h.path;
         let con_path = &h.con_path;
         h.sto = copy_one(a.sto).map(|o| with_store(|store| sto_from_store(store, path, &o)));
         h.csub = copy_one(a.csub);
-        h.buy = copy_one(a.buy);
+        h.buy =
+            copy_one(a.buy).map(|o| with_store(|store| buy_from_store(store, path, con_path, &o)));
+        h.buy_cf = if h.p.inbuy > 0 {
+            Some(with_store(|store| buy_cf_from_store(store, path)))
+        } else {
+            None
+        };
         h.npf =
             copy_one(a.npf).map(|o| with_store(|store| npf_from_store(store, path, con_path, &o)));
         h.gnc = copy_one(a.gnc);
@@ -531,7 +536,6 @@ mod tests {
                 bnd_cf: std::ptr::null(),
                 buy_bnd: std::ptr::null(),
                 npf_cf: std::ptr::null(),
-                buy_cf: std::ptr::null(),
                 sto: std::ptr::null(),
                 csub: std::ptr::null(),
                 buy: std::ptr::null(),

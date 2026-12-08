@@ -12,7 +12,7 @@ module GwfModule
   use GwfIcModule, only: GwfIcType
   use GwfNpfModule, only: GwfNpfType, NpfObjectArgsType, NpfCfArgsType
   use Xt3dModule, only: Xt3dType
-  use GwfBuyModule, only: GwfBuyType, BuyStageArgsType, BuyCfArgsType, &
+  use GwfBuyModule, only: GwfBuyType, BuyObjectArgsType, &
                           BuyBndCfArgsType
   use GwfVscModule, only: GwfVscType
   use GwfHfbModule, only: GwfHfbType
@@ -46,15 +46,16 @@ module GwfModule
   !> @brief Stage arguments of a GWF model for Rust; each is null when the
   !! Fortran runs the stage
   type, bind(C) :: GwfModelArgsType
+    ! -- in the order of GwfModelArgs (rust/src/model/ground_water_flow/gwf/ffi.rs)
     type(GwfPackagesType) :: p
     type(c_ptr) :: bnd_inewton !< Newton-Raphson flag of each boundary package
     type(c_ptr) :: bnd_fc !< fc arguments of each boundary package
     type(c_ptr) :: bnd_cf !< cf arguments of each boundary package
     type(c_ptr) :: buy_bnd !< BUY terms of each boundary package
-    type(c_ptr) :: npf_cf, buy_cf !< NPF and BUY cf arguments
-    ! -- in the order of GwfModelArgs (rust/src/model/ground_water_flow/gwf/ffi.rs)
+    type(c_ptr) :: npf_cf !< NPF cf arguments
     type(c_ptr) :: sto !< what the STO object holds
-    type(c_ptr) :: csub, buy !< fc stage arguments
+    type(c_ptr) :: csub !< fc stage arguments
+    type(c_ptr) :: buy !< what the BUY object holds
     type(c_ptr) :: npf !< what the NPF object holds
     type(c_ptr) :: gnc !< fc stage arguments
   end type GwfModelArgsType
@@ -680,10 +681,9 @@ contains
     type(BndCfArgsType), dimension(:), allocatable, target :: bnd_cf
     type(BuyBndCfArgsType), dimension(:), allocatable, target :: buy_bnd
     type(NpfCfArgsType), target :: npf_cf
-    type(BuyCfArgsType), target :: buy_cf
     type(StoObjectArgsType), target :: sto
     type(CsubStageArgsType), target :: csub
-    type(BuyStageArgsType), target :: buy
+    type(BuyObjectArgsType), target :: buy
     type(NpfObjectArgsType), target :: npf
     type(GncStageArgsType), target :: gnc
     integer(I4B) :: i, nbnd
@@ -719,19 +719,16 @@ contains
     end if
     !
     ! -- BUY
-    a%buy_cf = c_null_ptr
     a%buy_bnd = c_null_ptr
     a%buy = c_null_ptr
     if (this%inbuy > 0) then
-      buy_cf = this%buy%buy_cf_args()
-      a%buy_cf = c_loc(buy_cf)
       allocate (buy_bnd(max(nbnd, 1)))
       do i = 1, nbnd
         packobj => GetBndFromList(this%bndlist, i)
         buy_bnd(i) = this%buy%buy_bnd_cf_args(packobj, i, nbnd)
       end do
       a%buy_bnd = c_loc(buy_bnd)
-      buy = this%buy%buy_stage_args()
+      buy = this%buy%buy_object_args()
       a%buy = c_loc(buy)
     end if
     !
