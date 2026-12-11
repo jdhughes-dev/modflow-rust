@@ -433,6 +433,16 @@ addition buffers of the GNC object, `gnc_object_args`). This is the first part o
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 
+Packages in Rust: the boundary packages' arrays can point at arrays owned
+elsewhere (the input context's AUXVAR, a node list handed in), so their
+stage arguments stay with the Fortran objects until each package's read
+and prepare moves to Rust. GHB is the first. At each stress period,
+`ghb_rs_rp` reads the number of boundaries and their cell ids, or the
+user node numbers of a grid-array input, from the package's input context
+in the store, and fills the node list (`boundary_package_ext.rs`), and
+`ghb_rs_ck` checks the heads and conductances. Each gives the Fortran a
+status for each boundary, and the Fortran writes the same error messages.
+
 Discretization: `dis.rs`, `disv.rs`, and `disu.rs` (in
 `rust/src/model/discretization/`) fill the reduced and user node numbers
 from IDOMAIN and the top, bottom, area, and center of each cell, and

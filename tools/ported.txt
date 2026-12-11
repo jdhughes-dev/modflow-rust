@@ -61,6 +61,7 @@ src/Model/GroundWaterTransport/gwt-sft.f90                                dcf2cf
 src/Model/GroundWaterTransport/gwt-src.f90                                8099c733c40f535e71b2f6172840fe43a5345583  src/Model/GroundWaterTransport/gwt-src.f90
 src/Model/GroundWaterTransport/gwt-uzt.f90                                a0dbb020bac978ccd38dd52dd6384ee489baf5aa  src/Model/GroundWaterTransport/gwt-uzt.f90
 src/Model/ModelUtilities/BoundaryPackage.f90                              d0b1a15c8a7e3d63266940b2ed512615204ce4c5  src/Model/ModelUtilities/BoundaryPackage.f90
+src/Model/ModelUtilities/BoundaryPackageExt.f90                           1aa6dd811fc99d9f6d636fccc2c712b43685d37c  rust/src/model/model_utilities/boundary_package_ext.rs
 src/Model/ModelUtilities/Connections.f90                                  e2bb27552480a079a90d9ff1f42310457dc891cb  src/Model/ModelUtilities/Connections.f90
 src/Model/ModelUtilities/DiscretizationBase.f90                           6d6e82edddccad0471e6a88744d2f1295c510e94  src/Model/ModelUtilities/DiscretizationBase.f90
 src/Model/ModelUtilities/DisvGeom.f90                                     619e6676d9a9cef33bdeca11ad6fbf4c93f9a17f  rust/src/model/model_utilities/disv_geom.rs

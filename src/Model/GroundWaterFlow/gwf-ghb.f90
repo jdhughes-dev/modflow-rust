@@ -9,7 +9,8 @@ module ghbmodule
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
-  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr, &
+                           c_char, c_null_char
   !
   implicit none
   !
@@ -28,7 +29,27 @@ module ghbmodule
       real(c_double), dimension(*), intent(in) :: cond, bhead
       real(c_double), dimension(*), intent(inout) :: hcof, rhs
     end subroutine gwf_ghb_cf
+    function ghb_rs_rp(dis, pkg, input, readarraygrid, nodeu, status) &
+      result(r) bind(C, name='ghb_rs_rp')
+      import :: c_char, c_int
+      character(kind=c_char), dimension(*), intent(in) :: dis, pkg, input
+      integer(c_int), value :: readarraygrid
+      integer(c_int), dimension(*), intent(inout) :: nodeu, status
+      integer(c_int) :: r
+    end function ghb_rs_rp
+    subroutine ghb_rs_ck(dis, ict, pkg, input, flags) &
+      bind(C, name='ghb_rs_ck')
+      import :: c_char, c_int
+      character(kind=c_char), dimension(*), intent(in) :: dis, ict, pkg, input
+      integer(c_int), dimension(*), intent(inout) :: flags
+    end subroutine ghb_rs_ck
   end interface
+  !
+  integer(I4B), parameter :: CELL_INVALID = 1 !< cell id not in the grid
+  integer(I4B), parameter :: CELL_INACTIVE = 2 !< cell outside the active domain
+  integer(I4B), parameter :: CK_HEAD = 1 !< head below a convertible cell bottom
+  integer(I4B), parameter :: CK_MULT = 2 !< negative conductance multiplier
+  integer(I4B), parameter :: CK_COND = 4 !< negative conductance
   !
   type, extends(BndExtType) :: GhbType
     real(DP), dimension(:), pointer, contiguous :: bhead => null() !< GHB boundary head
@@ -176,17 +197,64 @@ contains
   end subroutine ghb_allocate_arrays
 
   !> @brief Read and prepare
+  !!
+  !! Rust reads the number of boundaries and their node list for the stress
+  !! period from the memory store.
   !<
   subroutine ghb_rp(this)
     ! -- modules
+    use ConstantsModule, only: LINELENGTH
     use TdisModule, only: kper
     ! -- dummy
     class(GhbType), intent(inout) :: this
+    ! -- local
+    integer(I4B), dimension(:), allocatable :: nodeu
+    integer(I4B), dimension(:), allocatable :: status
+    integer(I4B) :: n
+    integer(I4B) :: iread
+    integer(I4B) :: igrid
+    character(len=LINELENGTH) :: nodestr
     !
     if (this%iper /= kper) return
     !
-    ! -- Call the parent class read and prepare
-    call this%BndExtType%bnd_rp()
+    if (this%readasarrays) then
+      call this%BndExtType%bnd_rp()
+    else
+      allocate (nodeu(max(this%maxbound, 1)))
+      allocate (status(max(this%maxbound, 1)))
+      igrid = 0
+      if (this%readarraygrid) igrid = 1
+      iread = ghb_rs_rp(trim(this%dis%memoryPath)//c_null_char, &
+                        trim(this%memoryPath)//c_null_char, &
+                        trim(this%input_mempath)//c_null_char, igrid, &
+                        nodeu, status)
+      !
+      ! -- report the boundaries without a cell
+      do n = 1, this%nbound
+        if (status(n) == CELL_INVALID) then
+          call this%check_cellid(n, this%cellid(:, n), this%dis%mshape, &
+                                 this%dis%ndim)
+        else if (status(n) == CELL_INACTIVE) then
+          call this%dis%nodeu_to_string(nodeu(n), nodestr)
+          write (errmsg, *) &
+            ' Cell is outside active grid domain: '// &
+            trim(adjustl(nodestr))
+          call store_error(errmsg)
+        end if
+      end do
+      if (count_errors() > 0) then
+        write (errmsg, *) count_errors(), ' errors encountered.'
+        call store_error(errmsg)
+        call store_error_filename(this%input_fname)
+      end if
+      !
+      ! -- boundary names
+      if (.not. this%readarraygrid .and. this%inamedbound /= 0) then
+        do n = 1, size(this%boundname_cst)
+          this%boundname(n) = this%boundname_cst(n)
+        end do
+      end if
+    end if
     !
     ! -- store user cond
     if (this%ivsc == 1) then
@@ -195,6 +263,8 @@ contains
   end subroutine ghb_rp
 
   !> @brief Check ghb boundary condition data
+  !!
+  !! Rust finds the problems of each boundary; the messages are written here.
   !<
   subroutine ghb_ck(this)
     ! -- modules
@@ -204,6 +274,7 @@ contains
     class(GhbType), intent(inout) :: this
     ! -- local
     character(len=LINELENGTH) :: errmsg
+    integer(I4B), dimension(:), allocatable :: flags
     integer(I4B) :: i
     integer(I4B) :: node
     real(DP) :: bt
@@ -219,23 +290,25 @@ contains
       &ZERO')"
     !
     ! -- check stress period data
+    allocate (flags(max(this%nbound, 1)))
+    call ghb_rs_ck(trim(this%dis%memoryPath)//c_null_char, &
+                   trim(this%ictMemPath)//c_null_char, &
+                   trim(this%memoryPath)//c_null_char, &
+                   trim(this%input_mempath)//c_null_char, flags)
     do i = 1, this%nbound
+      if (flags(i) == 0) cycle
       node = this%nodelist(i)
-      if (node == 0) cycle
       bt = this%dis%bot(node)
-      ! -- accumulate errors
-      if (this%bhead(i) < bt .and. this%icelltype(node) /= 0) then
+      if (iand(flags(i), CK_HEAD) /= 0) then
         write (errmsg, fmt=fmtghberr) i, this%bhead(i), bt
         call store_error(errmsg)
       end if
-      if (this%iauxmultcol > 0) then
-        if (this%auxvar(this%iauxmultcol, i) < DZERO) then
-          write (errmsg, fmt=fmtcondmulterr) &
-            i, this%auxvar(this%iauxmultcol, i)
-          call store_error(errmsg)
-        end if
+      if (iand(flags(i), CK_MULT) /= 0) then
+        write (errmsg, fmt=fmtcondmulterr) &
+          i, this%auxvar(this%iauxmultcol, i)
+        call store_error(errmsg)
       end if
-      if (this%cond(i) < DZERO) then
+      if (iand(flags(i), CK_COND) /= 0) then
         write (errmsg, fmt=fmtconderr) i, this%cond(i)
         call store_error(errmsg)
       end if

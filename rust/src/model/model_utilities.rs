@@ -1,6 +1,7 @@
 //! Utilities shared by the models (modflow6/src/Model/ModelUtilities).
 
 pub mod boundary_package;
+pub mod boundary_package_ext;
 pub mod connections;
 pub mod discretization_base;
 pub mod disv_geom;
