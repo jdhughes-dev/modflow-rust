@@ -29,14 +29,6 @@ module ghbmodule
       real(c_double), dimension(*), intent(in) :: cond, bhead
       real(c_double), dimension(*), intent(inout) :: hcof, rhs
     end subroutine gwf_ghb_cf
-    function ghb_rs_rp(dis, pkg, input, readarraygrid, nodeu, status) &
-      result(r) bind(C, name='ghb_rs_rp')
-      import :: c_char, c_int
-      character(kind=c_char), dimension(*), intent(in) :: dis, pkg, input
-      integer(c_int), value :: readarraygrid
-      integer(c_int), dimension(*), intent(inout) :: nodeu, status
-      integer(c_int) :: r
-    end function ghb_rs_rp
     subroutine ghb_rs_ck(dis, ict, pkg, input, flags) &
       bind(C, name='ghb_rs_ck')
       import :: c_char, c_int
@@ -45,8 +37,6 @@ module ghbmodule
     end subroutine ghb_rs_ck
   end interface
   !
-  integer(I4B), parameter :: CELL_INVALID = 1 !< cell id not in the grid
-  integer(I4B), parameter :: CELL_INACTIVE = 2 !< cell outside the active domain
   integer(I4B), parameter :: CK_HEAD = 1 !< head below a convertible cell bottom
   integer(I4B), parameter :: CK_MULT = 2 !< negative conductance multiplier
   integer(I4B), parameter :: CK_COND = 4 !< negative conductance
@@ -203,58 +193,13 @@ contains
   !<
   subroutine ghb_rp(this)
     ! -- modules
-    use ConstantsModule, only: LINELENGTH
     use TdisModule, only: kper
     ! -- dummy
     class(GhbType), intent(inout) :: this
-    ! -- local
-    integer(I4B), dimension(:), allocatable :: nodeu
-    integer(I4B), dimension(:), allocatable :: status
-    integer(I4B) :: n
-    integer(I4B) :: iread
-    integer(I4B) :: igrid
-    character(len=LINELENGTH) :: nodestr
     !
     if (this%iper /= kper) return
     !
-    if (this%readasarrays) then
-      call this%BndExtType%bnd_rp()
-    else
-      allocate (nodeu(max(this%maxbound, 1)))
-      allocate (status(max(this%maxbound, 1)))
-      igrid = 0
-      if (this%readarraygrid) igrid = 1
-      iread = ghb_rs_rp(trim(this%dis%memoryPath)//c_null_char, &
-                        trim(this%memoryPath)//c_null_char, &
-                        trim(this%input_mempath)//c_null_char, igrid, &
-                        nodeu, status)
-      !
-      ! -- report the boundaries without a cell
-      do n = 1, this%nbound
-        if (status(n) == CELL_INVALID) then
-          call this%check_cellid(n, this%cellid(:, n), this%dis%mshape, &
-                                 this%dis%ndim)
-        else if (status(n) == CELL_INACTIVE) then
-          call this%dis%nodeu_to_string(nodeu(n), nodestr)
-          write (errmsg, *) &
-            ' Cell is outside active grid domain: '// &
-            trim(adjustl(nodestr))
-          call store_error(errmsg)
-        end if
-      end do
-      if (count_errors() > 0) then
-        write (errmsg, *) count_errors(), ' errors encountered.'
-        call store_error(errmsg)
-        call store_error_filename(this%input_fname)
-      end if
-      !
-      ! -- boundary names
-      if (.not. this%readarraygrid .and. this%inamedbound /= 0) then
-        do n = 1, size(this%boundname_cst)
-          this%boundname(n) = this%boundname_cst(n)
-        end do
-      end if
-    end if
+    call this%rp_rs()
     !
     ! -- store user cond
     if (this%ivsc == 1) then

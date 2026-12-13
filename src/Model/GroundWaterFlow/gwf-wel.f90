@@ -30,7 +30,8 @@ module WelModule
   use BlockParserModule, only: BlockParserType
   use InputOutputModule, only: GetUnit, openfile
   use MatrixBaseModule
-  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr, &
+                           c_char, c_null_char
   use FlowReductionInterfaceModule, only: FlowReductionType
   !
   implicit none
@@ -70,7 +71,17 @@ module WelModule
       real(c_double), dimension(*), intent(in) :: wrhs
       real(c_double), dimension(*), intent(inout) :: rhs, amat
     end subroutine gwf_wel_fn
+    subroutine wel_rs_ck(dis, ict, pkg, input, provider, flags) &
+      bind(C, name='wel_rs_ck')
+      import :: c_char, c_int
+      character(kind=c_char), dimension(*), intent(in) :: dis, ict, pkg, input
+      integer(c_int), value :: provider
+      integer(c_int), dimension(*), intent(inout) :: flags
+    end subroutine wel_rs_ck
   end interface
+  !
+  integer(I4B), parameter :: CK_FRACTION = 1 !< taper fraction not in (0, 1]
+  integer(I4B), parameter :: CK_LENGTH = 2 !< taper length not in (0, cell thickness]
   !
   type, extends(BndExtType) :: WelType
     real(DP), dimension(:), pointer, contiguous :: q => null() !< volumetric well rate
@@ -80,12 +91,12 @@ module WelModule
     integer(I4B), pointer :: iflowredlen => null() !< flag indicating flowred variable is a length value
     integer(I4B), pointer :: iafrauxcol => null() !< column index in auxvar for AUTO_FLOW_REDUCE_AUXNAME (0 if not active)
     class(FlowReductionType), pointer :: flowred_provider => null() !< supplies the flow-reduction factor; null when no formulation does
-    type(WelArgsType) :: wargs_rs !< WEL arguments of the cf stage run from Rust
   contains
     procedure :: allocate_scalars => wel_allocate_scalars
     procedure :: allocate_arrays => wel_allocate_arrays
     procedure :: source_options => wel_options
     procedure :: log_wel_options
+    procedure :: bnd_rp => wel_rp
     procedure :: bnd_ck => wel_ck
     procedure :: bnd_cf => wel_cf
     procedure, private :: reduction_factor
@@ -399,6 +410,18 @@ contains
       'END OF '//trim(adjustl(this%text))//' OPTIONS'
   end subroutine log_wel_options
 
+  !> @brief Read and prepare
+  !!
+  !! Rust reads the number of boundaries and their node list for the stress
+  !! period from the memory store.
+  !<
+  subroutine wel_rp(this)
+    ! -- dummy
+    class(WelType), intent(inout) :: this !< WelType object
+    !
+    call this%rp_rs()
+  end subroutine wel_rp
+
   !> @brief Check WEL period data.
     !!
     !!  Verify that the per-well AUTO_FLOW_REDUCE_AUXNAME auxiliary values are
@@ -417,6 +440,8 @@ contains
     class(WelType), intent(inout) :: this !< WelType object
     ! -- local variables
     character(len=LINELENGTH) :: errmsg
+    integer(I4B), dimension(:), allocatable :: flags
+    integer(I4B) :: iprovider
     integer(I4B) :: i
     integer(I4B) :: node
     real(DP) :: afraux
@@ -439,28 +464,25 @@ contains
     !    threshold at the cell bottom, giving a zero-width smoothing interval
     !    (a divide-by-zero in sQSaturation), consistent with the global
     !    AUTO_FLOW_REDUCE length-mode check.
+    iprovider = 0
+    if (associated(this%flowred_provider)) iprovider = 1
+    allocate (flags(max(this%nbound, 1)))
+    call wel_rs_ck(trim(this%dis%memoryPath)//c_null_char, &
+                   trim(this%ictMemPath)//c_null_char, &
+                   trim(this%memoryPath)//c_null_char, &
+                   trim(this%input_mempath)//c_null_char, iprovider, &
+                   flags)
     do i = 1, this%nbound
+      if (flags(i) == 0) cycle
       node = this%nodelist(i)
-      if (node == 0) cycle
-      ! -- without a provider the reduction applies only to convertible
-      !    cells; with one, any cell can be reduced, so the per-well value
-      !    must be valid there too
-      if (this%icelltype(node) == 0 .and. &
-          .not. associated(this%flowred_provider)) cycle
       afraux = this%auxvar(this%iafrauxcol, i)
-      if (this%iflowredlen == 0) then
-        ! -- value is a fraction of the cell thickness: valid range (0, 1]
-        if (afraux <= DZERO .or. afraux > DONE) then
-          write (errmsg, fmt=fmtfracerr) i, afraux
-          call store_error(errmsg)
-        end if
+      if (flags(i) == CK_FRACTION) then
+        write (errmsg, fmt=fmtfracerr) i, afraux
+        call store_error(errmsg)
       else
-        ! -- value is a length above the cell bottom: valid range (0, thick]
         thick = this%dis%top(node) - this%dis%bot(node)
-        if (afraux <= DZERO .or. afraux > thick) then
-          write (errmsg, fmt=fmtlenerr) i, afraux, thick
-          call store_error(errmsg)
-        end if
+        write (errmsg, fmt=fmtlenerr) i, afraux, thick
+        call store_error(errmsg)
       end if
     end do
     !
@@ -637,6 +659,9 @@ contains
 
   !> @brief Arguments of the cf stage for Rust; the Fortran runs it when a
   !! flow reduction provider is set
+  !!
+  !! Rust reads the node list, boundary values, options, and terms from the
+  !! memory store; only the package kind and the viscosity ratios are used.
   !<
   function wel_cf_args(this) result(a)
     class(WelType), target :: this
@@ -644,9 +669,6 @@ contains
     !
     a = this%cf_args_rs(BND_CF_WEL)
     if (associated(this%flowred_provider)) a%kind = BND_CF_FORTRAN
-    if (a%kind /= BND_CF_WEL) return
-    this%wargs_rs = this%wel_args()
-    a%wel = c_loc(this%wargs_rs)
   end function wel_cf_args
 
   !> @brief Add Newton-Raphson terms for package into solution.

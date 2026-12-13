@@ -95,6 +95,38 @@ pub fn fn_(b: &Boundaries, d: &Drains, rhs: &mut [f64], amat: &mut [f64]) {
     }
 }
 
+/// The bottom of a drain with a drainage depth is below the bottom of a
+/// convertible cell.
+pub const CK_DDRN_BOT: i32 = 1;
+/// The elevation of a drain is below the bottom of a convertible cell.
+pub const CK_DRN_BOT: i32 = 2;
+/// The conductance multiplier of a drain is negative.
+pub const CK_MULT: i32 = 4;
+/// The conductance of a drain is negative.
+pub const CK_COND: i32 = 8;
+
+/// The problems of each drain (drn_ck), as a sum of the `CK_` flags.
+pub fn check(b: &Boundaries, d: &Drains, bot: &[f64], icelltype: &[i32], flags: &mut [i32]) {
+    for i in 0..b.nbound() {
+        flags[i] = 0;
+        let Some(n) = b.node(i) else { continue };
+        let (drndepth, _, drnbot) = elevations(b, d, i);
+        if drnbot < bot[n] && icelltype[n] != 0 {
+            flags[i] += if drndepth != DZERO {
+                CK_DDRN_BOT
+            } else {
+                CK_DRN_BOT
+            };
+        }
+        if b.iauxmultcol > 0 && b.aux(b.iauxmultcol, i) < DZERO {
+            flags[i] += CK_MULT;
+        }
+        if d.cond[i] < DZERO {
+            flags[i] += CK_COND;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -152,5 +184,27 @@ mod tests {
         fn_(&b, &d, &mut mrhs, &mut amat);
         assert!(amat[0] < 0.0);
         assert_eq!(mrhs[0], amat[0] * 2.0);
+    }
+
+    #[test]
+    fn check_flags_each_problem() {
+        let b = Boundaries {
+            nodelist: &[1, 1],
+            ibound: &[],
+            xnew: &[],
+            naux: 1,
+            iauxmultcol: 0,
+            auxvar: &[-2.0, 0.0],
+            viscratio: &[],
+        };
+        let d = Drains {
+            cond: &[1.0, -1.0],
+            elev: &[1.5, 0.5],
+            iauxddrncol: 1,
+            icubic_scaling: 0,
+        };
+        let mut flags = [9; 2];
+        check(&b, &d, &[1.0], &[1], &mut flags);
+        assert_eq!(flags, [CK_DDRN_BOT, CK_DRN_BOT + CK_COND]);
     }
 }

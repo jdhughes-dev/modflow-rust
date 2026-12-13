@@ -7,10 +7,15 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{Wells, cf, fn_};
+use std::ffi::c_char;
+
+use super::{Wells, cf, check, fn_};
 use crate::model::model_utilities::boundary_package::ffi::{
     BoundaryArgs, boundaries, sizes, values, values_mut,
 };
+use crate::model::model_utilities::boundary_package_ext::ffi::{input_values, package_view, text};
+use crate::utilities::memory::memory_manager::MemoryStore;
+use crate::utilities::memory::memory_manager::ffi::with_store;
 
 /// Well rates and reduction options, as the Fortran passes them. The cell
 /// type is null when withdrawals are not reduced.
@@ -24,6 +29,34 @@ pub struct WellArgs {
     icelltype: *const i32,
     top: *const f64,
     bot: *const f64,
+}
+
+/// The well arguments of the WEL package at memory path `pkg`, with its
+/// input context at memory path `input`, of the GWF model at memory path
+/// `model`, read from the memory store (wel_args).
+///
+/// # Safety
+/// The variables of the package, its input context, and the model's DIS
+/// are allocated.
+pub unsafe fn well_args_from_store(
+    store: &mut MemoryStore,
+    model: &str,
+    pkg: &str,
+    input: &str,
+) -> WellArgs {
+    let dis = format!("{model}/DIS");
+    unsafe {
+        WellArgs {
+            iflowred: store.scalar(pkg, "IFLOWRED"),
+            iflowredlen: store.scalar(pkg, "IFLOWREDLEN"),
+            iafrauxcol: store.scalar(pkg, "IAFRAUXCOL"),
+            flowred: store.scalar(pkg, "FLOWRED"),
+            q: store.data_of(input, "Q") as *const f64,
+            icelltype: store.data_of(&format!("{model}/NPF"), "ICELLTYPE") as *const i32,
+            top: store.data_of(&dis, "TOP") as *const f64,
+            bot: store.data_of(&dis, "BOT") as *const f64,
+        }
+    }
 }
 
 /// Well arguments as slices.
@@ -85,4 +118,36 @@ pub unsafe extern "C" fn gwf_wel_fn(
             values_mut(amat, nb),
         );
     }
+}
+
+/// Check the wells of the WEL package at memory path `pkg`, with its input
+/// at memory path `input`, in the grid at memory path `dis` with the cell
+/// types at memory path `ict` (wel_ck): write the problem of each well to
+/// `flags` (the `CK_` flags of gwf_wel). `provider` is 1 when a
+/// flow-reduction provider reduces the withdrawals.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn wel_rs_ck(
+    dis: *const c_char,
+    ict: *const c_char,
+    pkg: *const c_char,
+    input: *const c_char,
+    provider: i32,
+    flags: *mut i32,
+) {
+    let (dis, ict, pkg, input) = unsafe { (text(dis), text(ict), text(pkg), text(input)) };
+    with_store(|store| unsafe {
+        let v = package_view(store, &dis, &ict, &pkg, &input);
+        let nb = v.b.nbound();
+        let w = Wells {
+            q: input_values(store, &input, "Q", nb),
+            iflowred: store.scalar(&pkg, "IFLOWRED"),
+            flowred: store.scalar(&pkg, "FLOWRED"),
+            iflowredlen: store.scalar(&pkg, "IFLOWREDLEN"),
+            iafrauxcol: store.scalar(&pkg, "IAFRAUXCOL"),
+            icelltype: v.icelltype,
+            top: v.top,
+            bot: v.bot,
+        };
+        check(&v.b, &w, provider != 0, values_mut(flags, nb));
+    })
 }

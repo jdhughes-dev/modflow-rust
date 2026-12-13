@@ -279,7 +279,7 @@ modflow_sources = files(
     'Model' / 'ParticleTracking' / 'prt-prp.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'ApiPackage.f90',
     'Model' / 'ModelUtilities' / 'BoundaryPackage.f90',
-    upstream_src / 'Model' / 'ModelUtilities' / 'BoundaryPackageExt.f90',
+    'Model' / 'ModelUtilities' / 'BoundaryPackageExt.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'GweCndOptions.f90',
     'Model' / 'ModelUtilities' / 'Connections.f90',
     'Model' / 'ModelUtilities' / 'DiscretizationBase.f90',

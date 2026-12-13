@@ -38,7 +38,9 @@ use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
 use crate::model::ground_water_flow::gwf_sto::ffi::{
     StoObjectArgs, StoStageArgs, run_stage as run_sto, stage_args_from_store as sto_from_store,
 };
-use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
+use crate::model::ground_water_flow::gwf_wel::ffi::{
+    WellArgs, gwf_wel_cf, gwf_wel_fn, well_args_from_store,
+};
 use crate::model::model_utilities::boundary_package::assemble_diagonal;
 use crate::model::model_utilities::boundary_package::ffi::{
     BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
@@ -186,6 +188,10 @@ pub struct GwfModel {
     bnd_inewton: Vec<i32>,
     bnd_fc: Vec<BndFcArgs>,
     bnd_cf: Vec<BndCfArgs>,
+    /// the well arguments the cf arguments of the WEL packages point to,
+    /// boxed so that they stay where they are as the list grows
+    #[allow(clippy::vec_box)]
+    wel: Vec<Box<WellArgs>>,
     buy_bnd: Vec<BuyBndCfArgs>,
     npf_cf: Option<NpfCfArgs>,
     buy_cf: Option<BuyCfArgs>,
@@ -202,7 +208,7 @@ pub struct GwfModel {
 /// package, and the NPF cf and CSUB stage arguments, each null when the
 /// Fortran runs the stage. Rust reads the STO, NPF, BUY, and GNC stage
 /// arguments from the memory store, with what their objects hold, and the
-/// arguments of the GHB packages. `bnd_path` holds the memory path and the
+/// arguments of the GHB, RIV, DRN, and WEL packages. `bnd_path` holds the memory path and the
 /// input context's memory path of each boundary package, `lenpath`
 /// characters each, padded with blanks.
 #[repr(C)]
@@ -242,24 +248,25 @@ unsafe fn bnd_paths(p: *const c_char, len: i32, n: usize) -> Vec<(String, String
     paths
 }
 
-/// Fill the cf and fc arguments of the GHB package at memory path `pkg`,
-/// with its input context at memory path `input`, of the GWF model at
-/// memory path `model` from the memory store. The node list and terms are
-/// the package's; the heads, conductances, and auxiliary values are its
-/// input context's, which the package points to. The viscosity ratios are
-/// kept from the Fortran, which holds them.
+/// Fill the cf and fc arguments of the GHB, RIV, DRN, or WEL package at
+/// memory path `pkg`, with its input context at memory path `input`, of the
+/// GWF model at memory path `model` from the memory store, and give the
+/// well arguments of a WEL package. The node list, options, and terms are
+/// the package's; the boundary values and auxiliary values are its input
+/// context's, which the package points to. The viscosity ratios are kept
+/// from the Fortran, which holds them.
 ///
 /// # Safety
-/// The variables of the model, its DIS, the package, and its input context
-/// are allocated.
-unsafe fn ghb_from_store(
+/// The variables of the model, its DIS and NPF, the package, and its input
+/// context are allocated.
+unsafe fn bnd_from_store(
     store: &mut MemoryStore,
     model: &str,
     pkg: &str,
     input: &str,
     cf: &mut BndCfArgs,
     fc: &mut BndFcArgs,
-) {
+) -> Option<Box<WellArgs>> {
     unsafe {
         let nbound: i32 = store.scalar(pkg, "NBOUND");
         let naux: i32 = store.scalar(pkg, "NAUX");
@@ -267,6 +274,8 @@ unsafe fn ghb_from_store(
         let ibound = store.data_of(model, "IBOUND") as *const i32;
         let hcof = store.data_of(pkg, "HCOF") as *mut f64;
         let rhs = store.data_of(pkg, "RHS") as *mut f64;
+        let input_values =
+            |store: &mut MemoryStore, name: &str| store.data_of(input, name) as *const f64;
         cf.args.nbound = nbound;
         cf.args.nodes = store.scalar(&format!("{model}/DIS"), "NODES");
         cf.args.naux = naux;
@@ -275,14 +284,36 @@ unsafe fn ghb_from_store(
         cf.args.ibound = ibound;
         cf.args.xnew = store.data_of(model, "X") as *const f64;
         cf.args.auxvar = if naux > 0 {
-            store.data_of(input, "AUXVAR") as *const f64
+            input_values(store, "AUXVAR")
         } else {
             std::ptr::null()
         };
-        cf.cond = store.data_of(input, "COND") as *const f64;
-        cf.head = store.data_of(input, "BHEAD") as *const f64;
         cf.hcof = hcof;
         cf.rhs = rhs;
+        let mut wel = None;
+        match cf.kind {
+            CF_GHB => {
+                cf.cond = input_values(store, "COND");
+                cf.head = input_values(store, "BHEAD");
+            }
+            CF_RIV => {
+                cf.cond = input_values(store, "COND");
+                cf.head = input_values(store, "STAGE");
+                cf.rbot = input_values(store, "RBOT");
+            }
+            CF_DRN => {
+                cf.cond = input_values(store, "COND");
+                cf.head = input_values(store, "ELEV");
+                cf.iauxddrncol = store.scalar(pkg, "IAUXDDRNCOL");
+                cf.icubic_scaling = store.scalar(pkg, "ICUBIC_SCALING");
+            }
+            CF_WEL => {
+                let w = Box::new(well_args_from_store(store, model, pkg, input));
+                cf.wel = &*w;
+                wel = Some(w);
+            }
+            _ => {}
+        }
         fc.nbound = nbound;
         // with a mover the Fortran adds the terms (bnd_fc)
         fc.wetlake = if store.scalar::<i32>(pkg, "IMOVER") == 0 {
@@ -294,6 +325,7 @@ unsafe fn ghb_from_store(
         fc.ibound = ibound;
         fc.hcof = hcof;
         fc.rhs = rhs;
+        wel
     }
 }
 
@@ -352,6 +384,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         bnd_inewton: Vec::new(),
         bnd_fc: Vec::new(),
         bnd_cf: Vec::new(),
+        wel: Vec::new(),
         buy_bnd: Vec::new(),
         npf_cf: None,
         buy_cf: None,
@@ -380,12 +413,14 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.bnd_inewton = copy_all(a.bnd_inewton, nbnd);
         h.bnd_fc = copy_all(a.bnd_fc, nbnd);
         h.bnd_cf = copy_all(a.bnd_cf, nbnd);
+        h.wel.clear();
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         for (i, (pkg, input)) in paths.iter().enumerate() {
             if let (Some(cf), Some(fc)) = (h.bnd_cf.get_mut(i), h.bnd_fc.get_mut(i))
-                && cf.kind == CF_GHB
+                && matches!(cf.kind, CF_GHB | CF_RIV | CF_DRN | CF_WEL)
             {
-                with_store(|store| ghb_from_store(store, &h.path, pkg, input, cf, fc));
+                let wel = with_store(|store| bnd_from_store(store, &h.path, pkg, input, cf, fc));
+                h.wel.extend(wel);
             }
         }
         h.buy_bnd = copy_all(a.buy_bnd, nbnd);

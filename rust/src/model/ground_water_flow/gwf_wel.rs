@@ -89,6 +89,36 @@ pub fn fn_(b: &Boundaries, w: &Wells, wrhs: &[f64], rhs: &mut [f64], amat: &mut 
     }
 }
 
+/// The taper of a well, as a fraction of the cell thickness, is not in
+/// (0, 1].
+pub const CK_FRACTION: i32 = 1;
+/// The taper of a well, as a length, is not in (0, cell thickness].
+pub const CK_LENGTH: i32 = 2;
+
+/// The problems of each well (wel_ck), as one of the `CK_` flags; with a
+/// flow-reduction `provider`, the wells of non-convertible cells are
+/// checked too.
+pub fn check(b: &Boundaries, w: &Wells, provider: bool, flags: &mut [i32]) {
+    for (i, flag) in flags.iter_mut().enumerate().take(b.nbound()) {
+        *flag = 0;
+        if w.iflowred == 0 || w.iafrauxcol == 0 {
+            continue;
+        }
+        let Some(n) = b.node(i) else { continue };
+        if w.icelltype[n] == 0 && !provider {
+            continue;
+        }
+        let afraux = b.aux(w.iafrauxcol, i);
+        if w.iflowredlen == 0 {
+            if afraux <= DZERO || afraux > DONE {
+                *flag = CK_FRACTION;
+            }
+        } else if afraux <= DZERO || afraux > w.top[n] - w.bot[n] {
+            *flag = CK_LENGTH;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -146,5 +176,37 @@ mod tests {
         let mut rhs = [0.0; 2];
         cf(&b, &w, &mut hcof, &mut rhs);
         assert_eq!(rhs, [4.0, -3.0]);
+    }
+
+    #[test]
+    fn check_flags_each_taper() {
+        let b = Boundaries {
+            nodelist: &[1, 2, 2],
+            ibound: &[],
+            xnew: &[],
+            naux: 1,
+            iauxmultcol: 0,
+            auxvar: &[1.5, 0.5, 0.5],
+            viscratio: &[],
+        };
+        let mut w = Wells {
+            q: &[0.0; 3],
+            iflowred: 1,
+            flowred: 0.1,
+            iflowredlen: 0,
+            iafrauxcol: 1,
+            icelltype: &[1, 0],
+            top: &[10.0, 10.0],
+            bot: &[0.0, 0.0],
+        };
+        let mut flags = [9; 3];
+        check(&b, &w, false, &mut flags);
+        assert_eq!(flags, [CK_FRACTION, 0, 0]);
+        w.iflowredlen = 1;
+        check(&b, &w, true, &mut flags);
+        assert_eq!(flags, [0, 0, 0]);
+        w.top = &[1.0, 0.25];
+        check(&b, &w, true, &mut flags);
+        assert_eq!(flags, [CK_LENGTH, CK_LENGTH, CK_LENGTH]);
     }
 }

@@ -9,7 +9,8 @@ module rivmodule
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
-  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr, &
+                           c_char, c_null_char
   !
   implicit none
   !
@@ -28,7 +29,19 @@ module rivmodule
       real(c_double), dimension(*), intent(in) :: cond, stage, rbot
       real(c_double), dimension(*), intent(inout) :: hcof, rhs
     end subroutine gwf_riv_cf
+    subroutine riv_rs_ck(dis, ict, pkg, input, flags) &
+      bind(C, name='riv_rs_ck')
+      import :: c_char, c_int
+      character(kind=c_char), dimension(*), intent(in) :: dis, ict, pkg, input
+      integer(c_int), dimension(*), intent(inout) :: flags
+    end subroutine riv_rs_ck
   end interface
+  !
+  integer(I4B), parameter :: CK_RBOT = 1 !< riverbed bottom below a convertible cell bottom
+  integer(I4B), parameter :: CK_STAGE_RBOT = 2 !< stage below the riverbed bottom
+  integer(I4B), parameter :: CK_STAGE = 4 !< stage below a convertible cell bottom
+  integer(I4B), parameter :: CK_MULT = 8 !< negative conductance multiplier
+  integer(I4B), parameter :: CK_COND = 16 !< negative conductance
   !
   type, extends(BndExtType) :: RivType
     real(DP), dimension(:), pointer, contiguous :: stage => null() !< RIV head
@@ -194,8 +207,8 @@ contains
     !
     if (this%iper /= kper) return
     !
-    ! -- Call the parent class read and prepare
-    call this%BndExtType%bnd_rp()
+    ! -- Rust reads the number of boundaries and their node list
+    call this%rp_rs()
     !
     ! -- store user cond
     if (this%ivsc == 1) then
@@ -213,6 +226,7 @@ contains
     class(RivType), intent(inout) :: this
     ! -- local
     character(len=LINELENGTH) :: errmsg
+    integer(I4B), dimension(:), allocatable :: flags
     integer(I4B) :: i
     integer(I4B) :: node
     real(DP) :: bt
@@ -236,32 +250,35 @@ contains
       &ZERO')"
     !
     ! -- check stress period data
+    allocate (flags(max(this%nbound, 1)))
+    call riv_rs_ck(trim(this%dis%memoryPath)//c_null_char, &
+                   trim(this%ictMemPath)//c_null_char, &
+                   trim(this%memoryPath)//c_null_char, &
+                   trim(this%input_mempath)//c_null_char, flags)
     do i = 1, this%nbound
+      if (flags(i) == 0) cycle
       node = this%nodelist(i)
       bt = this%dis%bot(node)
       stage = this%stage(i)
       rbot = this%rbot(i)
-      ! -- accumulate errors
-      if (rbot < bt .and. this%icelltype(node) /= 0) then
+      if (iand(flags(i), CK_RBOT) /= 0) then
         write (errmsg, fmt=fmtriverr) i, rbot, bt
         call store_error(errmsg)
       end if
-      if (stage < rbot) then
+      if (iand(flags(i), CK_STAGE_RBOT) /= 0) then
         write (errmsg, fmt=fmtriverr2) i, stage, rbot
         call store_error(errmsg)
       end if
-      if (stage < bt .and. this%icelltype(node) /= 0) then
+      if (iand(flags(i), CK_STAGE) /= 0) then
         write (errmsg, fmt=fmtriverr3) i, stage, bt
         call store_error(errmsg)
       end if
-      if (this%iauxmultcol > 0) then
-        if (this%auxvar(this%iauxmultcol, i) < DZERO) then
-          write (errmsg, fmt=fmtcondmulterr) &
-            i, this%auxvar(this%iauxmultcol, i)
-          call store_error(errmsg)
-        end if
+      if (iand(flags(i), CK_MULT) /= 0) then
+        write (errmsg, fmt=fmtcondmulterr) &
+          i, this%auxvar(this%iauxmultcol, i)
+        call store_error(errmsg)
       end if
-      if (this%cond(i) < DZERO) then
+      if (iand(flags(i), CK_COND) /= 0) then
         write (errmsg, fmt=fmtconderr) i, this%cond(i)
         call store_error(errmsg)
       end if
@@ -348,16 +365,15 @@ contains
   end function riv_fc_args
 
   !> @brief Arguments of the cf stage for Rust
+  !!
+  !! Rust reads the node list, boundary values, options, and terms from the
+  !! memory store; only the package kind and the viscosity ratios are used.
   !<
   function riv_cf_args(this) result(a)
     class(RivType), target :: this
     type(BndCfArgsType) :: a
     !
     a = this%cf_args_rs(BND_CF_RIV)
-    if (a%kind /= BND_CF_RIV) return
-    a%cond = c_loc(this%cond)
-    a%head = c_loc(this%stage)
-    a%rbot = c_loc(this%rbot)
   end function riv_cf_args
 
   !> @brief Define the list heading that is written to iout when PRINT_INPUT

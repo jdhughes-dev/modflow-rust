@@ -6,6 +6,8 @@
 //! status and user node of each boundary tell the Fortran which error to
 //! report.
 
+pub mod ffi;
+
 /// The cell of a boundary was found.
 pub const CELL_OK: i32 = 0;
 /// The cell id is not in the grid (check_cellid).

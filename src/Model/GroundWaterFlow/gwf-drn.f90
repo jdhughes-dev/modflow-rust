@@ -12,7 +12,8 @@ module DrnModule
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
-  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr, &
+                           c_char, c_null_char
   !
   implicit none
   !
@@ -40,7 +41,18 @@ module DrnModule
       real(c_double), dimension(*), intent(in) :: cond, elev
       real(c_double), dimension(*), intent(inout) :: rhs, amat
     end subroutine gwf_drn_fn
+    subroutine drn_rs_ck(dis, ict, pkg, input, flags) &
+      bind(C, name='drn_rs_ck')
+      import :: c_char, c_int
+      character(kind=c_char), dimension(*), intent(in) :: dis, ict, pkg, input
+      integer(c_int), dimension(*), intent(inout) :: flags
+    end subroutine drn_rs_ck
   end interface
+  !
+  integer(I4B), parameter :: CK_DDRN_BOT = 1 !< scaled drain bottom below a convertible cell bottom
+  integer(I4B), parameter :: CK_DRN_BOT = 2 !< drain elevation below a convertible cell bottom
+  integer(I4B), parameter :: CK_MULT = 4 !< negative conductance multiplier
+  integer(I4B), parameter :: CK_COND = 8 !< negative conductance
   !
   type, extends(BndExtType) :: DrnType
 
@@ -192,8 +204,8 @@ contains
     !
     if (this%iper /= kper) return
     !
-    ! -- Call the parent class read and prepare
-    call this%BndExtType%bnd_rp()
+    ! -- Rust reads the number of boundaries and their node list
+    call this%rp_rs()
     !
     ! -- store user cond
     if (this%ivsc == 1) then
@@ -300,6 +312,7 @@ contains
     ! -- dummy
     class(DrnType), intent(inout) :: this
     ! -- local
+    integer(I4B), dimension(:), allocatable :: flags
     integer(I4B) :: i
     integer(I4B) :: node
     real(DP) :: bt
@@ -321,31 +334,30 @@ contains
       &ZERO')"
     !
     ! -- check stress period data
+    allocate (flags(max(this%nbound, 1)))
+    call drn_rs_ck(trim(this%dis%memoryPath)//c_null_char, &
+                   trim(this%ictMemPath)//c_null_char, &
+                   trim(this%memoryPath)//c_null_char, &
+                   trim(this%input_mempath)//c_null_char, flags)
     do i = 1, this%nbound
+      if (flags(i) == 0) cycle
       node = this%nodelist(i)
       bt = this%dis%bot(node)
-      !
-      ! -- calculate the drainage depth and the top and bottom of
-      !    the conductance scaling elevations
       call this%get_drain_elevations(i, drndepth, drntop, drnbot)
-      !
-      ! -- accumulate errors
-      if (drnbot < bt .and. this%icelltype(node) /= 0) then
-        if (drndepth /= DZERO) then
-          write (errmsg, fmt=fmtddrnerr) i, drnbot, bt
-        else
-          write (errmsg, fmt=fmtdrnerr) i, drnbot, bt
-        end if
+      if (iand(flags(i), CK_DDRN_BOT) /= 0) then
+        write (errmsg, fmt=fmtddrnerr) i, drnbot, bt
         call store_error(errmsg)
       end if
-      if (this%iauxmultcol > 0) then
-        if (this%auxvar(this%iauxmultcol, i) < DZERO) then
-          write (errmsg, fmt=fmtcondmulterr) &
-            i, this%auxvar(this%iauxmultcol, i)
-          call store_error(errmsg)
-        end if
+      if (iand(flags(i), CK_DRN_BOT) /= 0) then
+        write (errmsg, fmt=fmtdrnerr) i, drnbot, bt
+        call store_error(errmsg)
       end if
-      if (this%cond(i) < DZERO) then
+      if (iand(flags(i), CK_MULT) /= 0) then
+        write (errmsg, fmt=fmtcondmulterr) &
+          i, this%auxvar(this%iauxmultcol, i)
+        call store_error(errmsg)
+      end if
+      if (iand(flags(i), CK_COND) /= 0) then
         write (errmsg, fmt=fmtconderr) i, this%cond(i)
         call store_error(errmsg)
       end if
@@ -436,17 +448,15 @@ contains
   end function drn_fc_args
 
   !> @brief Arguments of the cf stage for Rust
+  !!
+  !! Rust reads the node list, boundary values, options, and terms from the
+  !! memory store; only the package kind and the viscosity ratios are used.
   !<
   function drn_cf_args(this) result(a)
     class(DrnType), target :: this
     type(BndCfArgsType) :: a
     !
     a = this%cf_args_rs(BND_CF_DRN)
-    if (a%kind /= BND_CF_DRN) return
-    a%cond = c_loc(this%cond)
-    a%head = c_loc(this%elev)
-    a%iauxddrncol = this%iauxddrncol
-    a%icubic_scaling = this%icubic_scaling
   end function drn_cf_args
 
   !> @brief Fill newton terms

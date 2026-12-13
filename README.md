@@ -436,18 +436,21 @@ return their matrix terms for the Fortran to add.
 Packages in Rust: the boundary packages' arrays can point at arrays owned
 elsewhere (the input context's AUXVAR, a node list handed in), so their
 stage arguments stay with the Fortran objects until each package's read
-and prepare moves to Rust. GHB is the first. At each stress period,
-`ghb_rs_rp` reads the number of boundaries and their cell ids, or the
-user node numbers of a grid-array input, from the package's input context
-in the store, and fills the node list (`boundary_package_ext.rs`), and
-`ghb_rs_ck` checks the heads and conductances. Each gives the Fortran a
-status for each boundary, and the Fortran writes the same error messages.
-The model handle is given the memory path and input context memory path
-of each boundary package, and builds GHB's cf and fc arguments from the
-store: the node list and terms at the package's path, and the heads,
-conductances, and auxiliary values at its input context's, which the
-package points to. The Fortran gives only the package kind and the
-viscosity ratios, which it holds outside the store.
+and prepare moves to Rust. GHB, RIV, DRN, and WEL have moved. At each
+stress period, `bnd_rs_rp` (`boundary_package_ext/ffi.rs`, called from
+`rp_rs` in the replaced `BoundaryPackageExt.f90`) reads the number of
+boundaries and their cell ids, or the user node numbers of a grid-array
+input, from the package's input context in the store, and fills the node
+list. `ghb_rs_ck`, `riv_rs_ck`, `drn_rs_ck`, and `wel_rs_ck` check the
+boundary values. Each gives the Fortran a status for each boundary, and
+the Fortran writes the same error messages. The model handle is given the
+memory path and input context memory path of each boundary package, and
+builds the cf and fc arguments of these packages from the store: the node
+list, options, and terms at the package's path, and the boundary values
+and auxiliary values at its input context's, which the package points to.
+The Fortran gives only the package kind (WEL with a flow-reduction
+provider stays in Fortran) and the viscosity ratios, which it holds
+outside the store.
 
 Discretization: `dis.rs`, `disv.rs`, and `disu.rs` (in
 `rust/src/model/discretization/`) fill the reduced and user node numbers

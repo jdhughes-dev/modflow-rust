@@ -34,6 +34,49 @@ pub fn cf(
     }
 }
 
+/// The riverbed bottom of a reach is below the bottom of a convertible cell.
+pub const CK_RBOT: i32 = 1;
+/// The stage of a reach is below its riverbed bottom.
+pub const CK_STAGE_RBOT: i32 = 2;
+/// The stage of a reach is below the bottom of a convertible cell.
+pub const CK_STAGE: i32 = 4;
+/// The conductance multiplier of a reach is negative.
+pub const CK_MULT: i32 = 8;
+/// The conductance of a reach is negative.
+pub const CK_COND: i32 = 16;
+
+/// The problems of each river reach (riv_ck), as a sum of the `CK_` flags.
+pub fn check(
+    b: &Boundaries,
+    cond: &[f64],
+    stage: &[f64],
+    rbot: &[f64],
+    bot: &[f64],
+    icelltype: &[i32],
+    flags: &mut [i32],
+) {
+    for i in 0..b.nbound() {
+        flags[i] = 0;
+        let Some(n) = b.node(i) else { continue };
+        let convertible = icelltype[n] != 0;
+        if rbot[i] < bot[n] && convertible {
+            flags[i] += CK_RBOT;
+        }
+        if stage[i] < rbot[i] {
+            flags[i] += CK_STAGE_RBOT;
+        }
+        if stage[i] < bot[n] && convertible {
+            flags[i] += CK_STAGE;
+        }
+        if b.iauxmultcol > 0 && b.aux(b.iauxmultcol, i) < DZERO {
+            flags[i] += CK_MULT;
+        }
+        if cond[i] < DZERO {
+            flags[i] += CK_COND;
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -61,5 +104,30 @@ mod tests {
         );
         assert_eq!(hcof, [-2.0, 0.0]);
         assert_eq!(rhs, [-10.0, -4.0]);
+    }
+
+    #[test]
+    fn check_flags_each_problem() {
+        let b = Boundaries {
+            nodelist: &[1, 1],
+            ibound: &[],
+            xnew: &[],
+            naux: 1,
+            iauxmultcol: 1,
+            auxvar: &[-1.0, 1.0],
+            viscratio: &[],
+        };
+        let mut flags = [9; 2];
+        check(
+            &b,
+            &[1.0, -1.0],
+            &[-0.5, 3.0],
+            &[0.0, 2.0],
+            &[1.0],
+            &[1],
+            &mut flags,
+        );
+        assert_eq!(flags[0], CK_RBOT + CK_STAGE_RBOT + CK_STAGE + CK_MULT);
+        assert_eq!(flags[1], CK_COND);
     }
 }
