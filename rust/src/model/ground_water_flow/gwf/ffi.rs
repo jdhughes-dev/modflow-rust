@@ -44,6 +44,7 @@ use crate::model::model_utilities::boundary_package::ffi::{
     BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
 };
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
+use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
 use std::ffi::{CStr, c_char};
 
@@ -200,7 +201,10 @@ pub struct GwfModel {
 /// each boundary package (`p.nbnd`), and the BUY terms of each boundary
 /// package, and the NPF cf and CSUB stage arguments, each null when the
 /// Fortran runs the stage. Rust reads the STO, NPF, BUY, and GNC stage
-/// arguments from the memory store, with what their objects hold.
+/// arguments from the memory store, with what their objects hold, and the
+/// arguments of the GHB packages. `bnd_path` holds the memory path and the
+/// input context's memory path of each boundary package, `lenpath`
+/// characters each, padded with blanks.
 #[repr(C)]
 pub struct GwfModelArgs {
     p: GwfPackages,
@@ -214,6 +218,83 @@ pub struct GwfModelArgs {
     buy: *const BuyObjectArgs,
     npf: *const NpfObjectArgs,
     gnc: *const GncObjectArgs,
+    lenpath: i32,
+    bnd_path: *const c_char,
+}
+
+/// The memory path and input context memory path of each of `n` boundary
+/// packages, from `n` pairs of blank-padded paths of `len` characters.
+unsafe fn bnd_paths(p: *const c_char, len: i32, n: usize) -> Vec<(String, String)> {
+    let len = len.max(0) as usize;
+    let chars = unsafe { values(p as *const u8, 2 * n * len) };
+    let mut paths = Vec::new();
+    if chars.is_empty() {
+        return paths;
+    }
+    let text = |k: usize| {
+        String::from_utf8_lossy(&chars[k * len..(k + 1) * len])
+            .trim_end()
+            .to_string()
+    };
+    for i in 0..n {
+        paths.push((text(2 * i), text(2 * i + 1)));
+    }
+    paths
+}
+
+/// Fill the cf and fc arguments of the GHB package at memory path `pkg`,
+/// with its input context at memory path `input`, of the GWF model at
+/// memory path `model` from the memory store. The node list and terms are
+/// the package's; the heads, conductances, and auxiliary values are its
+/// input context's, which the package points to. The viscosity ratios are
+/// kept from the Fortran, which holds them.
+///
+/// # Safety
+/// The variables of the model, its DIS, the package, and its input context
+/// are allocated.
+unsafe fn ghb_from_store(
+    store: &mut MemoryStore,
+    model: &str,
+    pkg: &str,
+    input: &str,
+    cf: &mut BndCfArgs,
+    fc: &mut BndFcArgs,
+) {
+    unsafe {
+        let nbound: i32 = store.scalar(pkg, "NBOUND");
+        let naux: i32 = store.scalar(pkg, "NAUX");
+        let nodelist = store.data_of(pkg, "NODELIST") as *const i32;
+        let ibound = store.data_of(model, "IBOUND") as *const i32;
+        let hcof = store.data_of(pkg, "HCOF") as *mut f64;
+        let rhs = store.data_of(pkg, "RHS") as *mut f64;
+        cf.args.nbound = nbound;
+        cf.args.nodes = store.scalar(&format!("{model}/DIS"), "NODES");
+        cf.args.naux = naux;
+        cf.args.iauxmultcol = store.scalar(pkg, "IAUXMULTCOL");
+        cf.args.nodelist = nodelist;
+        cf.args.ibound = ibound;
+        cf.args.xnew = store.data_of(model, "X") as *const f64;
+        cf.args.auxvar = if naux > 0 {
+            store.data_of(input, "AUXVAR") as *const f64
+        } else {
+            std::ptr::null()
+        };
+        cf.cond = store.data_of(input, "COND") as *const f64;
+        cf.head = store.data_of(input, "BHEAD") as *const f64;
+        cf.hcof = hcof;
+        cf.rhs = rhs;
+        fc.nbound = nbound;
+        // with a mover the Fortran adds the terms (bnd_fc)
+        fc.wetlake = if store.scalar::<i32>(pkg, "IMOVER") == 0 {
+            0
+        } else {
+            -1
+        };
+        fc.nodelist = nodelist;
+        fc.ibound = ibound;
+        fc.hcof = hcof;
+        fc.rhs = rhs;
+    }
 }
 
 /// A copy of the `n` values at `p`, or none when `p` is null.
@@ -299,6 +380,14 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.bnd_inewton = copy_all(a.bnd_inewton, nbnd);
         h.bnd_fc = copy_all(a.bnd_fc, nbnd);
         h.bnd_cf = copy_all(a.bnd_cf, nbnd);
+        let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
+        for (i, (pkg, input)) in paths.iter().enumerate() {
+            if let (Some(cf), Some(fc)) = (h.bnd_cf.get_mut(i), h.bnd_fc.get_mut(i))
+                && cf.kind == CF_GHB
+            {
+                with_store(|store| ghb_from_store(store, &h.path, pkg, input, cf, fc));
+            }
+        }
         h.buy_bnd = copy_all(a.buy_bnd, nbnd);
         h.npf_cf = copy_one(a.npf_cf);
         let path = &h.path;
@@ -543,6 +632,8 @@ mod tests {
                 buy: std::ptr::null(),
                 npf: std::ptr::null(),
                 gnc: std::ptr::null(),
+                lenpath: 0,
+                bnd_path: std::ptr::null(),
             };
             gwf_rs_set(&mut *h, &a);
             assert_eq!(fortran_stages(&*h, true), [(NPF_CF, 0), (BND_CF, 1)]);

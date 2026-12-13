@@ -58,6 +58,8 @@ module GwfModule
     type(c_ptr) :: buy !< what the BUY object holds
     type(c_ptr) :: npf !< what the NPF object holds
     type(c_ptr) :: gnc !< what the GNC object holds
+    integer(c_int) :: lenpath !< length of each boundary package memory path
+    type(c_ptr) :: bnd_path !< memory and input paths of each boundary package
   end type GwfModelArgsType
 
   !> @brief Solution arrays of a GWF model for the fc stages run from Rust
@@ -686,7 +688,8 @@ contains
     type(BuyObjectArgsType), target :: buy
     type(NpfObjectArgsType), target :: npf
     type(GncObjectArgsType), target :: gnc
-    integer(I4B) :: i, nbnd
+    character(kind=c_char), dimension(:), allocatable, target :: bnd_path
+    integer(I4B) :: i, j, k, nbnd
     !
     if (.not. c_associated(this%rs)) &
       this%rs = gwf_rs_create(trim(this%memoryPath)//c_null_char, &
@@ -707,6 +710,20 @@ contains
     a%bnd_inewton = c_loc(bnd_inewton)
     a%bnd_fc = c_loc(bnd_fc)
     a%bnd_cf = c_loc(bnd_cf)
+    !
+    ! -- memory path and input context memory path of each boundary package
+    allocate (bnd_path(max(2 * nbnd * LENMEMPATH, 1)))
+    k = 0
+    do i = 1, nbnd
+      packobj => GetBndFromList(this%bndlist, i)
+      do j = 1, LENMEMPATH
+        bnd_path(k + j) = packobj%memoryPath(j:j)
+        bnd_path(k + LENMEMPATH + j) = packobj%input_mempath(j:j)
+      end do
+      k = k + 2 * LENMEMPATH
+    end do
+    a%lenpath = LENMEMPATH
+    a%bnd_path = c_loc(bnd_path)
     !
     ! -- NPF
     a%npf_cf = c_null_ptr

@@ -395,15 +395,15 @@ contains
   end function ghb_fc_args
 
   !> @brief Arguments of the cf stage for Rust
+  !!
+  !! Rust reads the node list, heads, conductances, and terms from the
+  !! memory store; only the package kind and the viscosity ratios are used.
   !<
   function ghb_cf_args(this) result(a)
     class(GhbType), target :: this
     type(BndCfArgsType) :: a
     !
     a = this%cf_args_rs(BND_CF_GHB)
-    if (a%kind /= BND_CF_GHB) return
-    a%cond = c_loc(this%cond)
-    a%head = c_loc(this%bhead)
   end function ghb_cf_args
 
   !> @brief Define the list heading that is written to iout when PRINT_INPUT

@@ -442,6 +442,12 @@ user node numbers of a grid-array input, from the package's input context
 in the store, and fills the node list (`boundary_package_ext.rs`), and
 `ghb_rs_ck` checks the heads and conductances. Each gives the Fortran a
 status for each boundary, and the Fortran writes the same error messages.
+The model handle is given the memory path and input context memory path
+of each boundary package, and builds GHB's cf and fc arguments from the
+store: the node list and terms at the package's path, and the heads,
+conductances, and auxiliary values at its input context's, which the
+package points to. The Fortran gives only the package kind and the
+viscosity ratios, which it holds outside the store.
 
 Discretization: `dis.rs`, `disv.rs`, and `disu.rs` (in
 `rust/src/model/discretization/`) fill the reduced and user node numbers
