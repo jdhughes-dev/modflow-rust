@@ -35,7 +35,6 @@ module ParticleTracksModule
   use DroppedEventModule, only: DroppedEventType
   use ParticleEventsModule, only: ParticleEventDispatcherType
   use BaseDisModule, only: DisBaseType
-  use GeomUtilModule, only: transform
   use ParticleTrackEventBufferModule, only: ParticleTrackFileType
 
   implicit none

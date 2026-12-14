@@ -226,6 +226,8 @@ contains
         allocate (this%auxvar(0, size(this%flow)))
       end if
     case (SYNC_TERMS)
+      ! -- the FLOW-JA-FACE of the first time step, read by initialize
+      if (this%hasimeth1flowja) call copy_f64(this, A_FLOWJA, this%flowja)
       this%nbudterms = nbudterms
       n = nbudterms
       if (allocated(this%budtxtarray)) deallocate (this%budtxtarray)

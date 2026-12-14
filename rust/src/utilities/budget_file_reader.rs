@@ -60,18 +60,6 @@ impl BudgetFileReader {
         self.base.rewind(u);
     }
 
-    fn read_text(u: &mut Unit) -> [u8; 16] {
-        let mut b = [0u8; 16];
-        u.read_all(&mut b);
-        b
-    }
-
-    fn read_i32(u: &mut Unit) -> i32 {
-        let mut b = [0u8; 4];
-        u.read_all(&mut b);
-        i32_at(&b, 0)
-    }
-
     /// Read the header of the next record; false if there is none
     /// (read_header).
     pub fn read_header(&mut self, u: &mut Unit) -> Result<bool, InvalidMethod> {
@@ -106,27 +94,43 @@ impl BudgetFileReader {
         h.nval = i32_at(&b, 24);
         h.idum1 = i32_at(&b, 28);
         h.idum2 = i32_at(&b, 32);
+        // a header cut off by the end of the file is not a record
         let mut b = [0u8; 28];
-        u.read_all(&mut b);
-        h.imeth = i32_at(&b, 0);
-        h.delt = f64_at(&b, 4);
-        h.pertim = f64_at(&b, 12);
-        h.totim = f64_at(&b, 20);
-        if h.imeth == 6 {
-            h.srcmodelname = Self::read_text(u);
-            h.srcpackagename = Self::read_text(u);
-            h.dstmodelname = Self::read_text(u);
-            h.dstpackagename = Self::read_text(u);
-            h.ndat = Self::read_i32(u);
-            h.naux = h.ndat - 1;
-            let naux = h.naux.max(0) as usize;
-            let mut b = vec![0u8; naux * 16];
-            u.read_all(&mut b);
-            for i in 0..naux {
-                self.auxtxt.push(text_at(&b, i * 16));
+        let mut iostat = u.read(&mut b, false);
+        if iostat == 0 {
+            h.imeth = i32_at(&b, 0);
+            h.delt = f64_at(&b, 4);
+            h.pertim = f64_at(&b, 12);
+            h.totim = f64_at(&b, 20);
+        }
+        if iostat == 0 && h.imeth == 6 {
+            let mut b = [0u8; 68];
+            iostat = u.read(&mut b, false);
+            if iostat == 0 {
+                h.srcmodelname = text_at(&b, 0);
+                h.srcpackagename = text_at(&b, 16);
+                h.dstmodelname = text_at(&b, 32);
+                h.dstpackagename = text_at(&b, 48);
+                h.ndat = i32_at(&b, 64);
+                h.naux = h.ndat - 1;
+                let naux = h.naux.max(0) as usize;
+                let mut b = vec![0u8; naux * 16 + 4];
+                iostat = u.read(&mut b, false);
+                if iostat == 0 {
+                    for i in 0..naux {
+                        self.auxtxt.push(text_at(&b, i * 16));
+                    }
+                    h.nlist = i32_at(&b, naux * 16);
+                }
             }
-            h.nlist = Self::read_i32(u);
-        } else if h.imeth != 1 {
+        }
+        if iostat != 0 {
+            if iostat < 0 {
+                self.base.endoffile = true;
+            }
+            return Ok(false);
+        }
+        if h.imeth != 1 && h.imeth != 6 {
             return Err(InvalidMethod);
         }
         let pos = u.pos();
@@ -249,8 +253,11 @@ impl BudgetFileReader {
         self.nauxarray = vec![0; n];
         self.auxtxtarray = vec![BLANK16; maxaux.max(0) as usize * n];
         self.rewind(u);
+        // the values are read, as the Fortran does, so the arrays hold the
+        // first time step's, e.g. the FLOW-JA-FACE the flow model interface
+        // checks against the grid
         for ibudterm in 0..n {
-            if self.read_record(u, iout, false)? == READ_NONE {
+            if self.read_record(u, iout, true)? == READ_NONE {
                 break;
             }
             let h = self.base.header;
@@ -284,13 +291,15 @@ impl BudgetFileReader {
     }
 
     /// Index the start of each record (build_index).
-    pub fn build_index(&mut self, u: &mut Unit) -> Result<(), InvalidMethod> {
+    pub fn build_index(&mut self, u: &mut Unit, fsize: i64) -> Result<(), InvalidMethod> {
         self.base.start_index(u);
-        while self.read_record(u, 0, false)? != READ_NONE {
+        // a last record that extends past the end of the file, as from a
+        // run that stopped while writing, is left out
+        while self.read_record(u, 0, false)? != READ_NONE && self.base.record_end - 1 <= fsize {
             self.base.nrecords += 1;
         }
         self.base.rewind(u);
-        while self.read_record(u, 0, false)? != READ_NONE {
+        while self.read_record(u, 0, false)? != READ_NONE && self.base.record_end - 1 <= fsize {
             let p = self.base.header.pos;
             self.base.record_positions.push(p);
         }
@@ -376,7 +385,7 @@ mod tests {
         assert_eq!(r.nodesrc.as_deref(), Some(&[3, 7][..]));
         assert_eq!(r.auxvar.as_deref(), Some(&[-10.0, -20.0][..]));
         assert_eq!(r.base.headernext.unwrap().kstp, 2);
-        r.build_index(&mut u).unwrap();
+        r.build_index(&mut u, i64::MAX).unwrap();
         assert_eq!(r.base.nrecords, 6);
         assert_eq!(r.base.seek_to_index(&mut u, 4), Ok(()));
         assert_eq!(r.read_record(&mut u, 0, true), Ok(READ_FLOWJA));

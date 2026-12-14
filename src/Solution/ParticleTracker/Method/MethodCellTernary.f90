@@ -11,6 +11,7 @@ module MethodCellTernaryModule
   use CellDefnModule
   use SubcellTriModule, only: SubcellTriType, create_subcell_tri
   use ParticleModule
+  use GeomUtilModule, only: FrameType
   use GeomUtilModule, only: point_in_polygon
   implicit none
 
@@ -266,10 +267,9 @@ contains
       ! Transform model coordinates to local cell coordinates
       ! (translated/rotated but not scaled relative to model),
       ! track the particle over the cell, then transform back.
-      call particle%transform(xO, yO)
+      call particle%enter_frame(FrameType(xO, yO))
       call this%track(particle, 2, tmax)
-      call particle%transform(xO, yO, invert=.true.)
-      call particle%reset_transform()
+      call particle%leave_frame()
     end select
   end subroutine apply_mct
 
@@ -294,9 +294,8 @@ contains
             " for particle at ", particle%x, particle%y, particle%z
 
           call pstop(1)
-        else
-          particle%itrdomain(LEVEL_SUBFEATURE) = isc
         end if
+        particle%itrdomain(LEVEL_SUBFEATURE) = isc
       end if
       subcell%isubcell = isc
 

@@ -6,10 +6,14 @@
 //! barycentric coordinates alpha and beta. The exit time on each face is
 //! found by solving for the beta at which the path meets the face.
 
-use crate::utilities::constants::{DONE, DZERO};
+use crate::utilities::constants::{DONE, DSAME, DTEN, DZERO};
 use crate::utilities::geom_util::skew;
 use crate::utilities::guarded_div::guarded_div;
-use crate::utilities::math_util::{zero_br, zero_ch};
+use crate::utilities::math_util::{is_close, zero_br, zero_ch};
+
+/// Barycentric coordinates this close are treated as equal; narrower than
+/// the nudge that moves a particle off a subcell face (DSAMEBARY).
+pub const DSAMEBARY: f64 = DTEN * DSAME;
 
 /// Analytic path of a particle in a canonical triangle (the module data of
 /// TernarySolveUtils).
@@ -325,8 +329,9 @@ impl Ternary {
                 if vbeti >= DZERO {
                     texit = huge;
                 } else {
+                    // alpt within the edge, allowing roundoff at corners
                     let (t, alpt) = self.get_t_alpt(DZERO);
-                    if (DZERO..=DONE).contains(&alpt) {
+                    if (-DSAMEBARY..=DONE + DSAMEBARY).contains(&alpt) {
                         texit = t;
                     } else {
                         texit = huge;
@@ -425,13 +430,17 @@ impl Ternary {
         let texit2 = self.find_exit_bary(isolv, 2, itrifaceenter, alpi, beti, tol);
         let mut texit = texit0.min(texit1).min(texit2);
 
-        // the exit face is 1-based
-        let mut itrifaceexit = -1;
-        if texit == texit0 {
+        // the exit face is 1-based; exit times within roundoff are tied,
+        // as at a corner, and ties go to the lowest-numbered face
+        let mut itrifaceexit;
+        if is_close(texit0, texit, DSAME, DZERO) {
+            texit = texit0;
             itrifaceexit = 1;
-        } else if texit == texit1 {
+        } else if is_close(texit1, texit, DSAME, DZERO) {
+            texit = texit1;
             itrifaceexit = 2;
-        } else if texit == texit2 {
+        } else {
+            texit = texit2;
             itrifaceexit = 3;
         }
         if texit == f64::MAX {

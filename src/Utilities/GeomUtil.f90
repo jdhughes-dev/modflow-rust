@@ -1,5 +1,5 @@
 module GeomUtilModule
-  use iso_c_binding, only: c_int, c_double
+  use iso_c_binding, only: c_double
   use KindModule, only: I4B, DP, LGP
   use ErrorUtilModule, only: pstop
   use ConstantsModule, only: DZERO, DONE, DTWO, DHALF, &
@@ -9,27 +9,44 @@ module GeomUtilModule
   private
   public :: between, point_in_polygon, &
             get_node, get_ijk, get_jk, &
-            skew, transform, compose, &
+            skew, FrameType, to_frame, from_frame, &
             area, polygon_extent, shared_face, clamp_bary
 
-  !> @brief Transform arguments passed to Rust, each flag set if given
-  type, bind(C) :: AffineArgsType
-    real(c_double) :: xorigin, yorigin, zorigin, sinrot, cosrot
-    integer(c_int) :: ixorigin, iyorigin, izorigin, isinrot, icosrot, invert
-  end type AffineArgsType
+  !> @brief A local coordinate frame: a 2D rotation and 3D translation.
+  !!
+  !! The rotation is stored as a unit complex number representing an
+  !! angle: r = cos(a) + i sin(a). Treating a point as a complex number
+  !! p = x + iy, the product
+  !!
+  !!   r * p = (x cos(a) - y sin(a)) + i (x sin(a) + y cos(a))
+  !!
+  !! is the point rotated counterclockwise about the origin by angle a.
+  !! Multiplying by the conjugate, cos(a) - i sin(a), rotates it back.
+  !<
+  type :: FrameType
+    private
+    complex(DP) :: rotation = (DONE, DZERO) !< rotation of local axes, counterclockwise
+    complex(DP) :: origin = (DZERO, DZERO) !< x + i * y of local origin
+    real(DP) :: zorigin = DZERO !< z of local origin
+  end type FrameType
+
+  interface FrameType
+    module procedure :: new_frame
+  end interface FrameType
 
   interface
-    subroutine geom_rs_transform(a, p) bind(C, name='geom_rs_transform')
-      import :: AffineArgsType, c_double
-      type(AffineArgsType), intent(in) :: a
+    pure subroutine geom_rs_to_frame(f, p) bind(C, name='geom_rs_to_frame')
+      import :: c_double
+      real(c_double), dimension(5), intent(in) :: f
       real(c_double), dimension(3), intent(inout) :: p
-    end subroutine geom_rs_transform
+    end subroutine geom_rs_to_frame
 
-    subroutine geom_rs_compose(a, t) bind(C, name='geom_rs_compose')
-      import :: AffineArgsType, c_double
-      type(AffineArgsType), intent(in) :: a
-      real(c_double), dimension(5), intent(inout) :: t
-    end subroutine geom_rs_compose
+    pure subroutine geom_rs_from_frame(f, p) &
+      bind(C, name='geom_rs_from_frame')
+      import :: c_double
+      real(c_double), dimension(5), intent(in) :: f
+      real(c_double), dimension(3), intent(inout) :: p
+    end subroutine geom_rs_from_frame
   end interface
 
 contains
@@ -205,112 +222,63 @@ contains
     end if
   end function skew
 
-  !> @brief Apply a 3D translation and optional 2D rotation to coordinates.
-  subroutine transform(xin, yin, zin, &
-                       xout, yout, zout, &
-                       xorigin, yorigin, zorigin, &
-                       sinrot, cosrot, &
-                       invert)
-    ! -- dummy
-    real(DP) :: xin, yin, zin !< input coordinates
-    real(DP) :: xout, yout, zout !< output coordinates
-    real(DP), optional :: xorigin, yorigin, zorigin !< origin coordinates
-    real(DP), optional :: sinrot, cosrot !< sine and cosine of rotation
-    logical(LGP), optional :: invert !< whether to invert
-    ! -- local
-    type(AffineArgsType) :: a
+  !> @brief Make a frame from its origin and rotation.
+  pure function new_frame(xorigin, yorigin, zorigin, sinrot, cosrot) &
+    result(frame)
+    real(DP), intent(in) :: xorigin !< x of local origin
+    real(DP), intent(in) :: yorigin !< y of local origin
+    real(DP), intent(in), optional :: zorigin !< z of local origin
+    real(DP), intent(in), optional :: sinrot !< sine of rotation angle
+    real(DP), intent(in), optional :: cosrot !< cosine of rotation angle
+    type(FrameType) :: frame
+
+    frame%origin = cmplx(xorigin, yorigin, DP)
+    if (present(zorigin)) frame%zorigin = zorigin
+    if (present(sinrot) .and. present(cosrot)) &
+      frame%rotation = cmplx(cosrot, sinrot, DP)
+  end function new_frame
+
+  !> @brief Convert coordinates to the frame's local coordinates.
+  pure subroutine to_frame(frame, x, y, z)
+    type(FrameType), intent(in) :: frame !< local coordinate frame
+    real(DP), intent(inout) :: x, y, z !< coordinates
     real(c_double) :: p(3)
 
-    call affine_args(a, xorigin, yorigin, zorigin, sinrot, cosrot, invert)
-    p(1) = xin
-    p(2) = yin
-    p(3) = zin
-    ! an inverse without a translation leaves the output as it was
-    if (a%invert /= 0 .and. a%ixorigin + a%iyorigin + a%izorigin == 0) then
-      p(1) = xout
-      p(2) = yout
-      p(3) = zout
-    end if
-    call geom_rs_transform(a, p)
-    xout = p(1)
-    yout = p(2)
-    zout = p(3)
-  end subroutine transform
+    p(1) = x
+    p(2) = y
+    p(3) = z
+    call geom_rs_to_frame(frame_values(frame), p)
+    x = p(1)
+    y = p(2)
+    z = p(3)
+  end subroutine to_frame
 
-  !> @brief Compose an affine transform onto an existing one, or remove (invert) it.
-  subroutine compose(xorigin, yorigin, zorigin, &
-                     sinrot, cosrot, &
-                     xorigin_new, yorigin_new, zorigin_new, &
-                     sinrot_new, cosrot_new, &
-                     invert)
-    ! -- dummy
-    real(DP) :: xorigin, yorigin, zorigin !< cumulative transform T, origin (in/out)
-    real(DP) :: sinrot, cosrot !< cumulative transform T, rotation as (sin, cos) (in/out)
-    real(DP), optional :: xorigin_new, yorigin_new, zorigin_new !< transform A to compose, origin
-    real(DP), optional :: sinrot_new, cosrot_new !< transform A to compose, rotation as (sin, cos)
-    logical(LGP), optional :: invert !< whether to remove A rather than compose it
-    ! -- local
-    type(AffineArgsType) :: a
-    real(c_double) :: t(5)
+  !> @brief Convert coordinates from the frame's local coordinates.
+  pure subroutine from_frame(frame, x, y, z)
+    type(FrameType), intent(in) :: frame !< local coordinate frame
+    real(DP), intent(inout) :: x, y, z !< coordinates
+    real(c_double) :: p(3)
 
-    call affine_args(a, xorigin_new, yorigin_new, zorigin_new, &
-                     sinrot_new, cosrot_new, invert)
-    t(1) = xorigin
-    t(2) = yorigin
-    t(3) = zorigin
-    t(4) = sinrot
-    t(5) = cosrot
-    call geom_rs_compose(a, t)
-    xorigin = t(1)
-    yorigin = t(2)
-    zorigin = t(3)
-    sinrot = t(4)
-    cosrot = t(5)
-  end subroutine compose
+    p(1) = x
+    p(2) = y
+    p(3) = z
+    call geom_rs_from_frame(frame_values(frame), p)
+    x = p(1)
+    y = p(2)
+    z = p(3)
+  end subroutine from_frame
 
-  !> @brief Rust arguments for a transform, flagging the ones given
-  subroutine affine_args(a, xorigin, yorigin, zorigin, sinrot, cosrot, invert)
-    ! -- dummy
-    type(AffineArgsType), intent(out) :: a
-    real(DP), optional :: xorigin, yorigin, zorigin
-    real(DP), optional :: sinrot, cosrot
-    logical(LGP), optional :: invert
+  !> @brief Frame passed to Rust: origin x, y, z, rotation cosine, sine
+  pure function frame_values(frame) result(f)
+    type(FrameType), intent(in) :: frame !< local coordinate frame
+    real(c_double) :: f(5)
 
-    a%xorigin = DZERO
-    a%yorigin = DZERO
-    a%zorigin = DZERO
-    a%sinrot = DZERO
-    a%cosrot = DONE
-    a%ixorigin = 0
-    a%iyorigin = 0
-    a%izorigin = 0
-    a%isinrot = 0
-    a%icosrot = 0
-    a%invert = 0
-    if (present(xorigin)) then
-      a%xorigin = xorigin
-      a%ixorigin = 1
-    end if
-    if (present(yorigin)) then
-      a%yorigin = yorigin
-      a%iyorigin = 1
-    end if
-    if (present(zorigin)) then
-      a%zorigin = zorigin
-      a%izorigin = 1
-    end if
-    if (present(sinrot)) then
-      a%sinrot = sinrot
-      a%isinrot = 1
-    end if
-    if (present(cosrot)) then
-      a%cosrot = cosrot
-      a%icosrot = 1
-    end if
-    if (present(invert)) then
-      if (invert) a%invert = 1
-    end if
-  end subroutine affine_args
+    f(1) = real(frame%origin, DP)
+    f(2) = aimag(frame%origin)
+    f(3) = frame%zorigin
+    f(4) = real(frame%rotation, DP)
+    f(5) = aimag(frame%rotation)
+  end function frame_values
 
   !> @brief Calculate polygon area, with vertices given in CW or CCW order.
   function area(xv, yv, cw) result(a)

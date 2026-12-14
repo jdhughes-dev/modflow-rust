@@ -722,9 +722,10 @@ analytically. Rust finds the face the particle reaches first and returns,
 in order, the positions at the user tracking times it passes and where it
 leaves the subcell, stops at the end of the time step, or terminates. The
 particle moves into a
-cell's or subcell's local coordinates and back by translation and
-rotation (`utilities/geom_util.rs`); Rust also keeps the combined
-transform, so an event at any level can be reported in model coordinates.
+cell's or subcell's local coordinate frame and back by translation and
+rotation (`utilities/geom_util.rs`); the Fortran particle keeps the stack
+of frames it is in, so an event at any level can be reported in model
+coordinates.
 
 A cell of a vertex grid is divided into triangles
 (`method_subcell_ternary.rs`). The lateral velocity is interpolated from

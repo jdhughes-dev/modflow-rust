@@ -596,7 +596,7 @@ pub static EXG_GWFGWF: ComponentDef = ComponentDef {
     multi_package: true,
     advanced: false,
     idm: true,
-    subpackages: &[],
+    subpackages: &["GWF-GNC"],
     blocks: BLOCKS,
     params: PARAMS,
     aggregates: AGGREGATES,

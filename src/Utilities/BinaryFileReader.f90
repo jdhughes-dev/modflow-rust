@@ -25,7 +25,9 @@ module BinaryFileReaderModule
             bfr_rs_copy_text
 
   type :: BinaryFileHeaderType
-    integer(I8B) :: pos, size
+    integer(I8B) :: pos !< record start position
+    integer(I8B) :: size !< header size in file storage units
+    integer(I8B) :: datasize !< data size in file storage units
     integer(I4B) :: kper, kstp
     real(DP) :: pertim, totim
   contains
@@ -153,11 +155,12 @@ module BinaryFileReaderModule
       integer(c_int), intent(inout) :: ncrbud
       integer(c_int) :: istat
     end function bfr_rs_initialize
-    function bfr_rs_build_index(h, iu) result(istat) &
+    function bfr_rs_build_index(h, iu, fsize) result(istat) &
       bind(C, name='bfr_rs_build_index')
-      import :: c_ptr, c_int
+      import :: c_ptr, c_int, c_int64_t
       type(c_ptr), value :: h
       integer(c_int), value :: iu
+      integer(c_int64_t), value :: fsize
       integer(c_int) :: istat
     end function bfr_rs_build_index
     function bfr_rs_seek_to_index(h, iu, index) result(istat) &
@@ -233,12 +236,21 @@ contains
     str = trim(str)
   end function get_str
 
-  !> @brief Build an index of record positions in the file
+  !> @brief Build an index of record positions by scanning headers.
+  !!
+  !! Reads only headers and seeks past each record's data. A final record
+  !! that extends past the end of the file, as from a run that stopped
+  !! while writing, is left out of the index.
+  !<
   subroutine build_index(this)
     class(BinaryFileReaderType), intent(inout) :: this
+    ! local
+    integer(I8B) :: fsize
 
+    inquire (unit=this%inunit, size=fsize)
+    if (fsize < 0) call pstop(1, 'Cannot determine binary file size')
     call this%connect()
-    if (bfr_rs_build_index(this%rs, this%inunit) /= 0) then
+    if (bfr_rs_build_index(this%rs, this%inunit, fsize) /= 0) then
       call this%sync(0)
       call this%invalid_method()
     end if

@@ -1213,18 +1213,26 @@ impl<'a> Loader<'a> {
         match col {
             Column::CellId(v) => {
                 let g = self.grid_for(p)?;
-                if tok.clone().next_upper() == "NONE" {
-                    tok.next();
-                    v.push(None);
-                } else {
+                // a row holds one cell id, or NUMALPHAJ of them (GNC CELLIDSJ)
+                let count = match p.shape.first() {
+                    Some(&"NUMALPHAJ") => self.dim("NUMALPHAJ")?,
+                    _ => 1,
+                };
+                for _ in 0..count {
+                    if tok.clone().next_upper() == "NONE" {
+                        tok.next();
+                        v.push(None);
+                        continue;
+                    }
                     let ids: Vec<i32> = (0..g.ncelldim())
                         .map(|_| self.int(tok))
                         .collect::<Result<_>>()?;
-                    // a zero cell id means none, e.g. an SFR reach not connected
-                    // to the aquifer or a GNC without a second ghost node
+                    // a zero cell id means none, e.g. an SFR reach not
+                    // connected to the aquifer or a contributing GNC cell
+                    // left unused
                     if ids.iter().all(|&x| x == 0) {
                         v.push(None);
-                        return Ok(());
+                        continue;
                     }
                     let id = g
                         .cellid(&ids)

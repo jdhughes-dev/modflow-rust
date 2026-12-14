@@ -7,7 +7,7 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{PolyCell, TernaryCell, find_subcell};
+use super::{PolyCell, TernaryCell, initial_subcell};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
 
@@ -81,7 +81,8 @@ pub unsafe extern "C" fn prt_mct_rs_load(a: *mut TernaryCellArgs) {
     }
 }
 
-/// The subcell (1-based) holding (xi, yi), 0 if none (see `find_subcell`).
+/// The subcell (1-based) a particle at (xi, yi) starts in, 0 if none (see
+/// `initial_subcell`).
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn prt_mct_rs_find_subcell(
     a: *const TernaryCellArgs,
@@ -97,6 +98,6 @@ pub unsafe extern "C" fn prt_mct_rs_find_subcell(
             values(a.xvertnext, n),
             values(a.yvertnext, n),
         ];
-        find_subcell(verts, [a.xctr, a.yctr], xi, yi)
+        initial_subcell(verts, [a.xctr, a.yctr], [a.vctrx, a.vctry], xi, yi)
     }
 }

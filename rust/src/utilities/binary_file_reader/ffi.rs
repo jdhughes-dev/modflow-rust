@@ -193,15 +193,15 @@ pub extern "C" fn bfr_rs_initialize(
 
 /// Index the start of each record: 0, or -1 for an invalid method code.
 #[unsafe(no_mangle)]
-pub extern "C" fn bfr_rs_build_index(h: &mut Reader, iu: i32) -> i32 {
+pub extern "C" fn bfr_rs_build_index(h: &mut Reader, iu: i32, fsize: i64) -> i32 {
     h.unit.iu = iu;
     let Reader { unit, kind } = h;
     match kind {
         Kind::Head(r) => {
-            r.build_index(unit);
+            r.build_index(unit, fsize);
             0
         }
-        Kind::Budget(r) => status(r.build_index(unit).map(|_| 0)),
+        Kind::Budget(r) => status(r.build_index(unit, fsize).map(|_| 0)),
     }
 }
 

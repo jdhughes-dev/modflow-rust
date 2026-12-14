@@ -9,6 +9,7 @@
 
 pub mod ffi;
 
+use super::ternary_solve_utils::DSAMEBARY;
 use crate::utilities::constants::{DHALF, DONE, DSIX, DTWO, DZERO};
 
 /// A polygonal cell (CellDefnType).
@@ -357,8 +358,8 @@ impl TernaryCell {
         hcsum
     }
 
-    /// The subcell (1-based) holding the point (xi, yi), in cell
-    /// coordinates, or 0 if none does.
+    /// The subcell (1-based) a particle at (xi, yi), in cell coordinates,
+    /// starts in, or 0 if none (load_subcell).
     pub fn find_subcell(&self, xi: f64, yi: f64) -> i32 {
         let verts = [
             &self.xvert[..],
@@ -366,22 +367,56 @@ impl TernaryCell {
             &self.xvertnext,
             &self.yvertnext,
         ];
-        find_subcell(verts, [self.xctr, self.yctr], xi, yi)
+        initial_subcell(
+            verts,
+            [self.xctr, self.yctr],
+            [self.vctrx, self.vctry],
+            xi,
+            yi,
+        )
     }
 }
 
-/// The triangle (1-based) closest to holding the point (xi, yi), the one
-/// with the largest min(alpha, gamma), of those with corners at each
-/// vertex, the next one, and the centroid `ctr`; 0 if there are none
-/// (load_subcell). `verts` holds x, y, next x, and next y.
-pub fn find_subcell(verts: [&[f64]; 4], ctr: [f64; 2], xi: f64, yi: f64) -> i32 {
+/// The subcell (1-based) a particle at (xi, yi) starts in, 0 if none
+/// (load_subcell). At the centroid `ctr`, where all subcells meet, it is
+/// the subcell the centroid velocity `vctr` points into; if the flow is
+/// stagnant there, the choice is arbitrary. `verts` holds x, y, next x,
+/// and next y.
+pub fn initial_subcell(verts: [&[f64]; 4], ctr: [f64; 2], vctr: [f64; 2], xi: f64, yi: f64) -> i32 {
+    let (mut isc, betai) = find_subcell(verts, ctr, xi, yi);
+    if isc > 0 && betai >= DONE - DSAMEBARY {
+        let vmag = vctr[0].hypot(vctr[1]);
+        if vmag > DZERO {
+            let dist = (verts[0][0] - ctr[0]).hypot(verts[1][0] - ctr[1]);
+            (isc, _) = find_subcell(
+                verts,
+                ctr,
+                ctr[0] + dist * vctr[0] / vmag,
+                ctr[1] + dist * vctr[1] / vmag,
+            );
+        }
+    }
+    isc
+}
+
+/// The triangle (1-based) closest to holding the point (xi, yi), of those
+/// with corners at each vertex, the next one, and the centroid `ctr`, and
+/// the point's beta in it; 0 if none (find_subcell). The closest is the
+/// one with the largest min(alpha, gamma). A point within DSAMEBARY of the
+/// side between two triangles, from the centroid to a vertex, goes to the
+/// triangle on the left looking from the centroid toward the vertex: with
+/// the vertices clockwise, the one whose gamma is zero on that side.
+/// `verts` holds x, y, next x, and next y.
+pub fn find_subcell(verts: [&[f64]; 4], ctr: [f64; 2], xi: f64, yi: f64) -> (i32, f64) {
     let [xvert, yvert, xvertnext, yvertnext] = verts;
     let mut isc = 0;
+    let mut betai = DZERO;
     let mut dmax = -f64::MAX;
+    let mut ongammax = false;
+    let [x2, y2] = ctr;
     for iv0 in 0..xvert.len() {
         let (x0, y0) = (xvert[iv0], yvert[iv0]);
         let (x1, y1) = (xvertnext[iv0], yvertnext[iv0]);
-        let [x2, y2] = ctr;
         let x1rel = x1 - x0;
         let y1rel = y1 - y0;
         let x2rel = x2 - x0;
@@ -391,16 +426,20 @@ pub fn find_subcell(verts: [&[f64]; 4], ctr: [f64; 2], xi: f64, yi: f64) -> i32 
         let d12 = x1rel * y2rel - y1rel * x2rel;
         let di1 = xi * y1rel - yi * x1rel;
         let d01 = x0 * y1rel - y0 * x1rel;
-        let alphai = (di2 - d02) / d12;
-        let betai = -(di1 - d01) / d12;
-        // the particle is in the cell, so beta needs no check
-        let dmin = alphai.min(DONE - alphai - betai);
-        if dmin > dmax {
+        let alpha = (di2 - d02) / d12;
+        let beta = -(di1 - d01) / d12;
+        let gamma = DONE - alpha - beta;
+        // the point is in the cell, so beta needs no check
+        let dmin = if gamma < alpha { gamma } else { alpha };
+        let ongam = gamma <= alpha;
+        if dmin > dmax + DSAMEBARY || (dmin >= dmax - DSAMEBARY && ongam && !ongammax) {
             dmax = dmin;
+            ongammax = ongam;
             isc = iv0 as i32 + 1;
+            betai = beta;
         }
     }
-    isc
+    (isc, betai)
 }
 
 #[cfg(test)]
@@ -446,5 +485,16 @@ mod tests {
         assert_eq!(c.find_subcell(0.9, 0.5), 2);
         assert_eq!(c.find_subcell(0.5, 0.1), 3);
         assert_eq!(c.find_subcell(0.1, 0.5), 4);
+    }
+
+    #[test]
+    fn points_on_internal_faces_and_the_centroid_pick_one_subcell() {
+        let c = square(0.5);
+        // on the side from the centroid to vertex 2 (1, 1), between
+        // subcells 1 and 2: the one on the left looking toward the vertex
+        assert_eq!(c.find_subcell(0.75, 0.75), 1);
+        assert_eq!(c.find_subcell(0.25, 0.25), 3);
+        // at the centroid, the subcell the flow (+x) points into
+        assert_eq!(c.find_subcell(0.5, 0.5), 2);
     }
 }

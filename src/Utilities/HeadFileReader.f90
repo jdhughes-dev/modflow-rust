@@ -63,7 +63,8 @@ contains
     ncrbud = 0
     istat = bfr_rs_initialize(this%rs, iu, iout, c_funloc(bfr_write_line), &
                               ncrbud)
-    call this%sync(0)
+    ! -- the head array of the last record initialize read
+    call this%sync(A_HEAD)
   end subroutine initialize
 
   !< @brief read header only

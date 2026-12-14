@@ -218,7 +218,7 @@ pub static SIM_TDIS: ComponentDef = ComponentDef {
     multi_package: false,
     advanced: false,
     idm: true,
-    subpackages: &[],
+    subpackages: &["UTL-ATS"],
     blocks: BLOCKS,
     params: PARAMS,
     aggregates: AGGREGATES,

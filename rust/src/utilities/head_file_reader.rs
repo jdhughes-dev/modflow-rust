@@ -80,8 +80,10 @@ impl HeadFileReader {
             self.lines
                 .push("Reading binary file to determine number of records per time step.".into());
         }
+        // the values are read, as the Fortran does, so the head array holds
+        // a layer's values, e.g. for the flow model interface grid check
         loop {
-            if !self.read_record(u, false) {
+            if !self.read_record(u, true) {
                 break;
             }
             if kstp_last != self.base.header.kstp || kper_last != self.base.header.kper {
@@ -99,13 +101,15 @@ impl HeadFileReader {
     }
 
     /// Index the start of each record (build_index).
-    pub fn build_index(&mut self, u: &mut Unit) {
+    pub fn build_index(&mut self, u: &mut Unit, fsize: i64) {
         self.base.start_index(u);
-        while self.read_record(u, false) {
+        // a last record that extends past the end of the file, as from a
+        // run that stopped while writing, is left out
+        while self.read_record(u, false) && self.base.record_end - 1 <= fsize {
             self.base.nrecords += 1;
         }
         self.base.rewind(u);
-        while self.read_record(u, false) {
+        while self.read_record(u, false) && self.base.record_end - 1 <= fsize {
             let p = self.base.header.pos;
             self.base.record_positions.push(p);
         }
@@ -159,7 +163,7 @@ mod tests {
         assert!(r.base.endoffile);
         assert!(r.base.headernext.is_none());
         assert!(!r.read_record(&mut u, true));
-        r.build_index(&mut u);
+        r.build_index(&mut u, i64::MAX);
         assert_eq!(r.base.nrecords, 3);
         assert_eq!(r.base.record_positions, [1, 69, 137]);
         assert_eq!(r.base.seek_to_index(&mut u, 3), Ok(()));

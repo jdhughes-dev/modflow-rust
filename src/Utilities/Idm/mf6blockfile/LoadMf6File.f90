@@ -698,7 +698,8 @@ contains
   !!
   !<
   subroutine parse_structarray_block(this, iblk)
-    use StructArrayModule, only: StructArrayType, constructStructArray
+    use StructArrayModule, only: StructArrayType, constructStructArray, &
+                                 destructStructArray
     use LoadContextModule, only: LoadContextType, is_feature_keystring
     class(LoadMf6FileType) :: this
     integer(I4B), intent(in) :: iblk
@@ -804,10 +805,26 @@ contains
             call store_error(errmsg)
             call this%parser%StoreErrorUnit()
           end if
+          ! a negative row count from input is invalid; only a block without
+          ! a given dimension uses deferred sizing. A negative sum comes from
+          ! per-row counts (e.g. NLAKECONN), which the package checks itself.
+          if (is_sum_shape .and. nrows < 0) then
+            nrows = -1
+          else if (nrows < 0) then
+            write (errmsg, '(3a,i0,a)') 'Dimension "', trim(shape_name), &
+              '" must not be negative (found ', nrows, ').'
+            call store_error(errmsg)
+            call this%parser%StoreErrorUnit()
+          end if
         end if
       end if
       ! -- else: shape variable not found; nrows stays at its initial -1, so
       !    the block falls back to deferred sizing
+    end if
+
+    ! a repeated block replaces the reader of the previous instance
+    if (associated(this%structarray)) then
+      call destructStructArray(this%structarray)
     end if
 
     ! create a structured array; use a larger deferred init for blocks with no
@@ -893,6 +910,9 @@ contains
                                                     this%ts_active, &
                                                     this%iout, this%filename)
     end if
+
+    ! set number of rows read
+    if (associated(ctx%nbound)) ctx%nbound = nrowsread
 
     ! record which rows of time series capable columns are linked
     call this%alloc_tslink(iblk)
@@ -2343,11 +2363,11 @@ contains
   !<
   subroutine load_rs_item(this, iblk, idt, irsblk, item, kind, nvals)
     use ConstantsModule, only: LENBIGLINE, LENAUXNAME, LENPACKAGENAME
+    use LoadContextModule, only: check_developmode_param
     use ArrayHandlersModule, only: expandarray
     use InputOutputModule, only: upcase, urdaux
     use MemoryManagerModule, only: mem_reallocate
     use CharacterStringModule, only: CharacterStringType
-    use LoadContextModule, only: check_developmode_param
     class(LoadMf6FileType) :: this
     integer(I4B), intent(in) :: iblk
     type(InputParamDefinitionType), pointer, intent(in) :: idt

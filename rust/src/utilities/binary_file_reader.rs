@@ -183,6 +183,8 @@ pub struct BinaryFileReader {
     pub header: Header,
     /// the time step of the next record, if there is one
     pub headernext: Option<Header>,
+    /// position just past the last record read
+    pub record_end: i64,
 }
 
 impl BinaryFileReader {
@@ -194,6 +196,7 @@ impl BinaryFileReader {
             record_positions: Vec::new(),
             header: Header::new(),
             headernext: Some(Header::new()),
+            record_end: 0,
         }
     }
 
@@ -208,10 +211,11 @@ impl BinaryFileReader {
     /// Read the time step of the next record, if any, and return to its
     /// start (peek_record).
     pub fn peek_record(&mut self, u: &mut Unit) {
+        let pos = u.pos();
+        self.record_end = pos;
         if self.endoffile {
             return;
         }
-        let pos = u.pos();
         let next = self.headernext.get_or_insert_with(Header::new);
         next.pos = pos;
         let mut b = [0u8; 8];

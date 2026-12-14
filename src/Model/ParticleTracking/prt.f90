@@ -76,6 +76,25 @@ module PrtModule
       real(c_double) :: tmax
     end function prt_rs_max_time
 
+    pure function prt_rs_specified_end(tend, times, n) result(t) &
+      bind(C, name='prt_rs_specified_end')
+      import :: c_int, c_double
+      real(c_double), value :: tend
+      real(c_double), dimension(*), intent(in) :: times
+      integer(c_int), value :: n
+      real(c_double) :: t
+    end function prt_rs_specified_end
+
+    function prt_rs_release_stop_time(tstop, stoptime, stoptraveltime, &
+                                      times, n) result(t) &
+      bind(C, name='prt_rs_release_stop_time')
+      import :: c_int, c_double
+      real(c_double), value :: tstop, stoptime, stoptraveltime
+      real(c_double), dimension(*), intent(in) :: times
+      integer(c_int), value :: n
+      real(c_double) :: t
+    end function prt_rs_release_stop_time
+
     function prt_rs_timed_out(istatus, ttrack, tstop, iend) &
       result(itimeout) bind(C, name='prt_rs_timed_out')
       import :: c_int, c_double
@@ -1169,6 +1188,10 @@ contains
             ! The particle was released this time step; emit a
             ! release event.
             call this%method%release(particle)
+            ! Report a tracking time equal to the release time now,
+            ! before the particle moves or terminates.
+            if (any(this%oc%tracktimes%times == particle%ttrack)) &
+              call this%method%usertime(particle)
             ! A stop time from STOPTRAVELTIME is a computed sum;
             ! substitute a tracking time just after it, but not past
             ! STOPTIME. Once, at release, so it can't creep further.
