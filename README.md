@@ -163,7 +163,8 @@ against `bin/`.
    package budget objects, output control, the output of observations,
    the values of time series and time-array series, and the binary head,
    budget, and grid file readers, the flow model interface, and the
-   convergence and retry state of a time step (see below).
+   convergence and retry state of a time step, and the order of the
+   stages of a time step and whether the run goes on (see below).
    The run loop moves in two parts. First Rust decides when: the time
    advance, the retry of a failed step, the convergence decisions, and the
    order of the stages, while the Fortran still calls each stage of its
@@ -1017,8 +1018,13 @@ whether the last try failed, and the retry number), in a struct the Fortran
 `SimVariablesModule` owns; its variables of the old names point into it, so
 the packages that read them are unchanged. `rust/src/utilities/sim.rs`
 resets and checks convergence at the end of a time step, and
-`rust/src/mf6core.rs` decides whether a time step that failed is tried
-again, with the shorter step adaptive time stepping gives.
+`rust/src/mf6core.rs` gives the stages that prepare, run, and finalize a
+time step, in order (reading and preparing the models before the
+exchanges, the time step limits, the output of the simulation mode), and
+the Fortran runs each over its lists of models, exchanges, connections,
+solutions, and solution groups; it also decides whether a time step that
+failed is tried again, with the shorter step adaptive time stepping gives,
+and whether the run goes on to another time step.
 `rust/src/solution/solution_group.rs` decides the Picard iterations of a
 solution group: whether to start another, whether a converged group is
 solved once more to write its output, and whether the group failed the

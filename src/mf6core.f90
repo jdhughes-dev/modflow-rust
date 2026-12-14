@@ -37,7 +37,64 @@ module Mf6CoreModule
       integer(c_int), value :: finished_trying
       integer(c_int) :: retry
     end function mf6core_rs_retry_timestep
+    function mf6core_rs_prepare_stage(next) result(code) &
+      bind(C, name='mf6core_rs_prepare_stage')
+      use, intrinsic :: iso_c_binding, only: c_int
+      integer(c_int), intent(inout) :: next
+      integer(c_int) :: code
+    end function mf6core_rs_prepare_stage
+    function mf6core_rs_do_stage(c, next) result(code) &
+      bind(C, name='mf6core_rs_do_stage')
+      use, intrinsic :: iso_c_binding, only: c_int
+      use SimVariablesModule, only: SimControlType
+      type(SimControlType), intent(in) :: c
+      integer(c_int), intent(inout) :: next
+      integer(c_int) :: code
+    end function mf6core_rs_do_stage
+    function mf6core_rs_finalize_stage(isim_mode, next) result(code) &
+      bind(C, name='mf6core_rs_finalize_stage')
+      use, intrinsic :: iso_c_binding, only: c_int
+      integer(c_int), value :: isim_mode
+      integer(c_int), intent(inout) :: next
+      integer(c_int) :: code
+    end function mf6core_rs_finalize_stage
+    function mf6core_rs_run_continues(endofsimulation, has_converged) &
+      result(continues) bind(C, name='mf6core_rs_run_continues')
+      use, intrinsic :: iso_c_binding, only: c_int
+      integer(c_int), value :: endofsimulation
+      integer(c_int), value :: has_converged
+      integer(c_int) :: continues
+    end function mf6core_rs_run_continues
   end interface
+
+  ! Stage codes, shared with rust/src/mf6core.rs (without STAGE_)
+  ! -- prepare a time step
+  integer(I4B), parameter :: STAGE_TDIS_COUNTERS = 1
+  integer(I4B), parameter :: STAGE_IDM_RP = 2
+  integer(I4B), parameter :: STAGE_MODEL_RP = 3
+  integer(I4B), parameter :: STAGE_SYNC_BFR_EXG_RP = 4
+  integer(I4B), parameter :: STAGE_EXG_RP = 5
+  integer(I4B), parameter :: STAGE_CON_RP = 6
+  integer(I4B), parameter :: STAGE_SYNC_AFT_CON_RP = 7
+  integer(I4B), parameter :: STAGE_CONVERGE_RESET = 8
+  integer(I4B), parameter :: STAGE_MODEL_DT = 9
+  integer(I4B), parameter :: STAGE_EXG_DT = 10
+  integer(I4B), parameter :: STAGE_CON_DT = 11
+  integer(I4B), parameter :: STAGE_SLN_DT = 12
+  integer(I4B), parameter :: STAGE_EXPORT_PREPARE = 13
+  integer(I4B), parameter :: STAGE_TDIS_TIMESTEP = 14
+  integer(I4B), parameter :: STAGE_TS_ADVANCE = 15
+  ! -- run a try of a time step
+  integer(I4B), parameter :: STAGE_SGP_CA = 21
+  ! -- finalize a time step
+  integer(I4B), parameter :: STAGE_MODEL_MESSAGE = 31
+  integer(I4B), parameter :: STAGE_OUTPUT_START = 32
+  integer(I4B), parameter :: STAGE_MODEL_OT = 33
+  integer(I4B), parameter :: STAGE_EXG_OT = 34
+  integer(I4B), parameter :: STAGE_CON_OT = 35
+  integer(I4B), parameter :: STAGE_SLN_OT = 36
+  integer(I4B), parameter :: STAGE_EXPORT_STEP = 37
+  integer(I4B), parameter :: STAGE_OUTPUT_STOP = 38
 
 contains
 
@@ -59,14 +116,13 @@ contains
     ! initialize simulation
     call Mf6Initialize()
     !
-    ! -- time loop
-    do while (.not. endofsimulation)
+    ! -- time loop, while Rust says the run goes on
+    hasConverged = .true.
+    do while (mf6core_rs_run_continues(merge(1, 0, endofsimulation), &
+                                       merge(1, 0, hasConverged)) /= 0)
 
       ! perform a time step
       hasConverged = Mf6Update()
-
-      ! if not converged, break
-      if (.not. hasConverged) exit
 
     end do
     !
@@ -518,10 +574,6 @@ contains
     use ConstantsModule, only: LINELENGTH, MNORMAL, MVALIDATE
     use TdisModule, only: tdis_set_counters, tdis_set_timestep, &
                           kstp, kper
-    use ListsModule, only: basemodellist, baseexchangelist
-    use BaseModelModule, only: BaseModelType, GetBaseModelFromList
-    use BaseExchangeModule, only: BaseExchangeType, GetBaseExchangeFromList
-    use BaseSolutionModule, only: BaseSolutionType, GetBaseSolutionFromList
     use SimModule, only: converge_reset
     use SimVariablesModule, only: isim_mode
     use IdmLoadModule, only: idm_rp, idm_ts_advance
@@ -533,96 +585,88 @@ contains
     class(BaseSolutionType), pointer :: sp => null()
     character(len=LINELENGTH) :: line
     character(len=LINELENGTH) :: fmt
-    integer(I4B) :: im
-    integer(I4B) :: ie
-    integer(I4B) :: ic
-    integer(I4B) :: is
+    integer(I4B) :: i
+    integer(I4B) :: next
+    integer(I4B) :: code
 
     ! start timer
     call g_prof%start("Prepare time step", g_prof%tmr_prep_tstp)
 
-    !
-    ! -- initialize fmt
     fmt = "(/,a,/)"
-    !
-    ! -- period update
-    call tdis_set_counters()
-    !
-    ! -- set base line
-    write (line, '(a,i0,a,i0,a)') &
-      'start timestep kper="', kper, '" kstp="', kstp, '" mode="'
-    !
-    ! -- evaluate simulation mode
-    select case (isim_mode)
-    case (MVALIDATE)
-      line = trim(line)//'validate"'
-    case (MNORMAL)
-      line = trim(line)//'normal"'
-    end select
+    line = ''
 
-    ! -- load dynamic input
-    call idm_rp()
-
-    ! -- Read and prepare each model
-    do im = 1, basemodellist%Count()
-      mp => GetBaseModelFromList(basemodellist, im)
-      call mp%model_message(line, fmt=fmt)
-      call mp%model_rp()
+    ! -- run the stages Rust gives, in order
+    next = 0
+    do
+      code = mf6core_rs_prepare_stage(next)
+      select case (code)
+      case (0)
+        exit
+      case (STAGE_TDIS_COUNTERS)
+        ! -- period update, and the start message for the time step
+        call tdis_set_counters()
+        write (line, '(a,i0,a,i0,a)') &
+          'start timestep kper="', kper, '" kstp="', kstp, '" mode="'
+        select case (isim_mode)
+        case (MVALIDATE)
+          line = trim(line)//'validate"'
+        case (MNORMAL)
+          line = trim(line)//'normal"'
+        end select
+      case (STAGE_IDM_RP)
+        call idm_rp()
+      case (STAGE_MODEL_RP)
+        do i = 1, basemodellist%Count()
+          mp => GetBaseModelFromList(basemodellist, i)
+          call mp%model_message(line, fmt=fmt)
+          call mp%model_rp()
+        end do
+      case (STAGE_SYNC_BFR_EXG_RP)
+        call run_ctrl%at_stage(STG_BFR_EXG_RP)
+      case (STAGE_EXG_RP)
+        do i = 1, baseexchangelist%Count()
+          ep => GetBaseExchangeFromList(baseexchangelist, i)
+          call ep%exg_rp()
+        end do
+      case (STAGE_CON_RP)
+        do i = 1, baseconnectionlist%Count()
+          mc => get_smc_from_list(baseconnectionlist, i)
+          call mc%exg_rp()
+        end do
+      case (STAGE_SYNC_AFT_CON_RP)
+        call run_ctrl%at_stage(STG_AFT_CON_RP)
+      case (STAGE_CONVERGE_RESET)
+        call converge_reset()
+      case (STAGE_MODEL_DT)
+        do i = 1, basemodellist%Count()
+          mp => GetBaseModelFromList(basemodellist, i)
+          call mp%model_dt()
+        end do
+      case (STAGE_EXG_DT)
+        do i = 1, baseexchangelist%Count()
+          ep => GetBaseExchangeFromList(baseexchangelist, i)
+          call ep%exg_dt()
+        end do
+      case (STAGE_CON_DT)
+        do i = 1, baseconnectionlist%Count()
+          mc => get_smc_from_list(baseconnectionlist, i)
+          call mc%exg_dt()
+        end do
+      case (STAGE_SLN_DT)
+        do i = 1, basesolutionlist%Count()
+          sp => GetBaseSolutionFromList(basesolutionlist, i)
+          call sp%sln_dt()
+        end do
+      case (STAGE_EXPORT_PREPARE)
+        call export_post_prepare()
+      case (STAGE_TDIS_TIMESTEP)
+        call tdis_set_timestep()
+      case (STAGE_TS_ADVANCE)
+        call idm_ts_advance()
+      case default
+        call unknown_stage(code)
+      end select
     end do
-    !
-    ! -- Synchronize
-    call run_ctrl%at_stage(STG_BFR_EXG_RP)
-    !
-    ! -- Read and prepare each exchange
-    do ie = 1, baseexchangelist%Count()
-      ep => GetBaseExchangeFromList(baseexchangelist, ie)
-      call ep%exg_rp()
-    end do
-    !
-    ! -- Read and prepare each connection
-    do ic = 1, baseconnectionlist%Count()
-      mc => get_smc_from_list(baseconnectionlist, ic)
-      call mc%exg_rp()
-    end do
-    !
-    ! -- Synchronize
-    call run_ctrl%at_stage(STG_AFT_CON_RP)
-    !
-    ! -- reset simulation convergence flag
-    call converge_reset()
-    !
-    ! -- time update for each model
-    do im = 1, basemodellist%Count()
-      mp => GetBaseModelFromList(basemodellist, im)
-      call mp%model_dt()
-    end do
-    !
-    ! -- time update for each exchange
-    do ie = 1, baseexchangelist%Count()
-      ep => GetBaseExchangeFromList(baseexchangelist, ie)
-      call ep%exg_dt()
-    end do
-    !
-    ! -- time update for each connection
-    do ic = 1, baseconnectionlist%Count()
-      mc => get_smc_from_list(baseconnectionlist, ic)
-      call mc%exg_dt()
-    end do
-    !
-    ! -- time update for each solution
-    do is = 1, basesolutionlist%Count()
-      sp => GetBaseSolutionFromList(basesolutionlist, is)
-      call sp%sln_dt()
-    end do
-    !
-    ! -- update exports
-    call export_post_prepare()
-    !
-    ! -- set time step
-    call tdis_set_timestep()
-
-    ! timeseries advance
-    call idm_ts_advance()
 
     ! stop timer
     call g_prof%stop(g_prof%tmr_prep_tstp)
@@ -640,13 +684,13 @@ contains
   subroutine Mf6DoTimestep()
     ! --  modules
     use KindModule, only: I4B
-    use ListsModule, only: solutiongrouplist
-    use SimVariablesModule, only: iFailedStepRetry, sim_control
-    use SolutionGroupModule, only: SolutionGroupType, GetSolutionGroupFromList
+    use SimVariablesModule, only: sim_control
     use IdmLoadModule, only: idm_ts_advance
     ! -- local variables
     class(SolutionGroupType), pointer :: sgp => null()
     integer(I4B) :: isg
+    integer(I4B) :: next
+    integer(I4B) :: code
     logical :: finishedTrying
 
     ! start timer
@@ -660,14 +704,23 @@ contains
     call mf6core_rs_begin_timestep(sim_control)
     retryloop: do
 
-      if (iFailedStepRetry > 0) then
-        ! timeseries advance
-        call idm_ts_advance()
-      end if
-
-      do isg = 1, solutiongrouplist%Count()
-        sgp => GetSolutionGroupFromList(solutiongrouplist, isg)
-        call sgp%sgp_ca()
+      ! -- run the stages of this try Rust gives, in order
+      next = 0
+      do
+        code = mf6core_rs_do_stage(sim_control, next)
+        select case (code)
+        case (0)
+          exit
+        case (STAGE_TS_ADVANCE)
+          call idm_ts_advance()
+        case (STAGE_SGP_CA)
+          do isg = 1, solutiongrouplist%Count()
+            sgp => GetSolutionGroupFromList(solutiongrouplist, isg)
+            call sgp%sgp_ca()
+          end do
+        case default
+          call unknown_stage(code)
+        end select
       end do
 
       call sim_step_retry(finishedTrying)
@@ -727,11 +780,7 @@ contains
   function Mf6FinalizeTimestep() result(hasConverged)
     ! -- modules
     use KindModule, only: I4B
-    use ConstantsModule, only: LINELENGTH, MNORMAL, MVALIDATE
-    use ListsModule, only: basesolutionlist, basemodellist, baseexchangelist
-    use BaseModelModule, only: BaseModelType, GetBaseModelFromList
-    use BaseExchangeModule, only: BaseExchangeType, GetBaseExchangeFromList
-    use BaseSolutionModule, only: BaseSolutionType, GetBaseSolutionFromList
+    use ConstantsModule, only: LINELENGTH
     use SimModule, only: converge_check
     use SimVariablesModule, only: isim_mode
     use SourceLoadModule, only: export_post_step
@@ -744,10 +793,9 @@ contains
     class(SpatialModelConnectionType), pointer :: mc => null()
     character(len=LINELENGTH) :: line
     character(len=LINELENGTH) :: fmt
-    integer(I4B) :: im
-    integer(I4B) :: ix
-    integer(I4B) :: ic
-    integer(I4B) :: is
+    integer(I4B) :: i
+    integer(I4B) :: next
+    integer(I4B) :: code
     !
     ! -- initialize format and line
     fmt = "(/,a,/)"
@@ -756,52 +804,52 @@ contains
     ! start timer
     call g_prof%start("Finalize time step", g_prof%tmr_final_tstp)
 
-    !
-    ! -- evaluate simulation mode
-    select case (isim_mode)
-    case (MVALIDATE)
-      !
-      ! -- Write final message for timestep for each model
-      do im = 1, basemodellist%Count()
-        mp => GetBaseModelFromList(basemodellist, im)
-        call mp%model_message(line, fmt=fmt)
-      end do
-    case (MNORMAL)
-
-      call g_prof%start("Write output", g_prof%tmr_output)
-      !
-      ! -- Write output and final message for timestep for each model
-      do im = 1, basemodellist%Count()
-        mp => GetBaseModelFromList(basemodellist, im)
-        call mp%model_ot()
-        call mp%model_message(line, fmt=fmt)
-      end do
-      !
-      ! -- Write output for each exchange
-      do ix = 1, baseexchangelist%Count()
-        ep => GetBaseExchangeFromList(baseexchangelist, ix)
-        call ep%exg_ot()
-      end do
-      !
-      ! -- Write output for each connection
-      do ic = 1, baseconnectionlist%Count()
-        mc => get_smc_from_list(baseconnectionlist, ic)
-        call mc%exg_ot()
-      end do
-      !
-      ! -- Write output for each solution
-      do is = 1, basesolutionlist%Count()
-        sp => GetBaseSolutionFromList(basesolutionlist, is)
-        call sp%sln_ot()
-      end do
-      !
-      ! -- update exports
-      call g_prof%start("NetCDF export", g_prof%tmr_nc_export)
-      call export_post_step()
-      call g_prof%stop(g_prof%tmr_nc_export)
-
-      call g_prof%stop(g_prof%tmr_output)
-    end select
+    ! -- run the stages Rust gives for the simulation mode, in order
+    next = 0
+    do
+      code = mf6core_rs_finalize_stage(isim_mode, next)
+      select case (code)
+      case (0)
+        exit
+      case (STAGE_MODEL_MESSAGE)
+        do i = 1, basemodellist%Count()
+          mp => GetBaseModelFromList(basemodellist, i)
+          call mp%model_message(line, fmt=fmt)
+        end do
+      case (STAGE_OUTPUT_START)
+        call g_prof%start("Write output", g_prof%tmr_output)
+      case (STAGE_MODEL_OT)
+        ! -- output and end message of each model
+        do i = 1, basemodellist%Count()
+          mp => GetBaseModelFromList(basemodellist, i)
+          call mp%model_ot()
+          call mp%model_message(line, fmt=fmt)
+        end do
+      case (STAGE_EXG_OT)
+        do i = 1, baseexchangelist%Count()
+          ep => GetBaseExchangeFromList(baseexchangelist, i)
+          call ep%exg_ot()
+        end do
+      case (STAGE_CON_OT)
+        do i = 1, baseconnectionlist%Count()
+          mc => get_smc_from_list(baseconnectionlist, i)
+          call mc%exg_ot()
+        end do
+      case (STAGE_SLN_OT)
+        do i = 1, basesolutionlist%Count()
+          sp => GetBaseSolutionFromList(basesolutionlist, i)
+          call sp%sln_ot()
+        end do
+      case (STAGE_EXPORT_STEP)
+        call g_prof%start("NetCDF export", g_prof%tmr_nc_export)
+        call export_post_step()
+        call g_prof%stop(g_prof%tmr_nc_export)
+      case (STAGE_OUTPUT_STOP)
+        call g_prof%stop(g_prof%tmr_output)
+      case default
+        call unknown_stage(code)
+      end select
+    end do
     !
     ! -- Check if we're done
     call converge_check(hasConverged)
@@ -810,5 +858,16 @@ contains
     call g_prof%stop(g_prof%tmr_final_tstp)
 
   end function Mf6FinalizeTimestep
+
+  !> @brief Stop on a stage code the Fortran does not know
+  !<
+  subroutine unknown_stage(code)
+    use ErrorUtilModule, only: pstop
+    integer(I4B), intent(in) :: code
+    character(len=64) :: msg
+
+    write (msg, '(a,i0)') 'unknown run loop stage ', code
+    call pstop(1, trim(msg))
+  end subroutine unknown_stage
 
 end module Mf6CoreModule
