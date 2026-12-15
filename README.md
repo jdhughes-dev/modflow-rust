@@ -238,7 +238,9 @@ Fortran makes unconditionally is written plainly.
 reference build in parallel and caches the hashes of its inputs and outputs
 in `.parity-cache/`, one file per reference build. A later check compares a
 workspace whose inputs are unchanged with the cached hashes instead of
-rerunning the reference.
+rerunning the reference. It skips workspaces run through the shared library
+(those with `mfsim.stdout`), whose tests change the simulation through the
+API as it runs.
 
 Input data model result: 788 simulations (the GWF autotests above,
 modflow6-testmodels, modflow6-examples, modflow6-largetestmodels) load with

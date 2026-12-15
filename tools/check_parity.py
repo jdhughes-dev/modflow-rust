@@ -6,6 +6,10 @@ copied, rerun with the reference mf6, and every file the reference run writes
 is compared with the file the tested build wrote. Listing files (.lst, and
 any named by LIST in a model name file) are skipped.
 
+A workspace run through the shared library (libmf6) is skipped too: the test
+changes the simulation through the API as it runs, which a rerun of mf6
+cannot repeat. The library writes mfsim.stdout, the mf6 program does not.
+
 The reference results are cached as hashes in .parity-cache/, one file per
 reference build. A workspace whose input files hash as they did when it was
 cached (ignoring the date flopy writes at the top of each) is compared with
@@ -32,10 +36,13 @@ CACHE_DIR = ROOT / ".parity-cache"
 SKIP_DIRS = {"mf6_regression"}
 # a copy for the reference run, next to the workspace
 REF_SUFFIX = "_ref"
+# written by libmf6, which runs a simulation through the API
+API_STDOUT = "mfsim.stdout"
 
 
-def workspaces(keep: Path) -> list[Path]:
-    out = []
+def workspaces(keep: Path) -> tuple[list[Path], int]:
+    """Workspaces run by mf6, and the number run through the API."""
+    out, napi = [], 0
     for nam in sorted(keep.rglob("mfsim.nam")):
         parts = nam.relative_to(keep).parts
         if any(p in SKIP_DIRS or p.endswith(REF_SUFFIX) for p in parts):
@@ -43,8 +50,11 @@ def workspaces(keep: Path) -> list[Path]:
         # written by a test but never run
         if not (nam.parent / "mfsim.lst").exists():
             continue
+        if (nam.parent / API_STDOUT).exists():
+            napi += 1
+            continue
         out.append(nam.parent)
-    return out
+    return out, napi
 
 
 def sha256(path: Path) -> str:
@@ -192,7 +202,7 @@ def main() -> int:
     if cache_file.exists() and not args.no_cache:
         cache = json.loads(cache_file.read_text())
 
-    wss = workspaces(keep)
+    wss, napi = workspaces(keep)
     keys = [ws.relative_to(keep).as_posix() for ws in wss]
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
         results = list(pool.map(lambda ws, k: check(ws, ref, cache.get(k)), wss, keys))
@@ -212,6 +222,8 @@ def main() -> int:
     print(
         f"{ncached} compared with cached reference results, {len(wss) - ncached} rerun"
     )
+    if napi:
+        print(f"{napi} run through the API skipped")
     return 1 if nbad else 0
 
 
