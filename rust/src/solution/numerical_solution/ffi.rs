@@ -11,6 +11,7 @@
 
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
+use super::stages;
 use super::{
     Backtracking, UR_DBD, UnderRelax, apply_backtracking, backtracking_flag, calcdx, dvscale,
     dvunscale, dxmax, has_converged, maxval, nur_has_converged, outer_csv_source, underrelax,
@@ -235,4 +236,61 @@ pub extern "C" fn sln_rs_nur_has_converged(dxold_max: f64, hncg: f64, dvclose: f
 #[unsafe(no_mangle)]
 pub extern "C" fn sln_rs_outer_csv_source(hncg: f64, dpak: f64) -> i32 {
     outer_csv_source(hncg, dpak)
+}
+
+// The stages of the solution. The cursors take the position of the next
+// stage (0-based), move it past the stage they return, and return 0 when
+// there are no more; `next` points to the caller's cursor and `s` to its
+// settings.
+
+/// Take a stage from the list `stages` at the cursor `next`.
+unsafe fn take(stages: &[i32], next: *mut i32) -> i32 {
+    let mut n = unsafe { *next }.max(0) as usize;
+    let code = stages::next_stage(stages, &mut n);
+    unsafe { *next = n as i32 };
+    code
+}
+
+/// The next stage that advances the solution.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sln_rs_prepare_stage(next: *mut i32) -> i32 {
+    unsafe { take(&stages::prepare_stages(), next) }
+}
+
+/// The next stage that solves the solution in a time step in simulation
+/// mode `isim_mode`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sln_rs_ca_stage(isim_mode: i32, next: *mut i32) -> i32 {
+    unsafe { take(&stages::ca_stages(isim_mode), next) }
+}
+
+/// 1 to start another outer iteration, moving `kiter` to it, otherwise 0.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sln_rs_next_outer(kiter: *mut i32, mxiter: i32, icnvg: i32) -> i32 {
+    unsafe { stages::next_outer(&mut *kiter, mxiter, icnvg) as i32 }
+}
+
+/// The next stage of an outer iteration whose closure flag is `icnvg`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sln_rs_solve_stage(
+    s: *const stages::SolveSettings,
+    icnvg: i32,
+    next: *mut i32,
+) -> i32 {
+    unsafe {
+        let mut n = (*next).max(0) as usize;
+        let code = stages::solve_stage(&*s, icnvg, &mut n);
+        *next = n as i32;
+        code
+    }
+}
+
+/// The next stage that finalizes a solution whose closure flag is `icnvg`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn sln_rs_finalize_stage(
+    s: *const stages::SolveSettings,
+    icnvg: i32,
+    next: *mut i32,
+) -> i32 {
+    unsafe { take(&stages::finalize_stages(&*s, icnvg), next) }
 }

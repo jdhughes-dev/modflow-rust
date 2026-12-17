@@ -11,6 +11,7 @@
 //! 1-based.
 
 pub mod ffi;
+pub mod stages;
 
 use crate::utilities::constants::{DEM20, DEM30, DHALF, DONE, DPREC, DTHREE, DZERO};
 

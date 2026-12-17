@@ -155,8 +155,8 @@ against `bin/`.
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
    initial residual, the nonlinear iteration kernels, and the decisions of
-   the outer iteration (see below). The outer iteration still calls the
-   models from Fortran.
+   the outer iteration and the order of its stages (see below). The outer
+   iteration still calls the models from Fortran.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
    Done: the time discretization and adaptive time stepping, the tables
    of the list file and CSV output, the summary of flows of the advanced
@@ -1032,6 +1032,18 @@ solution group: whether to start another, whether a converged group is
 solved once more to write its output, and whether the group failed the
 time step. The Fortran writes the messages and calls the models,
 exchanges, and solutions.
+`rust/src/solution/numerical_solution/stages.rs` gives the stages of a
+numerical solution in a time step, in order: advancing the exchanges and
+models, then the outer iterations and finalizing, or in validation mode
+only the message that the matrix is not assembled. It decides whether to
+start another outer iteration and which stages an outer iteration runs,
+given the solution's settings and whether the iteration has closed so far:
+backtracking, the scaling, the package check of an iteration that closed,
+the under-relaxation of one that did not, and the CSV records. The
+stages of finalizing run the iteration tables and messages when printed,
+fail the solution group when the solution did not close, and calculate
+the flows and budgets. BMI callers run the same stages (prepare_solve,
+solve, and finalize_solve).
 
 ## Notes
 

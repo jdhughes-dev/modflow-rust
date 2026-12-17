@@ -104,6 +104,62 @@ module NumericalSolutionModule
     integer(c_int) :: nb = 0 !< current backtrack
   end type BacktrackingType
 
+  !> @brief Settings that decide the stages of an outer iteration and of
+  !! finalizing it, as passed to Rust
+  !<
+  type, bind(C) :: SolveSettingsType
+    integer(c_int) :: numtrack = 0 !< number of backtracking iterations
+    integer(c_int) :: idv_scale = 0 !< scale the dependent variable
+    integer(c_int) :: nonmeth = 0 !< under-relaxation method
+    integer(c_int) :: icsvouterout = 0 !< outer iteration CSV unit
+    integer(c_int) :: icsvinnerout = 0 !< inner iteration CSV unit
+    integer(c_int) :: iprims = 0 !< print option
+  end type SolveSettingsType
+
+  ! Stage codes, shared with rust/src/solution/numerical_solution/stages.rs
+  ! (without STAGE_)
+  ! -- advance the solution (prepareSolve)
+  integer(I4B), parameter :: STAGE_SYNC_BFR_EXG_AD = 1
+  integer(I4B), parameter :: STAGE_EXG_AD = 2
+  integer(I4B), parameter :: STAGE_MODEL_AD = 3
+  integer(I4B), parameter :: STAGE_SLN_AD = 4
+  ! -- solve the solution in a time step (sln_ca)
+  integer(I4B), parameter :: STAGE_PREPARE_SOLVE = 11
+  integer(I4B), parameter :: STAGE_VALIDATE_MESSAGE = 12
+  integer(I4B), parameter :: STAGE_OUTER_ITERATIONS = 13
+  integer(I4B), parameter :: STAGE_FINALIZE_SOLVE = 14
+  ! -- an outer iteration (solve)
+  integer(I4B), parameter :: STAGE_BACKTRACK = 21
+  integer(I4B), parameter :: STAGE_FORMULATE_START = 22
+  integer(I4B), parameter :: STAGE_BUILD = 23
+  integer(I4B), parameter :: STAGE_PTC = 24
+  integer(I4B), parameter :: STAGE_MODEL_NR = 25
+  integer(I4B), parameter :: STAGE_FORMULATE_STOP = 26
+  integer(I4B), parameter :: STAGE_DV_SCALE = 27
+  integer(I4B), parameter :: STAGE_LINEAR_SOLVE = 28
+  integer(I4B), parameter :: STAGE_CHECK_CONVERGENCE = 29
+  integer(I4B), parameter :: STAGE_EXG_CC = 30
+  integer(I4B), parameter :: STAGE_MODEL_CC = 31
+  integer(I4B), parameter :: STAGE_PACKAGE_CONVERGENCE = 32
+  integer(I4B), parameter :: STAGE_UNDERRELAX = 33
+  integer(I4B), parameter :: STAGE_CALCDX = 34
+  integer(I4B), parameter :: STAGE_NEWTON_UR = 35
+  integer(I4B), parameter :: STAGE_CSV_OUTER = 36
+  integer(I4B), parameter :: STAGE_CSV_INNER = 37
+  integer(I4B), parameter :: STAGE_DV_UNSCALE = 38
+  ! -- finalize the solution (finalizeSolve)
+  integer(I4B), parameter :: STAGE_OUTER_TABLE_FINALIZE = 41
+  integer(I4B), parameter :: STAGE_CONVERGENCE_MESSAGE = 42
+  integer(I4B), parameter :: STAGE_CONVERGENCE_SUMMARY = 43
+  integer(I4B), parameter :: STAGE_GROUP_FAILED = 44
+  integer(I4B), parameter :: STAGE_FLOWS_START = 45
+  integer(I4B), parameter :: STAGE_MODEL_CQ = 46
+  integer(I4B), parameter :: STAGE_EXG_CQ = 47
+  integer(I4B), parameter :: STAGE_FLOWS_STOP = 48
+  integer(I4B), parameter :: STAGE_BUDGETS_START = 49
+  integer(I4B), parameter :: STAGE_MODEL_BD = 50
+  integer(I4B), parameter :: STAGE_EXG_BD = 51
+  integer(I4B), parameter :: STAGE_BUDGETS_STOP = 52
   interface
     subroutine sln_rs_underrelax(args, kiter, bigch, neq, active, x, xtemp) &
       bind(C, name='sln_rs_underrelax')
@@ -208,6 +264,43 @@ module NumericalSolutionModule
       real(c_double), value, intent(in) :: hncg, dpak
       integer(c_int) :: isrc
     end function sln_rs_outer_csv_source
+    function sln_rs_prepare_stage(next) result(code) &
+      bind(C, name='sln_rs_prepare_stage')
+      import :: c_int
+      integer(c_int), intent(inout) :: next
+      integer(c_int) :: code
+    end function sln_rs_prepare_stage
+    function sln_rs_ca_stage(isim_mode, next) result(code) &
+      bind(C, name='sln_rs_ca_stage')
+      import :: c_int
+      integer(c_int), value :: isim_mode
+      integer(c_int), intent(inout) :: next
+      integer(c_int) :: code
+    end function sln_rs_ca_stage
+    function sln_rs_next_outer(kiter, mxiter, icnvg) result(next) &
+      bind(C, name='sln_rs_next_outer')
+      import :: c_int
+      integer(c_int), intent(inout) :: kiter
+      integer(c_int), value :: mxiter
+      integer(c_int), value :: icnvg
+      integer(c_int) :: next
+    end function sln_rs_next_outer
+    function sln_rs_solve_stage(s, icnvg, next) result(code) &
+      bind(C, name='sln_rs_solve_stage')
+      import :: c_int, SolveSettingsType
+      type(SolveSettingsType), intent(in) :: s
+      integer(c_int), value :: icnvg
+      integer(c_int), intent(inout) :: next
+      integer(c_int) :: code
+    end function sln_rs_solve_stage
+    function sln_rs_finalize_stage(s, icnvg, next) result(code) &
+      bind(C, name='sln_rs_finalize_stage')
+      import :: c_int, SolveSettingsType
+      type(SolveSettingsType), intent(in) :: s
+      integer(c_int), value :: icnvg
+      integer(c_int), intent(inout) :: next
+      integer(c_int) :: code
+    end function sln_rs_finalize_stage
   end interface
 
   type, extends(BaseSolutionType) :: NumericalSolutionType
@@ -1427,35 +1520,41 @@ contains
     character(len=LINELENGTH) :: fmt
     integer(I4B) :: im
     integer(I4B) :: kiter ! non-linear iteration counter
+    integer(I4B) :: next
+    integer(I4B) :: code
 
-    ! advance the models, exchanges, and solution
-    call this%prepareSolve()
-
-    select case (isim_mode)
-    case (MVALIDATE)
-      line = 'mode="validation" -- Skipping matrix assembly and solution.'
-      fmt = "(/,1x,a,/)"
-      do im = 1, this%modellist%Count()
-        mp => GetNumericalModelFromList(this%modellist, im)
-        call mp%model_message(line, fmt=fmt)
-      end do
-    case (MNORMAL)
-      ! nonlinear iteration loop for this solution
-      outerloop: do kiter = 1, this%mxiter
-
-        ! perform a single iteration
-        call this%solve(kiter, isuppress_output)
-
-        ! exit if converged
-        if (this%icnvg == 1) then
-          exit outerloop
-        end if
-
-      end do outerloop
-
-      ! finish up, write convergence info, CSV file, budgets and flows, ...
-      call this%finalizeSolve(kiter, isgcnvg, isuppress_output)
-    end select
+    ! -- run the stages Rust gives for the simulation mode, in order
+    kiter = 0
+    next = 0
+    do
+      code = sln_rs_ca_stage(isim_mode, next)
+      select case (code)
+      case (0)
+        exit
+      case (STAGE_PREPARE_SOLVE)
+        ! advance the models, exchanges, and solution
+        call this%prepareSolve()
+      case (STAGE_VALIDATE_MESSAGE)
+        line = 'mode="validation" -- Skipping matrix assembly and solution.'
+        fmt = "(/,1x,a,/)"
+        do im = 1, this%modellist%Count()
+          mp => GetNumericalModelFromList(this%modellist, im)
+          call mp%model_message(line, fmt=fmt)
+        end do
+      case (STAGE_OUTER_ITERATIONS)
+        ! nonlinear iteration loop for this solution, while Rust says
+        ! another iteration starts
+        do while (sln_rs_next_outer(kiter, this%mxiter, this%icnvg) /= 0)
+          ! perform a single iteration
+          call this%solve(kiter, isuppress_output)
+        end do
+      case (STAGE_FINALIZE_SOLVE)
+        ! finish up, write convergence info, CSV file, budgets and flows, ...
+        call this%finalizeSolve(kiter, isgcnvg, isuppress_output)
+      case default
+        call unknown_stage(code)
+      end select
+    end do
   end subroutine sln_ca
 
   !> @brief CSV header
@@ -1572,29 +1671,40 @@ contains
     ! -- local variables
     integer(I4B) :: ic
     integer(I4B) :: im
+    integer(I4B) :: next
+    integer(I4B) :: code
     class(NumericalExchangeType), pointer :: cp => null()
     class(NumericalModelType), pointer :: mp => null()
 
     ! start timer
     call g_prof%start("Prepare solve"//this%id_postfix, this%tmr_prep_solve)
 
-    ! synchronize for AD
-    call this%synchronize(STG_BFR_EXG_AD, this%synchronize_ctx)
-
-    ! -- Exchange advance
-    do ic = 1, this%exchangelist%Count()
-      cp => GetNumericalExchangeFromList(this%exchangelist, ic)
-      call cp%exg_ad()
+    ! -- run the stages Rust gives, in order
+    next = 0
+    do
+      code = sln_rs_prepare_stage(next)
+      select case (code)
+      case (0)
+        exit
+      case (STAGE_SYNC_BFR_EXG_AD)
+        ! synchronize for AD
+        call this%synchronize(STG_BFR_EXG_AD, this%synchronize_ctx)
+      case (STAGE_EXG_AD)
+        do ic = 1, this%exchangelist%Count()
+          cp => GetNumericalExchangeFromList(this%exchangelist, ic)
+          call cp%exg_ad()
+        end do
+      case (STAGE_MODEL_AD)
+        do im = 1, this%modellist%Count()
+          mp => GetNumericalModelFromList(this%modellist, im)
+          call mp%model_ad()
+        end do
+      case (STAGE_SLN_AD)
+        call this%sln_ad()
+      case default
+        call unknown_stage(code)
+      end select
     end do
-
-    ! -- Model advance
-    do im = 1, this%modellist%Count()
-      mp => GetNumericalModelFromList(this%modellist, im)
-      call mp%model_ad()
-    end do
-
-    ! advance solution
-    call this%sln_ad()
 
     ! stop timer
     call g_prof%stop(this%tmr_prep_solve)
@@ -1636,7 +1746,6 @@ contains
     integer(I4B) :: ntabrows
     integer(I4B) :: ntabcols
     integer(I4B) :: i0, i1
-    integer(I4B) :: itestmat, n
     integer(I4B) :: iter
     integer(I4B) :: inewtonur
     integer(I4B) :: locmax_nur
@@ -1654,6 +1763,9 @@ contains
     real(DP) :: ttsoln
     real(DP) :: dpak
     real(DP) :: outer_hncg
+    integer(I4B) :: next
+    integer(I4B) :: code
+    type(SolveSettingsType) :: settings
 
     ! start timer
     call g_prof%start("Solve"//this%id_postfix, this%tmr_solve)
@@ -1705,273 +1817,263 @@ contains
       end if
     end if
     !
-    ! -- backtracking
-    if (this%numtrack > 0) then
-      call this%sln_backtracking(mp, cp, kiter)
-    end if
     !
-    call code_timer(0, ttform, this%ttform)
-    call g_prof%start("Formulate", this%tmr_formulate)
-    !
-    ! -- (re)build the solution matrix
-    call this%sln_buildsystem(kiter, inewton=1)
-    !
-    ! -- Calculate pseudo-transient continuation factor for each model
-    call this%sln_calc_ptc(iptc, ptcf)
-    !
-    ! -- Add model Newton-Raphson terms to solution
-    do im = 1, this%modellist%Count()
-      mp => GetNumericalModelFromList(this%modellist, im)
-      call mp%model_nr(kiter, this%system_matrix, 1)
-    end do
-    call code_timer(1, ttform, this%ttform)
-    call g_prof%stop(this%tmr_formulate)
-
-    ! x and rhs scaling
-    if (this%idv_scale /= 0) then
-      call this%sln_maxval(this%neq, this%x, this%dscale)
-      call sln_rs_dvscale(0, this%neq, this%dscale, this%x, this%rhs)
-    end if
-    !
-    ! -- linear solve
-    call code_timer(0, ttsoln, this%ttsoln)
-    call g_prof%start("Linear solve", this%tmr_linsolve)
-    call this%sln_ls(kiter, kstp, kper, iter, iptc, ptcf)
-    call g_prof%stop(this%tmr_linsolve)
-    call code_timer(1, ttsoln, this%ttsoln)
-    !
-    ! -- increment counters storing the total number of linear and
-    !    non-linear iterations for this timestep and the total
-    !    number of linear iterations for all timesteps
-    this%itertot_timestep = this%itertot_timestep + iter
-    this%iouttot_timestep = this%iouttot_timestep + 1
-    this%itertot_sim = this%itertot_sim + iter
-    !
-    ! -- save matrix to a file
-    !    to enable set itestmat to 1 and recompile
-    !-------------------------------------------------------
-    itestmat = 0
-    if (itestmat /= 0) then
-      open (99, file='sol_MF6.TXT')
-      WRITE (99, *) 'MATRIX SOLUTION FOLLOWS'
-      WRITE (99, '(10(I8,G15.4))') (n, this%x(N), N=1, this%NEQ)
-      close (99)
-      call pstop()
-    end if
-    !-------------------------------------------------------
-    !
-    ! -- check convergence of solution
-    call this%sln_get_dxmax(this%hncg(kiter), this%lrch(1, kiter))
-    if (this%icnvg /= INNER_NOT_CONVERGED) then
-      this%icnvg = 0
-      if (this%sln_has_converged(this%hncg(kiter))) then
-        this%icnvg = 1
-      end if
-    end if
-    !
-    ! -- set failure flag
-    if (this%icnvg == 0) then
-      cmsg = ' '
-    else
-      cmsg = '*'
-    end if
-    !
-    ! -- set flag if this is the last outer iteration
+    ! -- run the stages of this outer iteration Rust gives, in order; it
+    !    reads the closure flag as the earlier stages leave it
+    settings = solve_settings(this)
+    cmsg = ' '
     iend = 0
-    if (kiter == this%mxiter) then
-      iend = 1
-    end if
-    !
-    ! -- write maximum dependent-variable change from linear solver to list file
-    if (this%iprims /= PRINT_NONE) then
-      cval = 'Model'
-      call this%sln_get_loc(this%lrch(1, kiter), strh)
-      !
-      ! -- add data to outertab
-      call this%outertab%add_term(cval)
-      call this%outertab%add_term(kiter)
-      call this%outertab%add_term(iter)
-      if (this%numtrack > 0) then
-        call this%outertab%add_term(' ')
-        call this%outertab%add_term(' ')
-        call this%outertab%add_term(' ')
-        call this%outertab%add_term(' ')
-      end if
-      call this%outertab%add_term(this%hncg(kiter))
-      call this%outertab%add_term(cmsg)
-      call this%outertab%add_term(trim(strh))
-    end if
-    !
-    ! -- Additional convergence check for exchanges
-    do ic = 1, this%exchangelist%Count()
-      cp => GetNumericalExchangeFromList(this%exchangelist, ic)
-      call cp%exg_cc(this%icnvg)
-    end do
-    !
-    ! -- additional convergence check for model packages
-    icnvgmod = this%icnvg
+    icnvgmod = 0
     cpak = ' '
+    cpakout = ' '
     ipak = 0
     dpak = DZERO
-    do im = 1, this%modellist%Count()
-      mp => GetNumericalModelFromList(this%modellist, im)
-      call mp%get_mcellid(0, cmod)
-      call mp%model_cc(this%itertot_sim, kiter, iend, icnvgmod, &
-                       cpak, ipak, dpak)
-      if (ipak /= 0) then
-        ipos0 = index(cpak, '-', back=.true.)
-        ipos1 = len_trim(cpak)
-        write (cpakout, '(a,a,"-(",i0,")",a)') &
-          trim(cmod), cpak(1:ipos0 - 1), ipak, cpak(ipos0:ipos1)
-      else
-        cpakout = ' '
-      end if
-    end do
-    !
-    ! -- evaluate package convergence - only done if convergence is achieved
-    if (this%icnvg == 1) then
-      this%icnvg = this%sln_package_convergence(dpak, cpakout, iend)
-      !
-      ! -- write maximum change in package convergence check
-      if (this%iprims /= PRINT_NONE) then
-        cval = 'Package'
-        if (this%icnvg /= 1) then
+    next = 0
+    do
+      code = sln_rs_solve_stage(settings, this%icnvg, next)
+      select case (code)
+      case (0)
+        exit
+      case (STAGE_BACKTRACK)
+        call this%sln_backtracking(mp, cp, kiter)
+      case (STAGE_FORMULATE_START)
+        call code_timer(0, ttform, this%ttform)
+        call g_prof%start("Formulate", this%tmr_formulate)
+      case (STAGE_BUILD)
+        ! -- (re)build the solution matrix
+        call this%sln_buildsystem(kiter, inewton=1)
+      case (STAGE_PTC)
+        ! -- Calculate pseudo-transient continuation factor for each model
+        call this%sln_calc_ptc(iptc, ptcf)
+      case (STAGE_MODEL_NR)
+        ! -- Add model Newton-Raphson terms to solution
+        do im = 1, this%modellist%Count()
+          mp => GetNumericalModelFromList(this%modellist, im)
+          call mp%model_nr(kiter, this%system_matrix, 1)
+        end do
+      case (STAGE_FORMULATE_STOP)
+        call code_timer(1, ttform, this%ttform)
+        call g_prof%stop(this%tmr_formulate)
+      case (STAGE_DV_SCALE)
+        ! x and rhs scaling
+        call this%sln_maxval(this%neq, this%x, this%dscale)
+        call sln_rs_dvscale(0, this%neq, this%dscale, this%x, this%rhs)
+      case (STAGE_LINEAR_SOLVE)
+        call code_timer(0, ttsoln, this%ttsoln)
+        call g_prof%start("Linear solve", this%tmr_linsolve)
+        call this%sln_ls(kiter, kstp, kper, iter, iptc, ptcf)
+        call g_prof%stop(this%tmr_linsolve)
+        call code_timer(1, ttsoln, this%ttsoln)
+        !
+        ! -- increment counters storing the total number of linear and
+        !    non-linear iterations for this timestep and the total
+        !    number of linear iterations for all timesteps
+        this%itertot_timestep = this%itertot_timestep + iter
+        this%iouttot_timestep = this%iouttot_timestep + 1
+        this%itertot_sim = this%itertot_sim + iter
+      case (STAGE_CHECK_CONVERGENCE)
+        ! -- check convergence of solution
+        call this%sln_get_dxmax(this%hncg(kiter), this%lrch(1, kiter))
+        if (this%icnvg /= INNER_NOT_CONVERGED) then
+          this%icnvg = 0
+          if (this%sln_has_converged(this%hncg(kiter))) then
+            this%icnvg = 1
+          end if
+        end if
+        !
+        ! -- set failure flag
+        if (this%icnvg == 0) then
           cmsg = ' '
         else
           cmsg = '*'
         end if
-        if (len_trim(cpakout) > 0) then
+        !
+        ! -- set flag if this is the last outer iteration
+        iend = 0
+        if (kiter == this%mxiter) then
+          iend = 1
+        end if
+        !
+        ! -- write maximum dependent-variable change from linear solver
+        if (this%iprims /= PRINT_NONE) then
+          cval = 'Model'
+          call this%sln_get_loc(this%lrch(1, kiter), strh)
           !
           ! -- add data to outertab
           call this%outertab%add_term(cval)
           call this%outertab%add_term(kiter)
-          call this%outertab%add_term(' ')
+          call this%outertab%add_term(iter)
           if (this%numtrack > 0) then
             call this%outertab%add_term(' ')
             call this%outertab%add_term(' ')
             call this%outertab%add_term(' ')
             call this%outertab%add_term(' ')
           end if
-          call this%outertab%add_term(dpak)
+          call this%outertab%add_term(this%hncg(kiter))
           call this%outertab%add_term(cmsg)
-          call this%outertab%add_term(cpakout)
+          call this%outertab%add_term(trim(strh))
         end if
-      end if
-    end if
-    !
-    ! -- under-relaxation - only done if convergence not achieved
-    if (this%icnvg /= 1) then
-      if (this%nonmeth /= UR_NONE) then
-        call this%sln_underrelax(kiter, this%hncg(kiter), this%neq, &
-                                 this%active, this%x, this%xtemp)
-      else
-        call this%sln_calcdx(this%neq, this%active, &
-                             this%x, this%xtemp, this%dxold)
-      end if
-      !
-      ! -- adjust heads by newton under-relaxation, if necessary
-      inewtonur = 0
-      dxmax_nur = DZERO
-      locmax_nur = 0
-      do im = 1, this%modellist%Count()
-        mp => GetNumericalModelFromList(this%modellist, im)
-        i0 = mp%moffset + 1 - this%matrix_offset
-        i1 = i0 + mp%neq - 1
-        call mp%model_nur(mp%neq, this%x(i0:i1), this%xtemp(i0:i1), &
-                          this%dxold(i0:i1), inewtonur, dxmax_nur, locmax_nur)
-      end do
-      !
-      ! -- synchronize Newton Under-relaxation flag
-      inewtonur = this%sln_sync_newtonur_flag(inewtonur)
-      !
-      ! -- check for convergence if newton under-relaxation applied
-      if (inewtonur /= 0) then
+      case (STAGE_EXG_CC)
+        ! -- Additional convergence check for exchanges
+        do ic = 1, this%exchangelist%Count()
+          cp => GetNumericalExchangeFromList(this%exchangelist, ic)
+          call cp%exg_cc(this%icnvg)
+        end do
+      case (STAGE_MODEL_CC)
+        ! -- additional convergence check for model packages
+        icnvgmod = this%icnvg
+        cpak = ' '
+        ipak = 0
+        dpak = DZERO
+        do im = 1, this%modellist%Count()
+          mp => GetNumericalModelFromList(this%modellist, im)
+          call mp%get_mcellid(0, cmod)
+          call mp%model_cc(this%itertot_sim, kiter, iend, icnvgmod, &
+                           cpak, ipak, dpak)
+          if (ipak /= 0) then
+            ipos0 = index(cpak, '-', back=.true.)
+            ipos1 = len_trim(cpak)
+            write (cpakout, '(a,a,"-(",i0,")",a)') &
+              trim(cmod), cpak(1:ipos0 - 1), ipak, cpak(ipos0:ipos1)
+          else
+            cpakout = ' '
+          end if
+        end do
+      case (STAGE_PACKAGE_CONVERGENCE)
+        ! -- evaluate package convergence of a closed iteration
+        this%icnvg = this%sln_package_convergence(dpak, cpakout, iend)
         !
-        ! -- calculate maximum change in heads in cells that have
-        !    not been adjusted by newton under-relxation
-        call this%sln_maxval(this%neq, this%dxold, dxold_max)
-        !
-        ! -- evaluate convergence
-        if (this%sln_nur_has_converged(dxold_max, this%hncg(kiter))) then
-          !
-          ! -- converged
-          this%icnvg = 1
-          !
-          ! -- reset outer dependent-variable change and location for output
-          call this%sln_get_dxmax(this%hncg(kiter), this%lrch(1, kiter))
-          !
-          ! -- write revised dependent-variable change data after
-          !    newton under-relaxation
-          if (this%iprims /= PRINT_NONE) then
-            cval = 'Newton under-relaxation'
+        ! -- write maximum change in package convergence check
+        if (this%iprims /= PRINT_NONE) then
+          cval = 'Package'
+          if (this%icnvg /= 1) then
+            cmsg = ' '
+          else
             cmsg = '*'
-            call this%sln_get_loc(this%lrch(1, kiter), strh)
+          end if
+          if (len_trim(cpakout) > 0) then
             !
             ! -- add data to outertab
             call this%outertab%add_term(cval)
             call this%outertab%add_term(kiter)
-            call this%outertab%add_term(iter)
+            call this%outertab%add_term(' ')
             if (this%numtrack > 0) then
               call this%outertab%add_term(' ')
               call this%outertab%add_term(' ')
               call this%outertab%add_term(' ')
               call this%outertab%add_term(' ')
             end if
-            call this%outertab%add_term(this%hncg(kiter))
+            call this%outertab%add_term(dpak)
             call this%outertab%add_term(cmsg)
-            call this%outertab%add_term(trim(strh))
+            call this%outertab%add_term(cpakout)
           end if
         end if
-      end if
-    end if
-    !
-    ! -- write to outer iteration csv file
-    if (this%icsvouterout > 0) then
-      !
-      ! -- set outer dependent-variable change variable
-      outer_hncg = this%hncg(kiter)
-      !
-      ! -- model convergence error
-      select case (sln_rs_outer_csv_source(outer_hncg, dpak))
-      case (1)
+      case (STAGE_UNDERRELAX)
+        call this%sln_underrelax(kiter, this%hncg(kiter), this%neq, &
+                                 this%active, this%x, this%xtemp)
+      case (STAGE_CALCDX)
+        call this%sln_calcdx(this%neq, this%active, &
+                             this%x, this%xtemp, this%dxold)
+      case (STAGE_NEWTON_UR)
+        ! -- adjust heads by newton under-relaxation, if necessary
+        inewtonur = 0
+        dxmax_nur = DZERO
+        locmax_nur = 0
+        do im = 1, this%modellist%Count()
+          mp => GetNumericalModelFromList(this%modellist, im)
+          i0 = mp%moffset + 1 - this%matrix_offset
+          i1 = i0 + mp%neq - 1
+          call mp%model_nur(mp%neq, this%x(i0:i1), this%xtemp(i0:i1), &
+                            this%dxold(i0:i1), inewtonur, dxmax_nur, &
+                            locmax_nur)
+        end do
         !
-        ! -- get model number and user node number
-        call this%sln_get_nodeu(this%lrch(1, kiter), m_idx, node_user)
-        mp => GetNumericalModelFromList(this%modellist, m_idx)
-        model_id = mp%id
-        cpakout = ''
-      case (0) ! zero change, location could be any
-        model_id = 0
-        node_user = 0
+        ! -- synchronize Newton Under-relaxation flag
+        inewtonur = this%sln_sync_newtonur_flag(inewtonur)
         !
-        ! -- then it's a package convergence error
+        ! -- check for convergence if newton under-relaxation applied
+        if (inewtonur /= 0) then
+          !
+          ! -- calculate maximum change in heads in cells that have
+          !    not been adjusted by newton under-relxation
+          call this%sln_maxval(this%neq, this%dxold, dxold_max)
+          !
+          ! -- evaluate convergence
+          if (this%sln_nur_has_converged(dxold_max, this%hncg(kiter))) then
+            !
+            ! -- converged
+            this%icnvg = 1
+            !
+            ! -- reset outer dependent-variable change and location for
+            !    output
+            call this%sln_get_dxmax(this%hncg(kiter), this%lrch(1, kiter))
+            !
+            ! -- write revised dependent-variable change data after
+            !    newton under-relaxation
+            if (this%iprims /= PRINT_NONE) then
+              cval = 'Newton under-relaxation'
+              cmsg = '*'
+              call this%sln_get_loc(this%lrch(1, kiter), strh)
+              !
+              ! -- add data to outertab
+              call this%outertab%add_term(cval)
+              call this%outertab%add_term(kiter)
+              call this%outertab%add_term(iter)
+              if (this%numtrack > 0) then
+                call this%outertab%add_term(' ')
+                call this%outertab%add_term(' ')
+                call this%outertab%add_term(' ')
+                call this%outertab%add_term(' ')
+              end if
+              call this%outertab%add_term(this%hncg(kiter))
+              call this%outertab%add_term(cmsg)
+              call this%outertab%add_term(trim(strh))
+            end if
+          end if
+        end if
+      case (STAGE_CSV_OUTER)
+        ! -- set outer dependent-variable change variable
+        outer_hncg = this%hncg(kiter)
+        !
+        ! -- model convergence error
+        select case (sln_rs_outer_csv_source(outer_hncg, dpak))
+        case (1)
+          !
+          ! -- get model number and user node number
+          call this%sln_get_nodeu(this%lrch(1, kiter), m_idx, node_user)
+          mp => GetNumericalModelFromList(this%modellist, m_idx)
+          model_id = mp%id
+          cpakout = ''
+        case (0) ! zero change, location could be any
+          model_id = 0
+          node_user = 0
+          !
+          ! -- then it's a package convergence error
+        case default
+          !
+          ! -- set convergence error, model number, user node number,
+          !    and package name
+          outer_hncg = dpak
+          ipos0 = index(cmod, '_')
+          read (cmod(1:ipos0 - 1), *) model_id
+          node_user = ipak
+          ipos0 = index(cpak, '-', back=.true.)
+          cpakout = cpak(1:ipos0 - 1)
+        end select
+
+        write (this%icsvouterout, '(*(G0,:,","))') &
+          this%itertot_sim, totim, kper, kstp, kiter, iter, &
+          outer_hncg, model_id, trim(cpakout), node_user
+      case (STAGE_CSV_INNER)
+        call this%csv_convergence_summary(this%icsvinnerout, totim, kper, &
+                                          kstp, kiter, iter, icsv0, kcsv0)
+      case (STAGE_DV_UNSCALE)
+        ! undo x and rhs scaling
+        call sln_rs_dvscale(1, this%neq, this%dscale, this%x, this%rhs)
       case default
-        !
-        ! -- set convergence error, model number, user node number,
-        !    and package name
-        outer_hncg = dpak
-        ipos0 = index(cmod, '_')
-        read (cmod(1:ipos0 - 1), *) model_id
-        node_user = ipak
-        ipos0 = index(cpak, '-', back=.true.)
-        cpakout = cpak(1:ipos0 - 1)
+        call unknown_stage(code)
       end select
-
-      write (this%icsvouterout, '(*(G0,:,","))') &
-        this%itertot_sim, totim, kper, kstp, kiter, iter, &
-        outer_hncg, model_id, trim(cpakout), node_user
-    end if
-    !
-    ! -- write to inner iteration csv file
-    if (this%icsvinnerout > 0) then
-      call this%csv_convergence_summary(this%icsvinnerout, totim, kper, kstp, &
-                                        kiter, iter, icsv0, kcsv0)
-    end if
-
-    ! undo x and rhs scaling
-    if (this%idv_scale /= 0) then
-      call sln_rs_dvscale(1, this%neq, this%dscale, this%x, this%rhs)
-    end if
+    end do
 
     ! stop timer
     call g_prof%stop(this%tmr_solve)
@@ -1993,6 +2095,9 @@ contains
     integer(I4B), intent(in) :: isuppress_output !< flag for suppressing output
     ! -- local variables
     integer(I4B) :: ic, im
+    integer(I4B) :: next
+    integer(I4B) :: code
+    type(SolveSettingsType) :: settings
     class(NumericalModelType), pointer :: mp => null()
     class(NumericalExchangeType), pointer :: cp => null()
     ! -- formats for convergence info
@@ -2006,78 +2111,99 @@ contains
     ! start timer
     call g_prof%start("Finalize solve"//this%id_postfix, this%tmr_final_solve)
 
-    !
-    ! -- finalize the outer iteration table
-    if (this%iprims /= PRINT_NONE) then
-      call this%outertab%finalize_table()
-    end if
-    !
-    ! -- write convergence info
-    !
-    ! -- convergence was achieved
-    if (this%icnvg /= 0) then
-      if (this%iprims /= PRINT_NONE) then
-        write (iout, fmtcnvg) kiter, kstp, kper, this%itertot_timestep
-      end if
-      !
-      ! -- convergence was not achieved
-    else
-      write (iout, fmtnocnvg) this%id, kper, kstp
-    end if
-    !
-    ! -- write inner iteration convergence summary
-    if (this%iprims == PRINT_ALL) then
-      !
-      ! -- write summary for each model
-      do im = 1, this%modellist%Count()
-        mp => GetNumericalModelFromList(this%modellist, im)
-        call this%convergence_summary(mp%iout, im, this%itertot_timestep)
-      end do
-      !
-      ! -- write summary for entire solution
-      call this%convergence_summary(iout, this%convnmod + 1, &
-                                    this%itertot_timestep)
-    end if
-    !
-    ! -- set solution group convergence flag
-    if (this%icnvg == 0) isgcnvg = 0
-
-    call g_prof%start("Calculate flows", this%tmr_flows)
-
-    !
-    ! -- Calculate flow for each model
-    do im = 1, this%modellist%Count()
-      mp => GetNumericalModelFromList(this%modellist, im)
-      call mp%model_cq(this%icnvg, isuppress_output)
+    ! -- run the stages Rust gives, in order
+    settings = solve_settings(this)
+    next = 0
+    do
+      code = sln_rs_finalize_stage(settings, this%icnvg, next)
+      select case (code)
+      case (0)
+        exit
+      case (STAGE_OUTER_TABLE_FINALIZE)
+        call this%outertab%finalize_table()
+      case (STAGE_CONVERGENCE_MESSAGE)
+        if (this%icnvg /= 0) then
+          ! -- convergence was achieved
+          if (this%iprims /= PRINT_NONE) then
+            write (iout, fmtcnvg) kiter, kstp, kper, this%itertot_timestep
+          end if
+        else
+          ! -- convergence was not achieved
+          write (iout, fmtnocnvg) this%id, kper, kstp
+        end if
+      case (STAGE_CONVERGENCE_SUMMARY)
+        ! -- write inner iteration convergence summary for each model
+        do im = 1, this%modellist%Count()
+          mp => GetNumericalModelFromList(this%modellist, im)
+          call this%convergence_summary(mp%iout, im, this%itertot_timestep)
+        end do
+        !
+        ! -- write summary for entire solution
+        call this%convergence_summary(iout, this%convnmod + 1, &
+                                      this%itertot_timestep)
+      case (STAGE_GROUP_FAILED)
+        ! -- set solution group convergence flag
+        isgcnvg = 0
+      case (STAGE_FLOWS_START)
+        call g_prof%start("Calculate flows", this%tmr_flows)
+      case (STAGE_MODEL_CQ)
+        do im = 1, this%modellist%Count()
+          mp => GetNumericalModelFromList(this%modellist, im)
+          call mp%model_cq(this%icnvg, isuppress_output)
+        end do
+      case (STAGE_EXG_CQ)
+        do ic = 1, this%exchangelist%Count()
+          cp => GetNumericalExchangeFromList(this%exchangelist, ic)
+          call cp%exg_cq(isgcnvg, isuppress_output, this%id)
+        end do
+      case (STAGE_FLOWS_STOP)
+        call g_prof%stop(this%tmr_flows)
+      case (STAGE_BUDGETS_START)
+        call g_prof%start("Calculate budgets", this%tmr_budgets)
+      case (STAGE_MODEL_BD)
+        do im = 1, this%modellist%Count()
+          mp => GetNumericalModelFromList(this%modellist, im)
+          call mp%model_bd(this%icnvg, isuppress_output)
+        end do
+      case (STAGE_EXG_BD)
+        do ic = 1, this%exchangelist%Count()
+          cp => GetNumericalExchangeFromList(this%exchangelist, ic)
+          call cp%exg_bd(isgcnvg, isuppress_output, this%id)
+        end do
+      case (STAGE_BUDGETS_STOP)
+        call g_prof%stop(this%tmr_budgets)
+      case default
+        call unknown_stage(code)
+      end select
     end do
-    !
-    ! -- Calculate flow for each exchange
-    do ic = 1, this%exchangelist%Count()
-      cp => GetNumericalExchangeFromList(this%exchangelist, ic)
-      call cp%exg_cq(isgcnvg, isuppress_output, this%id)
-    end do
 
-    call g_prof%stop(this%tmr_flows)
-    call g_prof%start("Calculate budgets", this%tmr_budgets)
-
-    !
-    ! -- Budget terms for each model
-    do im = 1, this%modellist%Count()
-      mp => GetNumericalModelFromList(this%modellist, im)
-      call mp%model_bd(this%icnvg, isuppress_output)
-    end do
-    !
-    ! -- Budget terms for each exchange
-    do ic = 1, this%exchangelist%Count()
-      cp => GetNumericalExchangeFromList(this%exchangelist, ic)
-      call cp%exg_bd(isgcnvg, isuppress_output, this%id)
-    end do
-
-    ! stop timer
-    call g_prof%stop(this%tmr_budgets)
     call g_prof%stop(this%tmr_final_solve)
 
   end subroutine finalizeSolve
+
+  !> @brief The settings of the solution that decide its stages
+  !<
+  function solve_settings(this) result(s)
+    class(NumericalSolutionType) :: this !< NumericalSolutionType instance
+    type(SolveSettingsType) :: s
+
+    s%numtrack = this%numtrack
+    s%idv_scale = this%idv_scale
+    s%nonmeth = this%nonmeth
+    s%icsvouterout = this%icsvouterout
+    s%icsvinnerout = this%icsvinnerout
+    s%iprims = this%iprims
+  end function solve_settings
+
+  !> @brief Stop on a stage code the Fortran does not know
+  !<
+  subroutine unknown_stage(code)
+    integer(I4B), intent(in) :: code
+    character(len=64) :: msg
+
+    write (msg, '(a,i0)') 'unknown solution stage ', code
+    call pstop(1, trim(msg))
+  end subroutine unknown_stage
 
   ! helper routine to calculate coefficients and setup the solution matrix
   subroutine sln_buildsystem(this, kiter, inewton)
