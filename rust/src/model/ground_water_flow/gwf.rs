@@ -1,9 +1,9 @@
 //! The order of the stages of a GWF model (gwf.f90).
 //!
 //! Rust decides which package routines run in the calculate-coefficients
-//! (`gwf_cf`) and fill-coefficients (`gwf_fc`) stages, in which order, and
-//! which Newton-Raphson terms are added. The Fortran runs the list of
-//! stages it is given.
+//! (`gwf_cf`), fill-coefficients (`gwf_fc`), and flow (`gwf_cq`) stages, in
+//! which order, and which Newton-Raphson terms are added. The Fortran runs
+//! the list of stages it is given.
 
 pub mod ffi;
 
@@ -32,6 +32,15 @@ pub const GNC_FN: i32 = 23;
 pub const STO_FN: i32 = 24;
 pub const CSUB_FN: i32 = 25;
 pub const BND_FN: i32 = 26;
+/// Zero the flows between cells, before the packages add theirs.
+pub const FLOWJA_ZERO: i32 = 30;
+pub const NPF_CQ: i32 = 31;
+pub const BUY_CQ: i32 = 32;
+pub const HFB_CQ: i32 = 33;
+pub const GNC_CQ: i32 = 34;
+pub const STO_CQ: i32 = 35;
+pub const CSUB_CQ: i32 = 36;
+pub const BND_CQ: i32 = 37;
 
 /// The packages of a GWF model: the input unit of each (zero when the
 /// package is not used), the number of boundary packages, and the
@@ -150,6 +159,38 @@ pub fn fc_stages(p: &GwfPackages, inwtflag: i32, bnd_inewton: &[i32]) -> Vec<Sta
     s
 }
 
+/// The flow stages (gwf_cq): zero the flows, add the flows of NPF, BUY,
+/// HFB, GNC, STO, and CSUB, then for each boundary package calculate its
+/// terms again for the final heads, with their BUY terms, and add its
+/// flows.
+pub fn cq_stages(p: &GwfPackages) -> Vec<Stage> {
+    let mut s = vec![stage(FLOWJA_ZERO)];
+    let used = [
+        (p.innpf, NPF_CQ),
+        (p.inbuy, BUY_CQ),
+        (p.inhfb, HFB_CQ),
+        (p.ingnc, GNC_CQ),
+        (p.insto, STO_CQ),
+        (p.incsub, CSUB_CQ),
+    ];
+    for (inunit, code) in used {
+        if inunit > 0 {
+            s.push(stage(code));
+        }
+    }
+    for ip in 1..=p.nbnd {
+        s.push(Stage { code: BND_CF, ip });
+        if p.inbuy > 0 {
+            s.push(Stage {
+                code: BUY_CF_BND,
+                ip,
+            });
+        }
+        s.push(Stage { code: BND_CQ, ip });
+    }
+    s
+}
+
 /// The next stage the Fortran runs, from position `next` (0-based) of
 /// `stages`, which moves past it. `run_in_rust` runs a stage it can and
 /// returns the stage the Fortran runs in its place: the stage itself when
@@ -234,6 +275,25 @@ mod tests {
         }
         assert_eq!(ran, [STO_FC, BND_FC, BND_FC]);
         assert_eq!(fortran, [NPF_FC, CSUB_CHECK]);
+    }
+
+    #[test]
+    fn cq_zeroes_the_flows_then_runs_each_boundary_package_cf_first() {
+        let mut p = packages();
+        p.inbuy = 1;
+        p.nbnd = 1;
+        assert_eq!(
+            codes(&cq_stages(&p)),
+            [
+                (FLOWJA_ZERO, 0),
+                (NPF_CQ, 0),
+                (BUY_CQ, 0),
+                (STO_CQ, 0),
+                (BND_CF, 1),
+                (BUY_CF_BND, 1),
+                (BND_CQ, 1)
+            ]
+        );
     }
 
     #[test]

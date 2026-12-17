@@ -412,7 +412,14 @@ finds the auxiliary columns once for each cf call), and so do NPF's
 fill-coefficients and Newton-Raphson terms without XT3D or an extension
 formulation (`npf_stage_args`, which first sets up the connection
 normals), and GNC's terms within one model (`gnc_stage_args`; Rust reads
-the saturated conductances from the matrix values).
+the saturated conductances from the matrix values). The flow stages run
+the same way (`gwf_rs_cq_next`, for `gwf_cq`): Rust zeroes the flows,
+adds NPF's flows without XT3D or an extension formulation and STO's
+change in storage without an extension formulation, and, for the GHB,
+RIV, DRN, WEL, RCH, and EVT packages it runs the cf stage of, calculates
+their terms again for the final heads and adds their flows, unless the
+package sends water to the mover; BUY, HFB, GNC, CSUB, and the other
+boundary packages calculate their flows in the Fortran.
 
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
 the stages Rust runs. The Fortran model gives them once each time step, at
@@ -421,7 +428,7 @@ stress period and advanced; the arrays they point to stay where they are
 within the time step, and the cf and fc stages pass only the outer
 iteration, the solution's Newton-Raphson flag, and the solution arrays.
 The interface models of the GWF-GWF exchanges do not advance in time, so
-they give the arguments at each cf. The handle reads STO's stage
+they give the arguments at each cf and cq. The handle reads STO's stage
 arguments from the memory store by the model's memory path (`<model>/STO`,
 `<model>/DIS`, the model's `ISS` and `IBOUND`, and `TDIS/DELT`); the STO
 object gives only whether an extension formulation is active and the

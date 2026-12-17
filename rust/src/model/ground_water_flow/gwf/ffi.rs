@@ -13,9 +13,9 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_CF, BND_FC, BND_FN, BUY_CF, BUY_CF_BND, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN,
-    GNC_FC, GNC_FN, GwfPackages, NPF_CF, NPF_CF_MSG, NPF_FC, NPF_FN, STO_FC, STO_FN, Stage,
-    cf_stages, fc_stages, next_stage,
+    BND_CF, BND_CQ, BND_FC, BND_FN, BUY_CF, BUY_CF_BND, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC,
+    CSUB_FN, FLOWJA_ZERO, GNC_FC, GNC_FN, GwfPackages, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN,
+    STO_CQ, STO_FC, STO_FN, Stage, cf_stages, cq_stages, fc_stages, next_stage,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_stage as run_gnc, stage_args_from_store as gnc_from_store,
@@ -31,18 +31,19 @@ use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
 use crate::model::ground_water_flow::gwf_npf::ffi::{
     NpfCf, NpfCfArgs, NpfObjectArgs, NpfStageArgs, run_cf_stage as run_npf_cf,
-    run_stage as run_npf, stage_args_from_store as npf_from_store,
+    run_cq_stage as run_npf_cq, run_stage as run_npf, stage_args_from_store as npf_from_store,
 };
 use crate::model::ground_water_flow::gwf_rch::ffi::gwf_rch_cf;
 use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
 use crate::model::ground_water_flow::gwf_sto::ffi::{
-    StoObjectArgs, StoStageArgs, run_stage as run_sto, stage_args_from_store as sto_from_store,
+    StoObjectArgs, StoStageArgs, run_cq_stage as run_sto_cq, run_stage as run_sto,
+    stage_args_from_store as sto_from_store,
 };
 use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
-use crate::model::model_utilities::boundary_package::assemble_diagonal;
 use crate::model::model_utilities::boundary_package::ffi::{
     BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
 };
+use crate::model::model_utilities::boundary_package::{assemble_diagonal, cq_simrate};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
@@ -176,6 +177,36 @@ unsafe fn run_bnd_fn(
     true
 }
 
+/// Add a boundary package's flows to the diagonal of the model flows
+/// `flowja` and store them in `simvals` (bnd_cq); false when the Fortran
+/// runs the stage, for a package whose cf stage the Fortran runs or that
+/// sends water to the mover.
+unsafe fn run_bnd_cq(
+    b: &BndCfArgs,
+    simvals: *mut f64,
+    ia: &[i32],
+    hnew: &[f64],
+    flowja: &mut [f64],
+) -> bool {
+    if b.kind == CF_FORTRAN || simvals.is_null() {
+        return false;
+    }
+    let nb = b.args.nbound.max(0) as usize;
+    unsafe {
+        cq_simrate(
+            values(b.args.nodelist, nb),
+            values(b.args.ibound, hnew.len()),
+            ia,
+            values(b.hcof, nb),
+            values(b.rhs, nb),
+            hnew,
+            flowja,
+            values_mut(simvals, nb),
+        );
+    }
+    true
+}
+
 /// The stage arguments of a GWF model: the packages in use and, for each
 /// stage Rust runs, its arguments (empty or none when the Fortran runs it).
 pub struct GwfModel {
@@ -186,6 +217,9 @@ pub struct GwfModel {
     bnd_inewton: Vec<i32>,
     bnd_fc: Vec<BndFcArgs>,
     bnd_cf: Vec<BndCfArgs>,
+    /// the flows of each boundary package whose flow stage Rust runs, null
+    /// for the others
+    bnd_simvals: Vec<*mut f64>,
     buy_bnd: Vec<BuyBndCfArgs>,
     npf_cf: Option<NpfCfArgs>,
     buy_cf: Option<BuyCfArgs>,
@@ -468,6 +502,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         bnd_inewton: Vec::new(),
         bnd_fc: Vec::new(),
         bnd_cf: Vec::new(),
+        bnd_simvals: Vec::new(),
         buy_bnd: Vec::new(),
         npf_cf: None,
         buy_cf: None,
@@ -500,6 +535,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.bnd_cf = copy_all(a.bnd_cf, nbnd);
         h.wel.clear();
         h.evt.clear();
+        h.bnd_simvals = vec![std::ptr::null_mut(); nbnd];
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         for (i, (pkg, input)) in paths.iter().enumerate() {
             let (Some(cf), Some(fc)) = (h.bnd_cf.get_mut(i), h.bnd_fc.get_mut(i)) else {
@@ -512,6 +548,10 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
             with_store(|store| {
                 bnd_from_store(store, model, pkg, input, cf, fc);
                 bnd_arrays_from_store(store, model, pkg, input, cf);
+                // with a mover the Fortran calculates the flows (bnd_cq)
+                if store.scalar::<i32>(pkg, "IMOVER") == 0 {
+                    h.bnd_simvals[i] = store.data_of(pkg, "SIMVALS") as *mut f64;
+                }
             });
             if cf.kind == CF_WEL {
                 let w = with_store(|store| wel_from_store(store, model, pkg, input));
@@ -710,6 +750,90 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
                     });
                 }
                 return None;
+            }
+            Some(s)
+        });
+        *next = k as i32;
+        put_stage(found, code, ip)
+    }
+}
+
+/// The arrays of a GWF model the flow stages use: the previous and current
+/// heads (`nodes`) and the flows between cells (`nja`), with the row
+/// pointers of the model's connections (`nodes + 1`).
+#[repr(C)]
+pub struct GwfFlowArgs {
+    nodes: i32,
+    nja: i32,
+    xold: *const f64,
+    x: *const f64,
+    ia: *const i32,
+    flowja: *mut f64,
+}
+
+/// Run the flow stages of a GWF model from position `next` (0-based) that
+/// Rust runs, and write the next one the Fortran runs to `code` and `ip`;
+/// returns 1, or 0 when no stage is left.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_cq_next(
+    h: &GwfModel,
+    a: &GwfFlowArgs,
+    next: &mut i32,
+    code: &mut i32,
+    ip: &mut i32,
+) -> i32 {
+    unsafe {
+        let stages = cq_stages(&h.p);
+        let n = a.nodes.max(0) as usize;
+        let hold = values(a.xold, n);
+        let hnew = values(a.x, n);
+        let ia = values(a.ia, n + 1);
+        let flowja = values_mut(a.flowja, a.nja.max(0) as usize);
+        let mut k = (*next).max(0) as usize;
+        let found = next_stage(&stages, &mut k, |s| {
+            let pkg = (s.ip as usize).wrapping_sub(1);
+            match s.code {
+                FLOWJA_ZERO => {
+                    for q in flowja.iter_mut() {
+                        *q = 0.0;
+                    }
+                    return None;
+                }
+                NPF_CQ => {
+                    if let Some(npf) = &h.npf
+                        && run_npf_cq(npf, hnew.as_ptr(), flowja.as_mut_ptr())
+                    {
+                        return None;
+                    }
+                }
+                STO_CQ => {
+                    if let Some(sto) = &h.sto
+                        && run_sto_cq(sto, hold, hnew, ia, flowja)
+                    {
+                        return None;
+                    }
+                }
+                BND_CF => {
+                    if let Some(b) = h.bnd_cf.get(pkg)
+                        && run_bnd_cf(b)
+                    {
+                        return None;
+                    }
+                }
+                BUY_CF_BND => {
+                    if let Some(b) = h.buy_bnd.get(pkg) {
+                        run_buy_bnd_cf(b, hnew.as_ptr());
+                        return None;
+                    }
+                }
+                BND_CQ => {
+                    if let (Some(b), Some(&simvals)) = (h.bnd_cf.get(pkg), h.bnd_simvals.get(pkg))
+                        && run_bnd_cq(b, simvals, ia, hnew, flowja)
+                    {
+                        return None;
+                    }
+                }
+                _ => {}
             }
             Some(s)
         });

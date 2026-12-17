@@ -69,6 +69,11 @@ module GwfModule
     type(c_ptr) :: xold, x, rhs, ia, idxglo, amat
   end type GwfMatrixArgsType
 
+  type, bind(C) :: GwfFlowArgsType
+    integer(c_int) :: nodes, nja
+    type(c_ptr) :: xold, x, ia, flowja
+  end type GwfFlowArgsType
+
   ! -- stage codes (rust/src/model/ground_water_flow/gwf.rs)
   integer(I4B), parameter :: NPF_CF = 1, BUY_CF = 2, BND_CF = 3, &
                              BUY_CF_BND = 4, NPF_CF_MSG = 5
@@ -77,6 +82,9 @@ module GwfModule
                              MVR_FC = 17, BND_FC = 18, CSUB_CHECK = 19
   integer(I4B), parameter :: NPF_FN = 21, BUY_FN = 22, GNC_FN = 23, &
                              STO_FN = 24, CSUB_FN = 25, BND_FN = 26
+  integer(I4B), parameter :: FLOWJA_ZERO = 30, NPF_CQ = 31, BUY_CQ = 32, &
+                             HFB_CQ = 33, GNC_CQ = 34, STO_CQ = 35, &
+                             CSUB_CQ = 36, BND_CQ = 37
 
   interface
     function gwf_rs_create(path, con_path) result(h) &
@@ -114,6 +122,15 @@ module GwfModule
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
     end function gwf_rs_fc_next
+    function gwf_rs_cq_next(h, a, next, code, ip) result(more) &
+      bind(C, name='gwf_rs_cq_next')
+      import :: c_ptr, c_int, GwfFlowArgsType
+      type(c_ptr), value :: h
+      type(GwfFlowArgsType), intent(in) :: a
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function gwf_rs_cq_next
   end interface
 
   type, extends(NumericalModelType) :: GwfModelType
@@ -984,35 +1001,57 @@ contains
     integer(I4B), intent(in) :: icnvg
     integer(I4B), intent(in) :: isuppress_output
     ! -- local
-    integer(I4B) :: i
-    integer(I4B) :: ip
     class(BndType), pointer :: packobj
+    type(GwfFlowArgsType) :: a
+    integer(I4B) :: i, next, code, ipak
+    !
+    if (this%rs_each_cf .or. .not. c_associated(this%rs)) &
+      call this%gwf_rs_refresh()
+    a%nodes = this%dis%nodes
+    a%nja = this%nja
+    a%xold = c_loc(this%xold)
+    a%x = c_loc(this%x)
+    a%ia = c_loc(this%ia)
+    a%flowja = c_loc(this%flowja)
     !
     ! -- Construct the flowja array.  Flowja is calculated each time, even if
     !    output is suppressed.  (flowja is positive into a cell.)  The diagonal
     !    position of the flowja array will contain the flow residual after
     !    these routines are called, so each package is responsible for adding
-    !    its flow to this diagonal position.
-    do i = 1, this%nja
-      this%flowja(i) = DZERO
-    end do
-    if (this%innpf > 0) call this%npf%npf_cq(this%x, this%flowja)
-    if (this%inbuy > 0) call this%buy%buy_cq(this%x, this%flowja)
-    if (this%inhfb > 0) call this%hfb%hfb_cq(this%x, this%flowja)
-    if (this%ingnc > 0) call this%gnc%gnc_cq(this%flowja)
-    if (this%insto > 0) call this%sto%sto_cq(this%flowja, this%x, this%xold)
-    if (this%incsub > 0) call this%csub%csub_cq(this%dis%nodes, this%x, &
-                                                this%xold, isuppress_output, &
-                                                this%flowja)
-    !
-    ! -- Go through packages and call cq routines.  cf() routines are called
-    !    first to regenerate non-linear terms to be consistent with the final
-    !    head solution.
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_cf()
-      if (this%inbuy > 0) call this%buy%buy_cf_bnd(packobj, this%x)
-      call packobj%bnd_cq(this%x, this%flowja)
+    !    its flow to this diagonal position.  Each boundary package's cf
+    !    routine runs first to regenerate non-linear terms to be consistent
+    !    with the final head solution.  The package routines run in the order
+    !    Rust gives; Rust runs the stages it can itself.
+    next = 0
+    do while (gwf_rs_cq_next(this%rs, a, next, code, ipak) /= 0)
+      select case (code)
+      case (FLOWJA_ZERO)
+        do i = 1, this%nja
+          this%flowja(i) = DZERO
+        end do
+      case (NPF_CQ)
+        call this%npf%npf_cq(this%x, this%flowja)
+      case (BUY_CQ)
+        call this%buy%buy_cq(this%x, this%flowja)
+      case (HFB_CQ)
+        call this%hfb%hfb_cq(this%x, this%flowja)
+      case (GNC_CQ)
+        call this%gnc%gnc_cq(this%flowja)
+      case (STO_CQ)
+        call this%sto%sto_cq(this%flowja, this%x, this%xold)
+      case (CSUB_CQ)
+        call this%csub%csub_cq(this%dis%nodes, this%x, this%xold, &
+                               isuppress_output, this%flowja)
+      case (BND_CF)
+        packobj => GetBndFromList(this%bndlist, ipak)
+        call packobj%bnd_cf()
+      case (BUY_CF_BND)
+        packobj => GetBndFromList(this%bndlist, ipak)
+        call this%buy%buy_cf_bnd(packobj, this%x)
+      case (BND_CQ)
+        packobj => GetBndFromList(this%bndlist, ipak)
+        call packobj%bnd_cq(this%x, this%flowja)
+      end select
     end do
   end subroutine gwf_cq
 

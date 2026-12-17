@@ -193,15 +193,17 @@ pub unsafe extern "C" fn gwf_sto_assemble(
 
 /// The arguments of the STO stage of a GWF model run from Rust: the
 /// storage arguments, the steady-state flag, whether an extension
-/// formulation is active (the Fortran then runs the stage), and the
-/// default formulation's work arrays of diagonal terms.
-#[repr(C)]
+/// formulation is active (the Fortran then runs the stage), the default
+/// formulation's work arrays of diagonal terms, and the specific and
+/// specific yield storage rates of each cell.
 pub struct StoStageArgs {
     pub args: StorageArgs,
     pub iss: i32,
     pub ext: i32,
     pub terms: *mut [f64; 2],
     pub nterm: *mut i32,
+    pub strgss: *mut f64,
+    pub strgsy: *mut f64,
 }
 
 /// Run the STO fill-coefficients stage (sto_fc), or its Newton-Raphson
@@ -244,6 +246,39 @@ pub unsafe fn run_stage(
             st.fc(hold, hnew, rhs, terms, nterm);
         }
         super::assemble(terms, nterm, ia, idxglo, amat);
+    }
+    true
+}
+
+/// Run the STO flow stage (sto_cq): zero the storage rates of each cell
+/// and, in a transient stress period, add each cell's change in storage to
+/// the diagonal of the flows `flowja`. Returns false when an extension
+/// formulation is active and the Fortran must run the stage.
+///
+/// # Safety
+/// `hold` and `hnew` hold `nodes` values and `ia` `nodes + 1`.
+pub unsafe fn run_cq_stage(
+    s: &StoStageArgs,
+    hold: &[f64],
+    hnew: &[f64],
+    ia: &[i32],
+    flowja: &mut [f64],
+) -> bool {
+    if s.ext != 0 {
+        return false;
+    }
+    let n = s.args.nodes.max(0) as usize;
+    unsafe {
+        let strgss = from_raw_parts_mut(s.strgss, n);
+        let strgsy = from_raw_parts_mut(s.strgsy, n);
+        for i in 0..n {
+            strgss[i] = 0.0;
+            strgsy[i] = 0.0;
+        }
+        if s.iss != 0 {
+            return true;
+        }
+        storage(&s.args).cq(hnew, hold, ia, flowja, strgss, strgsy);
     }
     true
 }
@@ -296,6 +331,8 @@ pub unsafe fn stage_args_from_store(
             ext: o.ext,
             terms: o.terms,
             nterm: o.nterm,
+            strgss: store.data_of(&sto, "STRGSS") as *mut f64,
+            strgsy: store.data_of(&sto, "STRGSY") as *mut f64,
         }
     }
 }

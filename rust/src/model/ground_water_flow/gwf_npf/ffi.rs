@@ -588,6 +588,19 @@ pub unsafe fn run_stage(
     true
 }
 
+/// Run the NPF flow stage (default_flow_cq), adding the flow at each
+/// position to `flowja`. Returns false when the Fortran must run the stage.
+///
+/// # Safety
+/// `hnew` holds the model's nodes and `flowja` its connections.
+pub unsafe fn run_cq_stage(s: &NpfStageArgs, hnew: *const f64, flowja: *mut f64) -> bool {
+    if s.ext != 0 {
+        return false;
+    }
+    unsafe { gwf_npf_cq(&s.args, hnew, flowja) };
+    true
+}
+
 /// The arguments of the NPF cf stage of a GWF model run from Rust: whether
 /// the Fortran runs it (`ext`, with an extension formulation), the
 /// Newton-Raphson flag, the wetting and saturation arguments, the model
