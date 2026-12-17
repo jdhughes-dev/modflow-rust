@@ -16,14 +16,14 @@ use crate::model::model_utilities::boundary_package::ffi::{
 /// type is null when withdrawals are not reduced.
 #[repr(C)]
 pub struct WellArgs {
-    iflowred: i32,
-    iflowredlen: i32,
-    iafrauxcol: i32,
-    flowred: f64,
-    q: *const f64,
-    icelltype: *const i32,
-    top: *const f64,
-    bot: *const f64,
+    pub(crate) iflowred: i32,
+    pub(crate) iflowredlen: i32,
+    pub(crate) iafrauxcol: i32,
+    pub(crate) flowred: f64,
+    pub(crate) q: *const f64,
+    pub(crate) icelltype: *const i32,
+    pub(crate) top: *const f64,
+    pub(crate) bot: *const f64,
 }
 
 /// Well arguments as slices.

@@ -533,6 +533,10 @@ contains
   end function evt_rs_args
 
   !> @brief Arguments of the cf stage for Rust
+  !!
+  !! Rust reads the node list, ET input, and terms from the memory store;
+  !! only the package kind, the grid, the cells on top of each boundary, and
+  !! whether surface rates are given (the last-segment rate pointer) are used.
   !<
   function evt_cf_args(this) result(a)
     class(EvtType), target :: this

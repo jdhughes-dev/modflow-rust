@@ -348,16 +348,16 @@ contains
   end function riv_fc_args
 
   !> @brief Arguments of the cf stage for Rust
+  !!
+  !! Rust reads the node list, stages, conductances, river bottoms, and terms
+  !! from the memory store; only the package kind and the viscosity ratios
+  !! are used.
   !<
   function riv_cf_args(this) result(a)
     class(RivType), target :: this
     type(BndCfArgsType) :: a
     !
     a = this%cf_args_rs(BND_CF_RIV)
-    if (a%kind /= BND_CF_RIV) return
-    a%cond = c_loc(this%cond)
-    a%head = c_loc(this%stage)
-    a%rbot = c_loc(this%rbot)
   end function riv_cf_args
 
   !> @brief Define the list heading that is written to iout when PRINT_INPUT

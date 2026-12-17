@@ -80,7 +80,6 @@ module WelModule
     integer(I4B), pointer :: iflowredlen => null() !< flag indicating flowred variable is a length value
     integer(I4B), pointer :: iafrauxcol => null() !< column index in auxvar for AUTO_FLOW_REDUCE_AUXNAME (0 if not active)
     class(FlowReductionType), pointer :: flowred_provider => null() !< supplies the flow-reduction factor; null when no formulation does
-    type(WelArgsType) :: wargs_rs !< WEL arguments of the cf stage run from Rust
   contains
     procedure :: allocate_scalars => wel_allocate_scalars
     procedure :: allocate_arrays => wel_allocate_arrays
@@ -637,6 +636,9 @@ contains
 
   !> @brief Arguments of the cf stage for Rust; the Fortran runs it when a
   !! flow reduction provider is set
+  !!
+  !! Rust reads the node list, rates, flow reduction options, and terms from
+  !! the memory store; only the package kind is used.
   !<
   function wel_cf_args(this) result(a)
     class(WelType), target :: this
@@ -644,9 +646,6 @@ contains
     !
     a = this%cf_args_rs(BND_CF_WEL)
     if (associated(this%flowred_provider)) a%kind = BND_CF_FORTRAN
-    if (a%kind /= BND_CF_WEL) return
-    this%wargs_rs = this%wel_args()
-    a%wel = c_loc(this%wargs_rs)
   end function wel_cf_args
 
   !> @brief Add Newton-Raphson terms for package into solution.

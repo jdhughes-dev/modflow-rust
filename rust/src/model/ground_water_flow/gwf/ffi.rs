@@ -194,6 +194,10 @@ pub struct GwfModel {
     buy: Option<BuyStageArgs>,
     npf: Option<NpfStageArgs>,
     gnc: Option<GncStageArgs>,
+    /// WEL and EVT arguments read from the memory store, with the boundary
+    /// package of each, which `bnd_cf` points to
+    wel: Vec<(usize, WellArgs)>,
+    evt: Vec<(usize, EvtArgs)>,
 }
 
 /// The stage arguments of a GWF model as the Fortran gives them: the
@@ -202,7 +206,7 @@ pub struct GwfModel {
 /// package, and the NPF cf and CSUB stage arguments, each null when the
 /// Fortran runs the stage. Rust reads the STO, NPF, BUY, and GNC stage
 /// arguments from the memory store, with what their objects hold, and the
-/// arguments of the GHB packages. `bnd_path` holds the memory path and the
+/// arguments of the GHB, RIV, DRN, WEL, RCH, and EVT packages. `bnd_path` holds the memory path and the
 /// input context's memory path of each boundary package, `lenpath`
 /// characters each, padded with blanks.
 #[repr(C)]
@@ -242,17 +246,17 @@ unsafe fn bnd_paths(p: *const c_char, len: i32, n: usize) -> Vec<(String, String
     paths
 }
 
-/// Fill the cf and fc arguments of the GHB package at memory path `pkg`,
-/// with its input context at memory path `input`, of the GWF model at
-/// memory path `model` from the memory store. The node list and terms are
-/// the package's; the heads, conductances, and auxiliary values are its
+/// Fill the boundary arguments, terms, and fc arguments of the boundary
+/// package at memory path `pkg`, with its input context at memory path
+/// `input`, of the GWF model at memory path `model` from the memory store.
+/// The node list and terms are the package's; the auxiliary values are its
 /// input context's, which the package points to. The viscosity ratios are
 /// kept from the Fortran, which holds them.
 ///
 /// # Safety
 /// The variables of the model, its DIS, the package, and its input context
 /// are allocated.
-unsafe fn ghb_from_store(
+unsafe fn bnd_from_store(
     store: &mut MemoryStore,
     model: &str,
     pkg: &str,
@@ -279,21 +283,133 @@ unsafe fn ghb_from_store(
         } else {
             std::ptr::null()
         };
-        cf.cond = store.data_of(input, "COND") as *const f64;
-        cf.head = store.data_of(input, "BHEAD") as *const f64;
         cf.hcof = hcof;
         cf.rhs = rhs;
         fc.nbound = nbound;
-        // with a mover the Fortran adds the terms (bnd_fc)
-        fc.wetlake = if store.scalar::<i32>(pkg, "IMOVER") == 0 {
-            0
-        } else {
-            -1
+        fc.wetlake = match cf.kind {
+            // recharge and ET leave out the cells of wet lakes
+            CF_RCH | CF_EVT => 1,
+            // with a mover the Fortran adds the terms (bnd_fc)
+            _ if store.scalar::<i32>(pkg, "IMOVER") != 0 => -1,
+            _ => 0,
         };
         fc.nodelist = nodelist;
         fc.ibound = ibound;
         fc.hcof = hcof;
         fc.rhs = rhs;
+    }
+}
+
+/// Point the cf arguments of a GHB, RIV, DRN, or RCH package at its own
+/// arrays in the memory store: the heads, stages, or elevations, the
+/// conductances, and the river bottoms at its input context, the drain
+/// options at the package, and the recharge rates at its input context with
+/// the cell areas of the model's DIS. For RCH, the cells on top of each
+/// boundary are kept from the Fortran, which holds them.
+///
+/// # Safety
+/// The variables of the model's DIS, the package, and its input context are
+/// allocated.
+unsafe fn bnd_arrays_from_store(
+    store: &mut MemoryStore,
+    model: &str,
+    pkg: &str,
+    input: &str,
+    cf: &mut BndCfArgs,
+) {
+    let mut array = |path: &str, name: &str| store.data_of(path, name) as *const f64;
+    match cf.kind {
+        CF_GHB => {
+            cf.cond = array(input, "COND");
+            cf.head = array(input, "BHEAD");
+        }
+        CF_RIV => {
+            cf.cond = array(input, "COND");
+            cf.head = array(input, "STAGE");
+            cf.rbot = array(input, "RBOT");
+        }
+        CF_DRN => {
+            cf.cond = array(input, "COND");
+            cf.head = array(input, "ELEV");
+            cf.iauxddrncol = unsafe { store.scalar(pkg, "IAUXDDRNCOL") };
+            cf.icubic_scaling = unsafe { store.scalar(pkg, "ICUBIC_SCALING") };
+        }
+        CF_RCH => {
+            cf.recharge = array(input, "RECHARGE");
+            cf.area = array(&format!("{model}/DIS"), "AREA");
+        }
+        _ => {}
+    }
+}
+
+/// The WEL arguments of the package at memory path `pkg`, with its input
+/// context at memory path `input`, of the GWF model at memory path `model`:
+/// the flow reduction options at the package, the rates at its input
+/// context, and the cell types of the model's NPF and its cell tops and
+/// bottoms.
+///
+/// # Safety
+/// The variables of the model's DIS, the package, and its input context are
+/// allocated.
+unsafe fn wel_from_store(store: &mut MemoryStore, model: &str, pkg: &str, input: &str) -> WellArgs {
+    let dis = format!("{model}/DIS");
+    let npf = format!("{model}/NPF");
+    unsafe {
+        WellArgs {
+            iflowred: store.scalar(pkg, "IFLOWRED"),
+            iflowredlen: store.scalar(pkg, "IFLOWREDLEN"),
+            iafrauxcol: store.scalar(pkg, "IAFRAUXCOL"),
+            flowred: store.scalar(pkg, "FLOWRED"),
+            q: store.data_of(input, "Q") as *const f64,
+            icelltype: if store.find(&npf, "ICELLTYPE").is_some() {
+                store.data_of(&npf, "ICELLTYPE") as *const i32
+            } else {
+                std::ptr::null()
+            },
+            top: store.data_of(&dis, "TOP") as *const f64,
+            bot: store.data_of(&dis, "BOT") as *const f64,
+        }
+    }
+}
+
+/// The EVT arguments of the package at memory path `pkg`, with its input
+/// context at memory path `input`, of the GWF model at memory path `model`:
+/// the number of segments at the package, the surfaces, rates, extinction
+/// depths, and segment depths and rates at its input context, and the cell
+/// areas of the model's DIS. The surface rates of the last segment are kept
+/// from the Fortran's arguments `f`, as the Fortran holds whether they are
+/// given.
+///
+/// # Safety
+/// The variables of the model's DIS, the package, and its input context are
+/// allocated.
+unsafe fn evt_from_store(
+    store: &mut MemoryStore,
+    model: &str,
+    pkg: &str,
+    input: &str,
+    f: &EvtArgs,
+) -> EvtArgs {
+    unsafe {
+        let nseg: i32 = store.scalar(pkg, "NSEG");
+        let mut array = |path: &str, name: &str| store.data_of(path, name) as *const f64;
+        let segments = |array: &mut dyn FnMut(&str, &str) -> *const f64, name: &str| {
+            if nseg > 1 {
+                array(input, name)
+            } else {
+                std::ptr::null()
+            }
+        };
+        EvtArgs {
+            nseg,
+            surface: array(input, "SURFACE"),
+            rate: array(input, "RATE"),
+            depth: array(input, "DEPTH"),
+            pxdp: segments(&mut array, "PXDP"),
+            petm: segments(&mut array, "PETM"),
+            petm0: f.petm0,
+            area: array(&format!("{model}/DIS"), "AREA"),
+        }
     }
 }
 
@@ -360,6 +476,8 @@ pub unsafe extern "C" fn gwf_rs_create(
         buy: None,
         npf: None,
         gnc: None,
+        wel: Vec::new(),
+        evt: Vec::new(),
     }))
 }
 
@@ -380,13 +498,35 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.bnd_inewton = copy_all(a.bnd_inewton, nbnd);
         h.bnd_fc = copy_all(a.bnd_fc, nbnd);
         h.bnd_cf = copy_all(a.bnd_cf, nbnd);
+        h.wel.clear();
+        h.evt.clear();
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         for (i, (pkg, input)) in paths.iter().enumerate() {
-            if let (Some(cf), Some(fc)) = (h.bnd_cf.get_mut(i), h.bnd_fc.get_mut(i))
-                && cf.kind == CF_GHB
-            {
-                with_store(|store| ghb_from_store(store, &h.path, pkg, input, cf, fc));
+            let (Some(cf), Some(fc)) = (h.bnd_cf.get_mut(i), h.bnd_fc.get_mut(i)) else {
+                continue;
+            };
+            if cf.kind == CF_FORTRAN {
+                continue;
             }
+            let model = &h.path;
+            with_store(|store| {
+                bnd_from_store(store, model, pkg, input, cf, fc);
+                bnd_arrays_from_store(store, model, pkg, input, cf);
+            });
+            if cf.kind == CF_WEL {
+                let w = with_store(|store| wel_from_store(store, model, pkg, input));
+                h.wel.push((i, w));
+            } else if cf.kind == CF_EVT {
+                let e = with_store(|store| evt_from_store(store, model, pkg, input, &*cf.evt));
+                h.evt.push((i, e));
+            }
+        }
+        // point to the arguments once they are all read, so they stay put
+        for (i, w) in &h.wel {
+            h.bnd_cf[*i].wel = w;
+        }
+        for (i, e) in &h.evt {
+            h.bnd_cf[*i].evt = e;
         }
         h.buy_bnd = copy_all(a.buy_bnd, nbnd);
         h.npf_cf = copy_one(a.npf_cf);

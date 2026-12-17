@@ -446,11 +446,15 @@ in the store, and fills the node list (`boundary_package_ext.rs`), and
 `ghb_rs_ck` checks the heads and conductances. Each gives the Fortran a
 status for each boundary, and the Fortran writes the same error messages.
 The model handle is given the memory path and input context memory path
-of each boundary package, and builds GHB's cf and fc arguments from the
-store: the node list and terms at the package's path, and the heads,
-conductances, and auxiliary values at its input context's, which the
-package points to. The Fortran gives only the package kind and the
-viscosity ratios, which it holds outside the store.
+of each boundary package, and builds the cf and fc arguments of GHB, RIV,
+DRN, WEL, RCH, and EVT from the store: the node list, terms, and options
+(drain depth and scaling, flow reduction, ET segments) at the package's
+path; the heads, stages, elevations, conductances, river bottoms, rates,
+ET input, and auxiliary values at its input context's, which the package
+points to; and the cell areas, tops, bottoms, and cell types of the
+model's DIS and NPF. The Fortran gives only the package kind and what it
+holds outside the store: the viscosity ratios, the cells on top of each
+RCH and EVT boundary, and whether EVT surface rates are given.
 
 Discretization: `dis.rs`, `disv.rs`, and `disu.rs` (in
 `rust/src/model/discretization/`) fill the reduced and user node numbers

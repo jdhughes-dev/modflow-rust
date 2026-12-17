@@ -17,14 +17,14 @@ use crate::model::model_utilities::boundary_package::ffi::{
 /// ET input, as the Fortran passes it.
 #[repr(C)]
 pub struct EvtArgs {
-    nseg: i32,
-    surface: *const f64,
-    rate: *const f64,
-    depth: *const f64,
-    pxdp: *const f64,
-    petm: *const f64,
-    petm0: *const f64,
-    area: *const f64,
+    pub(crate) nseg: i32,
+    pub(crate) surface: *const f64,
+    pub(crate) rate: *const f64,
+    pub(crate) depth: *const f64,
+    pub(crate) pxdp: *const f64,
+    pub(crate) petm: *const f64,
+    pub(crate) petm0: *const f64,
+    pub(crate) area: *const f64,
 }
 
 /// Diagonal and right-hand side terms of each boundary.

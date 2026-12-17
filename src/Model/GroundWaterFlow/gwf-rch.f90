@@ -302,6 +302,10 @@ contains
   end function rch_fc_args
 
   !> @brief Arguments of the cf stage for Rust
+  !!
+  !! Rust reads the node list, recharge rates, and terms from the memory
+  !! store; only the package kind, the grid, and the cells on top of each
+  !! boundary are used.
   !<
   function rch_cf_args(this) result(a)
     class(RchType), target :: this
@@ -310,8 +314,6 @@ contains
     a = this%cf_args_rs(BND_CF_RCH)
     if (a%kind /= BND_CF_RCH) return
     if (.not. this%fixed_cell) a%nodesontop = c_loc(this%nodesontop)
-    a%recharge = c_loc(this%recharge)
-    a%area = c_loc(this%dis%area)
   end function rch_cf_args
 
   !> @brief Deallocate memory
