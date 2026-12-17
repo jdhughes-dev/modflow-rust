@@ -300,7 +300,7 @@ static PARAMS: &[ParamDef] = &[
         index: IndexKind::None,
         required: true,
         in_record: true,
-        tagged: false,
+        tagged: true,
         preserve_case: false,
         layered: false,
         timeseries: false,

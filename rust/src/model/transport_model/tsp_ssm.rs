@@ -14,9 +14,17 @@ pub struct SsmTerm {
 }
 
 /// Terms of a boundary with flow `qbnd` into its cell, specified
-/// concentration `cbnd`, and cell concentration `ccell`; a mixed boundary
-/// takes the larger of the two for outflow (ssm_term).
-pub fn ssm_term(qbnd: f64, cbnd: f64, lauxmixed: bool, ccell: f64, eqnsclfac: f64) -> SsmTerm {
+/// concentration `cbnd`, and cell concentration `ccell`; a mixed sink
+/// withdraws at the smaller of the two (ssm_term). `concentration` is false
+/// when the dependent variable is a temperature, which may be below zero.
+pub fn ssm_term(
+    qbnd: f64,
+    cbnd: f64,
+    lauxmixed: bool,
+    ccell: f64,
+    eqnsclfac: f64,
+    concentration: bool,
+) -> SsmTerm {
     let mut ctmp = cbnd;
     let omega;
     if !lauxmixed {
@@ -37,6 +45,13 @@ pub fn ssm_term(qbnd: f64, cbnd: f64, lauxmixed: bool, ccell: f64, eqnsclfac: f6
     let mut rhs = DZERO;
     if qbnd <= DZERO {
         hcof = qbnd * omega * eqnsclfac;
+        // a mixed sink below the cell concentration withdraws water at the
+        // aux value; a negative aux concentration, like a negative cell
+        // concentration, removes nothing, but a temperature below zero is
+        // valid
+        if lauxmixed && (ctmp > DZERO || !concentration) {
+            rhs = -qbnd * ctmp * (DONE - omega) * eqnsclfac;
+        }
     } else {
         rhs = -qbnd * ctmp * (DONE - omega) * eqnsclfac;
     }

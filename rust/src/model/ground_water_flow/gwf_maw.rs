@@ -11,6 +11,13 @@ use crate::utilities::smoothing_functions::{
 };
 use std::hint::black_box;
 
+/// Conductance equations of a well (CONDEQN).
+pub const CONDEQN_SPECIFIED: i32 = 0;
+pub const CONDEQN_THIEM: i32 = 1;
+pub const CONDEQN_SKIN: i32 = 2;
+pub const CONDEQN_CUMULATIVE: i32 = 3;
+pub const CONDEQN_MEAN: i32 = 4;
+
 /// Error flags of a saturated conductance.
 pub const SATCOND_TCONTRAST: i32 = 1;
 pub const SATCOND_NEGATIVE: i32 = 2;
@@ -149,6 +156,54 @@ pub struct ConnTerms {
 /// vertical (maw_screen_length).
 pub fn screen_length(dz: f64, radius: f64, omega: f64) -> f64 {
     (dz - DTWO * radius * omega.sin()) / omega.cos()
+}
+
+/// Effective radius of a cell for the Thiem equation
+/// (maw_effective_radius): Peaceman's anisotropic form for a square cell of
+/// the same area, or sqrt(area / (8 pi)).
+pub fn effective_radius(k11: f64, k22: f64, thick: f64, area: f64, peaceman: bool) -> f64 {
+    if peaceman {
+        let txx = k11 * thick;
+        let tyy = k22 * thick;
+        let dx = area.sqrt();
+        let dy = dx;
+        let yx4 = (tyy / txx).powf(DQUARTER);
+        let xy4 = (txx / tyy).powf(DQUARTER);
+        let a = yx4 * dx;
+        let b = xy4 * dy;
+        // the exponent is hidden so the compiler keeps the libm pow the
+        // Fortran calls instead of substituting sqrt
+        0.28 * (a * a + b * b).powf(black_box(DHALF)) / (yx4 + xy4)
+    } else {
+        (area / (DEIGHT * DPI)).sqrt()
+    }
+}
+
+/// Thiem loss coefficient, ln(re / rw) / (2 pi T) (maw_thiem_term).
+pub fn thiem_term(eradius: f64, radius: f64, t2pi: f64) -> f64 {
+    (eradius / radius).ln() / t2pi
+}
+
+/// Ratio of the aquifer transmissivity to the skin transmissivity
+/// (maw_transmissivity_contrast).
+pub fn transmissivity_contrast(sqrtk11k22: f64, thick: f64, hks: f64, thickw: f64) -> f64 {
+    (sqrtk11k22 * thick) / (hks * thickw)
+}
+
+/// Skin loss coefficient, (Tcontrast - 1) ln(rs / rw) / (2 pi T)
+/// (maw_skin_term).
+pub fn skin_term(tcontrast: f64, sradius: f64, radius: f64, t2pi: f64) -> f64 {
+    let skin = (tcontrast - DONE) * (sradius / radius).ln();
+    skin / t2pi
+}
+
+/// Conductance of the filter pack for the MEAN equation
+/// (maw_mean_conductance).
+pub fn mean_conductance(hks: f64, radius: f64, sradius: f64, thickw: f64) -> f64 {
+    let ravg = DHALF * (radius + sradius);
+    let slen = sradius - radius;
+    let pavg = DTWOPI * ravg;
+    hks * pavg * thickw / slen
 }
 
 /// Damping weight of a well head (maw_damp_weight): cut when the change
@@ -296,7 +351,6 @@ impl Maw<'_> {
         let gwfbot = g.bot[node];
         let mut tthka = gwftop - gwfbot;
         let gwfsat = g.sat[node];
-        let mut c = DZERO;
         let topw = self.topscrn[jpos];
         let botw = self.botscrn[jpos];
         let mut tthkw = topw - botw;
@@ -306,56 +360,36 @@ impl Maw<'_> {
             tthka *= gwfsat;
         }
         let t2pi = DTWOPI * tthka * sqrtk11k22;
-        // effective radius
-        let eradius = if g.ndim == 3 && self.ieffradopt != 0 {
-            let txx = k11 * tthka;
-            let tyy = k22 * tthka;
-            let dx = g.area[node].sqrt();
-            let dy = dx;
-            let yx4 = (tyy / txx).powf(DQUARTER);
-            let xy4 = (txx / tyy).powf(DQUARTER);
-            let a = yx4 * dx;
-            let b = xy4 * dy;
-            // the exponent is hidden so the compiler keeps the libm pow the
-            // Fortran calls instead of substituting sqrt
-            0.28 * (a * a + b * b).powf(black_box(DHALF)) / (yx4 + xy4)
-        } else {
-            (g.area[node] / (DEIGHT * DPI)).sqrt()
-        };
+        let eradius = effective_radius(
+            k11,
+            k22,
+            tthka,
+            g.area[node],
+            g.ndim == 3 && self.ieffradopt != 0,
+        );
         let ieqn = self.ieqn[i];
-        // Thiem (1) and cumulative Thiem and skin (3)
-        if ieqn == 1 || ieqn == 3 {
-            lc1 = (eradius / self.radius[i]).ln() / t2pi;
+        if ieqn == CONDEQN_THIEM || ieqn == CONDEQN_CUMULATIVE {
+            lc1 = thiem_term(eradius, self.radius[i], t2pi);
         }
-        // skin (2) and cumulative Thiem and skin (3)
-        if ieqn == 2 || ieqn == 3 {
+        if ieqn == CONDEQN_SKIN || ieqn == CONDEQN_CUMULATIVE {
             let hks = self.hk[jpos];
             if tthkw * hks > DZERO {
-                tcontrast = (sqrtk11k22 * tthka) / (hks * tthkw);
-                let skin = (tcontrast - DONE) * (self.sradius[jpos] / self.radius[i]).ln();
+                tcontrast = transmissivity_contrast(sqrtk11k22, tthka, hks, tthkw);
                 // the cumulative equation allows this (MNW2 compatibility)
-                if tcontrast <= 1.0 && ieqn == 2 {
+                if tcontrast <= 1.0 && ieqn == CONDEQN_SKIN {
                     ierr |= SATCOND_TCONTRAST;
                 } else {
-                    lc2 = skin / t2pi;
+                    lc2 = skin_term(tcontrast, self.sradius[jpos], self.radius[i], t2pi);
                 }
             }
         }
-        // mean conductance (4)
-        if ieqn == 4 {
-            let hks = self.hk[jpos];
-            let ravg = DHALF * (self.radius[i] + self.sradius[jpos]);
-            let slen = self.sradius[jpos] - self.radius[i];
-            let pavg = DTWOPI * ravg;
-            c = hks * pavg * tthkw / slen;
-        }
-        if ieqn < 4 {
-            if lc1 + lc2 != DZERO {
-                c = DONE / (lc1 + lc2);
-            } else {
-                c = -DNODATA;
-            }
-        }
+        let c = if ieqn == CONDEQN_MEAN {
+            mean_conductance(self.hk[jpos], self.radius[i], self.sradius[jpos], tthkw)
+        } else if lc1 + lc2 != DZERO {
+            DONE / (lc1 + lc2)
+        } else {
+            -DNODATA
+        };
         if c < DZERO && ierr & SATCOND_TCONTRAST == 0 {
             ierr |= SATCOND_NEGATIVE;
         }

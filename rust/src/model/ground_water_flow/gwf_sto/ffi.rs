@@ -70,6 +70,26 @@ unsafe fn storage(a: &StorageArgs) -> Storage<'_> {
     }
 }
 
+/// Releasable stored volume of one cell at head `h`.
+#[unsafe(no_mangle)]
+pub extern "C" fn gwf_sto_stored_volume(
+    iconvert: i32,
+    istor_coef: i32,
+    iorig_ss: i32,
+    iconf_ss: i32,
+    satomega: f64,
+    top: f64,
+    bot: f64,
+    area: f64,
+    ss: f64,
+    sy: f64,
+    h: f64,
+) -> f64 {
+    super::cell_stored_volume(
+        iconvert, istor_coef, iorig_ss, iconf_ss, satomega, top, bot, area, ss, sy, h,
+    )
+}
+
 /// Storage terms of each cell: update `rhs` and return the diagonal terms.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwf_sto_fc(

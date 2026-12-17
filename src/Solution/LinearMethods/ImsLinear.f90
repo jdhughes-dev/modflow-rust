@@ -787,7 +787,7 @@ CONTAINS
       else
         write (errmsg, '(a,1x,a)') 'ILUT:', cerr(-ierr)
       end if
-      call store_error(errmsg)
+      call store_error(errmsg, terminate=.TRUE.)
     end if
     if (icount > 0) then
       write (this%iout, 2000) icount

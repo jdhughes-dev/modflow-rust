@@ -100,8 +100,14 @@ impl Csub<'_> {
             if gwfiss == 0 {
                 let tledm = self.tled();
 
-                // skip inactive and constant head cells
+                // inactive and constant head cells have no interbed storage
                 if self.ibound[node] < 1 {
+                    b.storagee[ib] = DZERO;
+                    b.storagei[ib] = DZERO;
+                    if let Some(id) = idelay {
+                        b.dbflowtop[id] = DZERO;
+                        b.dbflowbot[id] = DZERO;
+                    }
                     continue;
                 }
                 let h = hnew[node];

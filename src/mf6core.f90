@@ -371,7 +371,7 @@ contains
     use ConstantsModule, only: LENMEMPATH
     use SimVariablesModule, only: iout
     use IdmLoadModule, only: simnam_load, simtdis_load, &
-                             load_models, load_exchanges
+                             load_models, load_exchanges, load_solutions
     use MemoryHelperModule, only: create_mem_path
     use MemoryManagerModule, only: mem_setptr, mem_allocate
     use SimVariablesModule, only: iparamlog
@@ -387,6 +387,9 @@ contains
     !
     ! -- load in scope exchanges
     call load_exchanges(iout)
+    !
+    ! -- load solutions
+    call load_solutions(iout)
   end subroutine static_input_load
 
   !> @brief Define the simulation

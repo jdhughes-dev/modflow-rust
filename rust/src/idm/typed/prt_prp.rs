@@ -9,52 +9,6 @@ use crate::utilities::idm::error::Result;
 #[allow(unused_imports)]
 use crate::utilities::idm::input_value::*;
 
-/// Record RELEASE_TIMESRECORD.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct PrtPrpReleaseTimesrecord {
-    pub release_times: bool,
-    pub times: Option<Vec<f64>>,
-}
-
-impl PrtPrpReleaseTimesrecord {
-    pub fn from_values(
-        values: &[(&'static ParamDef, Value)],
-    ) -> Result<Self> {
-        let mut s = Self::default();
-        for (p, v) in values {
-            match p.tag {
-                "RELEASE_TIMES" => s.release_times = convert::keyword(v)?,
-                "TIMES" => s.times = Some(convert::double_list(v)?),
-                t => return Err(convert::unknown("PrtPrpReleaseTimesrecord", t)),
-            }
-        }
-        Ok(s)
-    }
-}
-
-/// Record RELEASE_TIMESFILERECORD.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct PrtPrpReleaseTimesfilerecord {
-    pub release_timesfile: bool,
-    pub timesfile: Option<String>,
-}
-
-impl PrtPrpReleaseTimesfilerecord {
-    pub fn from_values(
-        values: &[(&'static ParamDef, Value)],
-    ) -> Result<Self> {
-        let mut s = Self::default();
-        for (p, v) in values {
-            match p.tag {
-                "RELEASE_TIMESFILE" => s.release_timesfile = convert::keyword(v)?,
-                "TIMESFILE" => s.timesfile = Some(convert::string(v)?),
-                t => return Err(convert::unknown("PrtPrpReleaseTimesfilerecord", t)),
-            }
-        }
-        Ok(s)
-    }
-}
-
 /// Block OPTIONS.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PrtPrpOptions {
@@ -71,8 +25,6 @@ pub struct PrtPrpOptions {
     pub stop_at_weak_sink: bool,
     pub istopzone: Option<i32>,
     pub drape: bool,
-    pub release_timesrecord: Option<PrtPrpReleaseTimesrecord>,
-    pub release_timesfilerecord: Option<PrtPrpReleaseTimesfilerecord>,
     pub dry_tracking_method: Option<String>,
     pub dev_forceternary: bool,
     pub release_time_tolerance: Option<f64>,
@@ -101,8 +53,6 @@ impl PrtPrpOptions {
                 "STOP_AT_WEAK_SINK" => s.stop_at_weak_sink = convert::keyword(v)?,
                 "ISTOPZONE" => s.istopzone = Some(convert::int(v)?),
                 "DRAPE" => s.drape = convert::keyword(v)?,
-                "RELEASE_TIMESRECORD" => s.release_timesrecord = Some(PrtPrpReleaseTimesrecord::from_values(convert::record(v)?)?),
-                "RELEASE_TIMESFILERECORD" => s.release_timesfilerecord = Some(PrtPrpReleaseTimesfilerecord::from_values(convert::record(v)?)?),
                 "DRY_TRACKING_METHOD" => s.dry_tracking_method = Some(convert::string(v)?),
                 "DEV_FORCETERNARY" => s.dev_forceternary = convert::keyword(v)?,
                 "RELEASE_TIME_TOLERANCE" => s.release_time_tolerance = Some(convert::double(v)?),
@@ -251,7 +201,6 @@ pub enum PrtPrpReleasesetting {
     Last,
     Frequency(i32),
     Steps(Vec<i32>),
-    Fraction(Vec<f64>),
 }
 
 impl PrtPrpReleasesetting {
@@ -265,7 +214,6 @@ impl PrtPrpReleasesetting {
             "LAST" => Self::Last,
             "FREQUENCY" => { let v = convert::first(values)?; Self::Frequency(convert::int(v)?) }
             "STEPS" => { let v = convert::first(values)?; Self::Steps(convert::int_list(v)?) }
-            "FRACTION" => { let v = convert::first(values)?; Self::Fraction(convert::double_list(v)?) }
             t => return Err(convert::unknown("PrtPrpReleasesetting", t)),
         })
     }

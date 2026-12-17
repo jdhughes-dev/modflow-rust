@@ -16,7 +16,7 @@ pub static SLN_EMS: ComponentDef = ComponentDef {
     subcomponent: "EMS",
     multi_package: false,
     advanced: false,
-    idm: false,
+    idm: true,
     subpackages: &[],
     blocks: BLOCKS,
     params: PARAMS,

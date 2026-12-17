@@ -73,12 +73,14 @@ module TspSsmModule
   end type TspSsmType
 
   interface
-    subroutine tsp_ssm_rs_term(qbnd, cbnd, lauxmixed, ccell, eqnsclfac, hcof, &
-                               rhs, rate, cssm) bind(C, name='tsp_ssm_rs_term')
+    subroutine tsp_ssm_rs_term(qbnd, cbnd, lauxmixed, ccell, eqnsclfac, iconc, &
+                               hcof, rhs, rate, cssm) &
+      bind(C, name='tsp_ssm_rs_term')
       import :: c_int, c_double
       real(c_double), value :: qbnd, cbnd
       integer(c_int), value :: lauxmixed
       real(c_double), value :: ccell, eqnsclfac
+      integer(c_int), value :: iconc
       real(c_double), intent(out) :: hcof, rhs, rate, cssm
     end subroutine tsp_ssm_rs_term
   end interface
@@ -281,6 +283,7 @@ contains
     real(DP) :: qbnd
     real(DP) :: ctmp
     integer(I4B) :: imixed
+    integer(I4B) :: iconc
     real(DP) :: hcoftmp
     real(DP) :: rhstmp
     real(DP) :: ratetmp
@@ -304,8 +307,10 @@ contains
       ! -- mixing terms
       imixed = 0
       if (lauxmixed) imixed = 1
+      iconc = 0
+      if (this%depvartype == 'CONCENTRATION') iconc = 1
       call tsp_ssm_rs_term(qbnd, ctmp, imixed, this%cnew(n), this%eqnsclfac, &
-                           hcoftmp, rhstmp, ratetmp, ctmp)
+                           iconc, hcoftmp, rhstmp, ratetmp, ctmp)
     end if
     !
     ! -- set requested values

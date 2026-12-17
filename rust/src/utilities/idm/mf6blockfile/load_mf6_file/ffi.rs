@@ -1346,7 +1346,7 @@ mod tests {
             "BEGIN OPTIONS\nEND OPTIONS\n\
              BEGIN DIMENSIONS\n  NRELEASEPTS 0\nEND DIMENSIONS\n\
              BEGIN PACKAGEDATA\nEND PACKAGEDATA\n\
-             BEGIN PERIOD 1\n  FRACTION 0.1 0.5\n  FIRST\nEND PERIOD\n",
+             BEGIN PERIOD 1\n  STEPS 1 3\n  FIRST\nEND PERIOD\n",
         );
         let g = grid(1, &[1, 1, 2]).unwrap();
         let mut file = open("PRT", "PRP", &f, Some(&g), None).unwrap();
@@ -1354,7 +1354,7 @@ mod tests {
         let (_, items) = file.blocks.last().unwrap();
         assert_eq!(items.len(), 1);
         assert_eq!((items[0].tag, items[0].kind), ("SETTING", COL_STRING));
-        assert_eq!(items[0].strs, ["FRACTION 1e-1 5e-1", "FIRST"]);
+        assert_eq!(items[0].strs, ["STEPS 1 3", "FIRST"]);
     }
 
     #[test]

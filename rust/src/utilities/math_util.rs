@@ -1,7 +1,9 @@
-//! Math utilities (MathUtil.f90): get_perturbation, is_close, arange, and
-//! the root finders.
+//! Math utilities (MathUtil.f90): get_perturbation, is_close, arange, the
+//! root finders, and the modified Bessel functions K0 and K1.
 
-use crate::utilities::constants::{DHALF, DONE, DPREC, DTHREE, DTWO, DZERO};
+use crate::utilities::constants::{
+    DEM10, DEULER, DHALF, DONE, DPREC, DQUARTER, DTHREE, DTWO, DZERO,
+};
 use crate::utilities::guarded_div::guarded_div;
 
 /// Perturbation for a numerical derivative at x (get_perturbation).
@@ -210,6 +212,90 @@ pub fn arange(start: f64, stop: f64, step: f64) -> Vec<f64> {
     array
 }
 
+/// Modified Bessel function of the second kind of order zero, K0(x); the
+/// largest value for x not greater than zero (bessel_k0).
+pub fn bessel_k0(x: f64) -> f64 {
+    if x <= DZERO {
+        f64::MAX
+    } else {
+        (-x).exp() * bessel_k_scaled(0, x)
+    }
+}
+
+/// Modified Bessel function of the second kind of order one, K1(x); the
+/// largest value for x not greater than zero (bessel_k1).
+pub fn bessel_k1(x: f64) -> f64 {
+    if x <= DZERO {
+        f64::MAX
+    } else {
+        (-x).exp() * bessel_k_scaled(1, x)
+    }
+}
+
+/// Exponentially scaled exp(x) K0(x); the largest value for x not greater
+/// than zero (bessel_k0e).
+pub fn bessel_k0e(x: f64) -> f64 {
+    if x <= DZERO {
+        f64::MAX
+    } else {
+        bessel_k_scaled(0, x)
+    }
+}
+
+/// Exponentially scaled exp(x) K1(x); the largest value for x not greater
+/// than zero (bessel_k1e).
+pub fn bessel_k1e(x: f64) -> f64 {
+    if x <= DZERO {
+        f64::MAX
+    } else {
+        bessel_k_scaled(1, x)
+    }
+}
+
+/// Scaled modified Bessel function exp(x) K_nu(x) for nu = 0 or 1 and x
+/// greater than zero (bessel_k_scaled): the trapezoid rule on
+/// exp(-x (cosh t - 1)) cosh(nu t) for t from 0 to infinity (DLMF 10.32.9;
+/// Trefethen and Weideman, 2014).
+fn bessel_k_scaled(nu: i32, x: f64) -> f64 {
+    // below xsmall, the leading terms of the series
+    const XSMALL: f64 = DEM10;
+    // largest step, and the step hfac / sqrt(x) for large x
+    const HMAX: f64 = DQUARTER;
+    const HFAC: f64 = 0.4;
+    // relative size of the last term, and a limit on the number of terms
+    const RTOL: f64 = 1.0e-18;
+    const KMAX: i32 = 100000;
+    if x < XSMALL {
+        let v = if nu == 0 {
+            -((DHALF * x).ln() + DEULER)
+        } else {
+            DONE / x
+        };
+        return v * x.exp();
+    }
+    // the step shrinks as 1 / sqrt(x) because the integrand narrows,
+    // cosh(t) - 1 is written as 2 sinh(t / 2)**2 to keep its precision for
+    // small t, and the sum stops past the peak of the integrand once the
+    // terms are negligible
+    let h = HMAX.min(HFAC / x.sqrt());
+    let mut s = DHALF;
+    for k in 1..=KMAX {
+        let t = k as f64 * h;
+        let sh = (DHALF * t).sinh();
+        let e = DTWO * x * (sh * sh);
+        let term = if nu == 0 {
+            (-e).exp()
+        } else {
+            DHALF * ((t - e).exp() + (-t - e).exp())
+        };
+        s += term;
+        if term < RTOL * s && e > DONE {
+            break;
+        }
+    }
+    h * s
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -228,5 +314,15 @@ mod tests {
         assert!((zero_br(0.0, 2.0, &f, 1.0e-12) - r).abs() < 1.0e-11);
         assert!((zero_ch(0.0, 2.0, &f, 1.0e-12) - r).abs() < 1.0e-11);
         assert_eq!(zero_br(2.0f64.sqrt(), 3.0, &|x| x - r, 1.0e-12), r);
+    }
+
+    #[test]
+    fn bessel_functions_match_tabulated_values() {
+        // Abramowitz and Stegun, table 9.8
+        assert!((bessel_k0(1.0) - 0.421_024_438_240_708_3).abs() < 1.0e-14);
+        assert!((bessel_k1(1.0) - 0.601_907_230_197_234_6).abs() < 1.0e-14);
+        assert!((bessel_k0e(2.0) - 2.0f64.exp() * bessel_k0(2.0)).abs() < 1.0e-14);
+        assert!((bessel_k1e(2.0) - 2.0f64.exp() * bessel_k1(2.0)).abs() < 1.0e-14);
+        assert_eq!(bessel_k0(0.0), f64::MAX);
     }
 }

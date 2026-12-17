@@ -24,6 +24,9 @@ pub const DHUNDRED: f64 = 100.0;
 pub const DPI: f64 = std::f64::consts::PI;
 pub const DTWOPI: f64 = 2.0 * std::f64::consts::PI;
 pub const DPIO180: f64 = std::f64::consts::FRAC_PI_4 / 45.0;
+/// Euler's constant (std::f64::consts::EULER_GAMMA is not stable)
+#[allow(clippy::approx_constant)]
+pub const DEULER: f64 = 0.577_215_664_901_532_9;
 pub const DQUARTER: f64 = 0.25;
 pub const DP7: f64 = 0.7;
 pub const DEIGHT: f64 = 8.0;

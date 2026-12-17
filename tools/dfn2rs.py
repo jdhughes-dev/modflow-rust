@@ -57,7 +57,7 @@ def _param_type(t: str, shape: list) -> str:
 
 
 def _index_attrs(path: Path, common) -> dict:
-    """Map (block, name) to its index kind and default value."""
+    """Map (block, name) to its index kind, default value, and NetCDF flag."""
     with path.open(encoding="utf-8") as f:
         flat, _ = Dfn._load_v1_flat(f, common=common)
     attrs = {}
@@ -74,8 +74,7 @@ def _index_attrs(path: Path, common) -> dict:
             kind = "CellId"
         else:
             kind = "None"
-        tagged = vd.get("tagged", "true").lower() == "true"
-        attrs[key] = (kind, vd.get("default_value"), vd.get("netcdf") == "true", tagged)
+        attrs[key] = (kind, vd.get("default_value"), vd.get("netcdf") == "true")
     return attrs
 
 
@@ -90,9 +89,7 @@ def make_module(path: Path, common, idm: bool) -> tuple[str, str]:
 
     def param(p) -> str:
         shape = p.shape.split() if p.shape else []
-        kind, default, netcdf, tagged = attrs.get(
-            (p.block, p.tag), ("None", None, False, True)
-        )
+        kind, default, netcdf = attrs.get((p.block, p.tag), ("None", None, False))
         # cell ids whose width depends on the model grid
         if (p.component, p.tag) in _CELLID_OVERRIDES or (
             p.component == "EXG" and p.tag in ("CELLIDM1", "CELLIDM2")
@@ -109,7 +106,7 @@ def make_module(path: Path, common, idm: bool) -> tuple[str, str]:
             f"        index: IndexKind::{kind},\n"
             f"        required: {str(p.required).lower()},\n"
             f"        in_record: {str(p.in_record).lower()},\n"
-            f"        tagged: {str(tagged).lower()},\n"
+            f"        tagged: {str(p.tagged).lower()},\n"
             f"        preserve_case: {str(p.preserve_case).lower()},\n"
             f"        layered: {str(p.layered).lower()},\n"
             f"        timeseries: {str(p.timeseries).lower()},\n"

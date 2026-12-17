@@ -37,7 +37,6 @@ impl SlnImsNoPtcrecord {
 pub struct SlnImsOptions {
     pub print_option: Option<String>,
     pub complexity: Option<String>,
-    pub csvfile: Option<String>,
     pub outer_csvfile: Option<String>,
     pub inner_csvfile: Option<String>,
     pub no_ptcrecord: Option<SlnImsNoPtcrecord>,
@@ -58,7 +57,6 @@ impl SlnImsOptions {
             match p.tag {
                 "PRINT_OPTION" => s.print_option = Some(convert::string(v)?),
                 "COMPLEXITY" => s.complexity = Some(convert::string(v)?),
-                "CSVFILE" => s.csvfile = Some(convert::string(v)?),
                 "OUTER_CSVFILE" => s.outer_csvfile = Some(convert::string(v)?),
                 "INNER_CSVFILE" => s.inner_csvfile = Some(convert::string(v)?),
                 "NO_PTCRECORD" => s.no_ptcrecord = Some(SlnImsNoPtcrecord::from_values(convert::record(v)?)?),
@@ -81,9 +79,7 @@ impl SlnImsOptions {
 /// Block NONLINEAR.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SlnImsNonlinear {
-    pub outer_hclose: Option<f64>,
     pub outer_dvclose: Option<f64>,
-    pub outer_rclosebnd: Option<f64>,
     pub outer_maximum: Option<i32>,
     pub under_relaxation: Option<String>,
     pub under_relaxation_gamma: Option<f64>,
@@ -103,9 +99,7 @@ impl SlnImsNonlinear {
         for (p, v) in &b.values {
             #[allow(unreachable_code, clippy::match_single_binding)]
             match p.tag {
-                "OUTER_HCLOSE" => s.outer_hclose = Some(convert::double(v)?),
                 "OUTER_DVCLOSE" => s.outer_dvclose = Some(convert::double(v)?),
-                "OUTER_RCLOSEBND" => s.outer_rclosebnd = Some(convert::double(v)?),
                 "OUTER_MAXIMUM" => s.outer_maximum = Some(convert::int(v)?),
                 "UNDER_RELAXATION" => s.under_relaxation = Some(convert::string(v)?),
                 "UNDER_RELAXATION_GAMMA" => s.under_relaxation_gamma = Some(convert::double(v)?),
@@ -153,7 +147,6 @@ impl SlnImsRcloserecord {
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct SlnImsLinear {
     pub inner_maximum: Option<i32>,
-    pub inner_hclose: Option<f64>,
     pub inner_dvclose: Option<f64>,
     pub rcloserecord: Option<SlnImsRcloserecord>,
     pub linear_acceleration: Option<String>,
@@ -173,7 +166,6 @@ impl SlnImsLinear {
             #[allow(unreachable_code, clippy::match_single_binding)]
             match p.tag {
                 "INNER_MAXIMUM" => s.inner_maximum = Some(convert::int(v)?),
-                "INNER_HCLOSE" => s.inner_hclose = Some(convert::double(v)?),
                 "INNER_DVCLOSE" => s.inner_dvclose = Some(convert::double(v)?),
                 "RCLOSERECORD" => s.rcloserecord = Some(SlnImsRcloserecord::from_values(convert::record(v)?)?),
                 "LINEAR_ACCELERATION" => s.linear_acceleration = Some(convert::string(v)?),

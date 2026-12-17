@@ -9,52 +9,6 @@ use crate::utilities::idm::error::Result;
 #[allow(unused_imports)]
 use crate::utilities::idm::input_value::*;
 
-/// Record TRACK_TIMESRECORD.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct PrtOcTrackTimesrecord {
-    pub track_times: bool,
-    pub times: Option<Vec<f64>>,
-}
-
-impl PrtOcTrackTimesrecord {
-    pub fn from_values(
-        values: &[(&'static ParamDef, Value)],
-    ) -> Result<Self> {
-        let mut s = Self::default();
-        for (p, v) in values {
-            match p.tag {
-                "TRACK_TIMES" => s.track_times = convert::keyword(v)?,
-                "TIMES" => s.times = Some(convert::double_list(v)?),
-                t => return Err(convert::unknown("PrtOcTrackTimesrecord", t)),
-            }
-        }
-        Ok(s)
-    }
-}
-
-/// Record TRACK_TIMESFILERECORD.
-#[derive(Debug, Clone, PartialEq, Default)]
-pub struct PrtOcTrackTimesfilerecord {
-    pub track_timesfile: bool,
-    pub timesfile: Option<String>,
-}
-
-impl PrtOcTrackTimesfilerecord {
-    pub fn from_values(
-        values: &[(&'static ParamDef, Value)],
-    ) -> Result<Self> {
-        let mut s = Self::default();
-        for (p, v) in values {
-            match p.tag {
-                "TRACK_TIMESFILE" => s.track_timesfile = convert::keyword(v)?,
-                "TIMESFILE" => s.timesfile = Some(convert::string(v)?),
-                t => return Err(convert::unknown("PrtOcTrackTimesfilerecord", t)),
-            }
-        }
-        Ok(s)
-    }
-}
-
 /// Block OPTIONS.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct PrtOcOptions {
@@ -70,8 +24,6 @@ pub struct PrtOcOptions {
     pub track_weaksink: bool,
     pub track_usertime: bool,
     pub track_dropped: bool,
-    pub track_timesrecord: Option<PrtOcTrackTimesrecord>,
-    pub track_timesfilerecord: Option<PrtOcTrackTimesfilerecord>,
     pub dev_dump_event_trace: bool,
     pub scratch_buffer: bool,
 }
@@ -95,8 +47,6 @@ impl PrtOcOptions {
                 "TRACK_WEAKSINK" => s.track_weaksink = convert::keyword(v)?,
                 "TRACK_USERTIME" => s.track_usertime = convert::keyword(v)?,
                 "TRACK_DROPPED" => s.track_dropped = convert::keyword(v)?,
-                "TRACK_TIMESRECORD" => s.track_timesrecord = Some(PrtOcTrackTimesrecord::from_values(convert::record(v)?)?),
-                "TRACK_TIMESFILERECORD" => s.track_timesfilerecord = Some(PrtOcTrackTimesfilerecord::from_values(convert::record(v)?)?),
                 "DEV_DUMP_EVENT_TRACE" => s.dev_dump_event_trace = convert::keyword(v)?,
                 "SCRATCH_BUFFER" => s.scratch_buffer = convert::keyword(v)?,
                 t => {

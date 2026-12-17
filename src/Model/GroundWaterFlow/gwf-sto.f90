@@ -93,6 +93,14 @@ module GwfStoModule
       integer(c_int), value :: nja
       real(c_double), dimension(*), intent(inout) :: flowja, strgss, strgsy
     end subroutine gwf_sto_cq
+    function gwf_sto_stored_volume(iconvert, istor_coef, iorig_ss, iconf_ss, &
+                                   satomega, top, bot, area, ss, sy, h) &
+      result(vol) bind(C, name='gwf_sto_stored_volume')
+      import :: c_int, c_double
+      integer(c_int), value :: iconvert, istor_coef, iorig_ss, iconf_ss
+      real(c_double), value :: satomega, top, bot, area, ss, sy, h
+      real(c_double) :: vol
+    end function gwf_sto_stored_volume
   end interface
 
   type, extends(NumericalPackageType) :: GwfStoType
@@ -133,6 +141,7 @@ module GwfStoModule
     procedure :: sto_da
     procedure :: allocate_scalars
     procedure :: add_sto_formulation
+    procedure :: stored_volume
     ! private
     procedure, private :: allocate_arrays
     procedure, private :: source_options
@@ -141,6 +150,7 @@ module GwfStoModule
     procedure, private :: save_old_ss_sy
     procedure, private :: rs_args
     procedure :: sto_object_args
+    procedure, private :: stored_volume_default_sto
 
   end type
 
@@ -161,6 +171,7 @@ module GwfStoModule
     procedure :: cq => default_storage_cq
     procedure :: bd => default_storage_bd
     procedure :: save_flows => default_storage_save_flows
+    procedure :: stored_volume => default_storage_stored_volume
   end type DefaultStorageFormulationType
 
 contains
@@ -557,7 +568,7 @@ contains
   !<
   function default_storage_is_active(this, n) result(is_active)
     class(DefaultStorageFormulationType), intent(inout) :: this !< default formulation
-    integer(I4B), intent(in) :: n !< node number
+    integer(I4B), intent(in) :: n !< reduced node number
     logical(LGP) :: is_active !< always false for the default formulation
     is_active = .false.
   end function default_storage_is_active
@@ -578,6 +589,64 @@ contains
     integer(I4B), intent(in) :: iprint !< print flag
     integer(I4B), intent(in) :: ibinun !< cell-by-cell file unit number
   end subroutine default_storage_save_flows
+
+  !> @brief Releasable stored volume (L3) in cell n for the default formulation
+  !<
+  function default_storage_stored_volume(this, n, h) result(vol)
+    class(DefaultStorageFormulationType), intent(in) :: this !< default formulation
+    integer(I4B), intent(in) :: n !< reduced node number
+    real(DP), intent(in) :: h !< head
+    real(DP) :: vol !< stored volume
+    vol = this%sto%stored_volume_default_sto(n, h)
+  end function default_storage_stored_volume
+
+  !> @brief Releasable stored volume (L3) in cell n at head h
+  !!
+  !! Calculated by the formulation that handles the cell, relative to its own
+  !! reference, so only the difference between two heads is meaningful; it
+  !! equals the storage budget.
+  !<
+  function stored_volume(this, n, h) result(vol)
+    class(GwfStoType), intent(in) :: this !< GwfStoType object
+    integer(I4B), intent(in) :: n !< reduced node number
+    real(DP), intent(in) :: h !< head
+    real(DP) :: vol !< stored volume
+    ! local
+    integer(I4B) :: iform
+    character(len=LINELENGTH) :: cellstr
+
+    iform = this%iformulation(n)
+    if (iform == DEFAULT_STORAGE) then
+      vol = this%default_form%stored_volume(n, h)
+    else
+      if (.not. this%sto_formulations(iform)%is_active) then
+        call this%dis%noder_to_string(n, cellstr)
+        write (errmsg, '(a,i0,a,a)') 'No storage formulation ', iform, &
+          ' is registered for cell ', trim(adjustl(cellstr))
+        call store_error(errmsg, terminate=.true.)
+      end if
+      vol = this%sto_formulations(iform)%form%stored_volume(n, h)
+    end if
+  end function stored_volume
+
+  !> @brief Releasable stored volume (L3) in cell n at head h from STO
+  !!
+  !! Specific yield and specific storage only, relative to the cell bottom
+  !! for a convertible cell, to the cell center (top with SS_CONFINED_ONLY)
+  !! for a confined cell, and to elevation zero for the specific storage of
+  !! the original formulation.
+  !<
+  function stored_volume_default_sto(this, n, h) result(vol)
+    class(GwfStoType), intent(in) :: this !< GwfStoType object
+    integer(I4B), intent(in) :: n !< reduced node number
+    real(DP), intent(in) :: h !< head
+    real(DP) :: vol !< stored volume
+
+    vol = gwf_sto_stored_volume(this%iconvert(n), this%istor_coef, &
+                                this%iorig_ss, this%iconf_ss, this%satomega, &
+                                this%dis%top(n), this%dis%bot(n), &
+                                this%dis%area(n), this%ss(n), this%sy(n), h)
+  end function stored_volume_default_sto
 
   !> @brief Model budget calculation for package
   !!

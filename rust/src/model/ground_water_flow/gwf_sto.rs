@@ -9,7 +9,7 @@
 pub mod ffi;
 
 use crate::model::model_utilities::gwf_storage_utils::{
-    ss_capacity, ss_terms, sy_capacity, sy_terms,
+    ss_capacity, ss_terms, stored_volume, sy_capacity, sy_terms,
 };
 use crate::utilities::constants::{DONE, DZERO};
 use crate::utilities::smoothing_functions::{
@@ -207,6 +207,33 @@ impl Storage<'_> {
             flowja[idiag] += rate;
         }
     }
+}
+
+/// Releasable stored volume of a cell at head `h` from its specific storage
+/// and specific yield (stored_volume_default_sto), relative to the cell
+/// bottom for a convertible cell and to the confined reference otherwise.
+#[allow(clippy::too_many_arguments)]
+pub fn cell_stored_volume(
+    iconvert: i32,
+    istor_coef: i32,
+    iorig_ss: i32,
+    iconf_ss: i32,
+    satomega: f64,
+    top: f64,
+    bot: f64,
+    area: f64,
+    ss: f64,
+    sy: f64,
+    h: f64,
+) -> f64 {
+    let sn = if iconvert == 0 {
+        DONE
+    } else {
+        s_quadratic_saturation(top, bot, h, Some(satomega))
+    };
+    let sc1 = ss_capacity(istor_coef, top, bot, area, ss);
+    let sc2 = sy_capacity(area, sy);
+    stored_volume(iconvert, iorig_ss, iconf_ss, top, bot, sc1, sc2, sn, h)
 }
 
 /// Add the diagonal terms of each cell, the first `nterm` of its pair, to
