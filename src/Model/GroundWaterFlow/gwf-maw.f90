@@ -328,7 +328,7 @@ module MawModule
     ! -- table objects
     type(TableType), pointer :: headtab => null()
     !
-    ! -- pointer to gwf iss, k11, k22.
+    ! -- pointers to gwf iss and npf k11, k22, ik22, k33, and sat
     integer(I4B), pointer :: gwfiss => NULL()
     real(DP), dimension(:), pointer, contiguous :: gwfk11 => NULL()
     real(DP), dimension(:), pointer, contiguous :: gwfk22 => NULL()
@@ -401,6 +401,7 @@ module MawModule
     procedure, private :: maw_set_attribute_error
     procedure, private :: maw_set_period_value
     procedure, private :: maw_calculate_saturation
+    procedure, private :: maw_connection_conductivity
     procedure, private :: maw_calculate_satcond
     procedure, private :: maw_cfupdate
     procedure, private :: maw_args
@@ -2080,6 +2081,7 @@ contains
     integer(I4B) :: idx
     real(DP) :: k11
     real(DP) :: k22
+    real(DP) :: kz
     character(len=10), dimension(CONDEQN_SPECIFIED:CONDEQN_MEAN) :: ccond
     character(len=30) :: nodestr
     ! -- data
@@ -2254,12 +2256,7 @@ contains
           if (this%ieqn(n) == CONDEQN_THIEM .or. &
               this%ieqn(n) == CONDEQN_SKIN .or. &
               this%ieqn(n) == CONDEQN_CUMULATIVE) then
-            k11 = this%gwfk11(nn)
-            if (this%gwfik22 == 0) then
-              k22 = this%gwfk11(nn)
-            else
-              k22 = this%gwfk22(nn)
-            end if
+            call this%maw_connection_conductivity(n, jpos, nn, k11, k22, kz)
             call this%inputtab%add_term(k11)
             call this%inputtab%add_term(k22)
           else
@@ -4097,6 +4094,27 @@ contains
       end if
     end do
   end subroutine maw_redflow_csv_write
+
+  !> @brief Return the horizontal and vertical conductivity of a connection
+  !<
+  subroutine maw_connection_conductivity(this, i, jpos, node, k1, k2, kz)
+    ! -- dummy
+    class(MawType), intent(in) :: this
+    integer(I4B), intent(in) :: i !< well number
+    integer(I4B), intent(in) :: jpos !< connection position
+    integer(I4B), intent(in) :: node !< reduced cell number
+    real(DP), intent(out) :: k1 !< first horizontal conductivity
+    real(DP), intent(out) :: k2 !< second horizontal conductivity
+    real(DP), intent(out) :: kz !< vertical conductivity
+    !
+    k1 = this%gwfk11(node)
+    if (this%gwfik22 == 0) then
+      k2 = this%gwfk11(node)
+    else
+      k2 = this%gwfk22(node)
+    end if
+    kz = this%gwfk33(node)
+  end subroutine maw_connection_conductivity
 
   !> @brief Calculate the appropriate saturated conductance to use based on
   !! aquifer and multi-aquifer well characteristics

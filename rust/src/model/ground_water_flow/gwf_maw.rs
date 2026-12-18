@@ -365,6 +365,19 @@ impl Maw<'_> {
         }
     }
 
+    /// Horizontal and vertical conductivity of the connection to cell
+    /// `node` (maw_connection_conductivity).
+    fn connection_conductivity(&self, node: usize) -> (f64, f64, f64) {
+        let g = &self.gwf;
+        let k22 = if g.ik22 == 0 {
+            g.k11[node]
+        } else {
+            g.k22[node]
+        };
+        let kz = g.k33.get(node).copied().unwrap_or(DZERO);
+        (g.k11[node], k22, kz)
+    }
+
     /// Saturated conductance of connection `j` of well `i` to cell `node`
     /// (maw_calculate_satcond). Returns the conductance before the length
     /// correction, the transmissivity contrast, and the error flags.
@@ -375,12 +388,7 @@ impl Maw<'_> {
         let mut lc2 = DZERO;
         let mut tcontrast = DZERO;
         let jpos = self.jpos(i, j);
-        let k11 = g.k11[node];
-        let k22 = if g.ik22 == 0 {
-            g.k11[node]
-        } else {
-            g.k22[node]
-        };
+        let (k11, k22, kz) = self.connection_conductivity(node);
         let sqrtk11k22 = (k11 * k22).sqrt();
         let gwftop = g.top[node];
         let gwfbot = g.bot[node];
@@ -416,7 +424,7 @@ impl Maw<'_> {
                 botw,
                 self.radius[i],
                 sqrtk11k22,
-                g.k33[node],
+                kz,
                 t2pi,
             );
         }
