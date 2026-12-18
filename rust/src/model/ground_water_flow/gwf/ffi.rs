@@ -13,10 +13,10 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_CF, BND_CQ, BND_FC, BND_FN, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_CHECK,
-    CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ,
-    HFB_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_CQ, STO_FC, STO_FN, Stage, bd_stages,
-    cf_stages, cq_stages, fc_stages, next_stage,
+    BND_BD, BND_CF, BND_CQ, BND_FC, BND_FN, BUDGET_RESET, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC,
+    BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN,
+    GwfPackages, HFB_CQ, HFB_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ,
+    STO_FC, STO_FN, Stage, bd_stages, cf_stages, cq_stages, fc_stages, next_stage,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -42,8 +42,8 @@ use crate::model::ground_water_flow::gwf_npf::ffi::{
 use crate::model::ground_water_flow::gwf_rch::ffi::gwf_rch_cf;
 use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
 use crate::model::ground_water_flow::gwf_sto::ffi::{
-    StoObjectArgs, StoStageArgs, run_cq_stage as run_sto_cq, run_stage as run_sto,
-    stage_args_from_store as sto_from_store,
+    StoObjectArgs, StoStageArgs, run_bd_stage as run_sto_bd, run_cq_stage as run_sto_cq,
+    run_stage as run_sto, stage_args_from_store as sto_from_store,
 };
 use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
 use crate::model::model_utilities::boundary_package::ffi::{
@@ -51,6 +51,7 @@ use crate::model::model_utilities::boundary_package::ffi::{
 };
 use crate::model::model_utilities::boundary_package::{assemble_diagonal, cq_simrate};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
+use crate::utilities::budget::{Budget, rate_accumulator};
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
 use crate::utilities::sparse::csr_diagsum;
@@ -214,6 +215,26 @@ unsafe fn run_bnd_cq(
     true
 }
 
+/// Add a boundary package's flows to the model budget as its budget text
+/// `text`, labeled with the package name (bnd_bd); false when the Fortran
+/// runs the stage: for a package whose flow stage it runs, or whose text
+/// does not match the budget's, which the Fortran reports.
+unsafe fn run_bnd_bd(
+    b: &BndCfArgs,
+    simvals: *const f64,
+    text: &str,
+    name: &str,
+    budget: &mut Budget,
+) -> bool {
+    if b.kind == CF_FORTRAN || simvals.is_null() || !budget.names_match(&[text]) {
+        return false;
+    }
+    let nb = b.args.nbound.max(0) as usize;
+    let (rin, rout) = rate_accumulator(unsafe { values(simvals, nb) });
+    budget.add_entry(rin, rout, text, Some(name));
+    true
+}
+
 /// The stage arguments of a GWF model: the packages in use and, for each
 /// stage Rust runs, its arguments (empty or none when the Fortran runs it).
 pub struct GwfModel {
@@ -229,6 +250,8 @@ pub struct GwfModel {
     /// the flows of each boundary package whose flow stage Rust runs, null
     /// for the others
     bnd_simvals: Vec<*mut f64>,
+    /// the budget text and the name of each boundary package
+    bnd_names: Vec<(String, String)>,
     buy_bnd: Vec<BuyBndCfArgs>,
     npf_cf: Option<NpfCfArgs>,
     buy_cf: Option<BuyCfArgs>,
@@ -253,7 +276,8 @@ pub struct GwfModel {
 /// HFB stage arguments and those of the GHB, RIV, DRN, WEL, RCH, and EVT
 /// packages. `bnd_path` holds the memory path and the
 /// input context's memory path of each boundary package, `lenpath`
-/// characters each, padded with blanks.
+/// characters each, padded with blanks, and `bnd_text` its budget text and
+/// package name, `lentext` characters each.
 #[repr(C)]
 pub struct GwfModelArgs {
     p: GwfPackages,
@@ -269,10 +293,14 @@ pub struct GwfModelArgs {
     gnc: *const GncObjectArgs,
     lenpath: i32,
     bnd_path: *const c_char,
+    lentext: i32,
+    bnd_text: *const c_char,
 }
 
-/// The memory path and input context memory path of each of `n` boundary
-/// packages, from `n` pairs of blank-padded paths of `len` characters.
+/// Two strings for each of `n` boundary packages (the memory path and the
+/// input context memory path, or the budget text and the package name),
+/// from `n` pairs of blank-padded strings of `len` characters, each
+/// trimmed at the end.
 unsafe fn bnd_paths(p: *const c_char, len: i32, n: usize) -> Vec<(String, String)> {
     let len = len.max(0) as usize;
     let chars = unsafe { values(p as *const u8, 2 * n * len) };
@@ -515,6 +543,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         bnd_fc: Vec::new(),
         bnd_cf: Vec::new(),
         bnd_simvals: Vec::new(),
+        bnd_names: Vec::new(),
         buy_bnd: Vec::new(),
         npf_cf: None,
         buy_cf: None,
@@ -556,6 +585,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.evt.clear();
         h.bnd_simvals = vec![std::ptr::null_mut(); nbnd];
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
+        h.bnd_names = bnd_paths(a.bnd_text, a.lentext, nbnd);
         for (i, (pkg, input)) in paths.iter().enumerate() {
             let (Some(cf), Some(fc)) = (h.bnd_cf.get_mut(i), h.bnd_fc.get_mut(i)) else {
                 continue;
@@ -893,12 +923,14 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
 }
 
 /// Run the budget stages of a GWF model from position `next` (0-based)
-/// that Rust runs, with the flows between cells `flowja` (`nja`) and the
-/// row pointers `ia` of its `nodes` cells, and write the next one the
-/// Fortran runs to `code` and `ip`; returns 1, or 0 when no stage is left.
+/// that Rust runs, with the model budget, the flows between cells
+/// `flowja` (`nja`), and the row pointers `ia` of its `nodes` cells, and
+/// write the next one the Fortran runs to `code` and `ip`; returns 1, or 0
+/// when no stage is left.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwf_rs_bd_next(
     h: &GwfModel,
+    budget: &mut Budget,
     nodes: i32,
     nja: i32,
     ia: *const i32,
@@ -913,9 +945,34 @@ pub unsafe extern "C" fn gwf_rs_bd_next(
         let flowja = values_mut(flowja, nja.max(0) as usize);
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
-            if s.code == FLOWJA_DIAGSUM {
-                csr_diagsum(ia, flowja);
-                return None;
+            let pkg = (s.ip as usize).wrapping_sub(1);
+            match s.code {
+                FLOWJA_DIAGSUM => {
+                    csr_diagsum(ia, flowja);
+                    return None;
+                }
+                BUDGET_RESET => {
+                    budget.reset();
+                    return None;
+                }
+                STO_BD => {
+                    if let Some(sto) = &h.sto
+                        && run_sto_bd(sto, budget)
+                    {
+                        return None;
+                    }
+                }
+                BND_BD => {
+                    if let (Some(b), Some(&simvals), Some((text, name))) = (
+                        h.bnd_cf.get(pkg),
+                        h.bnd_simvals.get(pkg),
+                        h.bnd_names.get(pkg),
+                    ) && run_bnd_bd(b, simvals, text, name, budget)
+                    {
+                        return None;
+                    }
+                }
+                _ => {}
             }
             Some(s)
         });
@@ -980,6 +1037,8 @@ mod tests {
                 gnc: std::ptr::null(),
                 lenpath: 0,
                 bnd_path: std::ptr::null(),
+                lentext: 0,
+                bnd_text: std::ptr::null(),
             };
             gwf_rs_set(&mut *h, &a);
             assert_eq!(fortran_stages(&*h, true), [(NPF_CF, 0), (BND_CF, 1)]);

@@ -9,21 +9,17 @@
 !! will dynamically increase in size, however, to avoid allocation and copying,
 !! it is best to set maxsize large enough up front.
 !!
-!! vbvl(1, :) contains cumulative rate in
-!! vbvl(2, :) contains cumulative rate out
-!! vbvl(3, :) contains rate in
-!! vbvl(4, :) contains rate out
-!! vbnm(:)    contains a LENBUDTXT character text string for each entry
-!! rowlabel(:) contains a LENBUDROWLABEL character text string to write as a label for each entry
+!! The entries, their names and labels, and their cumulative volumes and
+!! rates are held by a Rust budget, which the BudgetType points to; the
+!! BudgetType writes the text Rust returns to its output files.
 !!
 !<
 module BudgetModule
 
-  use iso_c_binding, only: c_int, c_double, c_char
+  use iso_c_binding, only: c_int, c_double, c_char, c_ptr, c_null_ptr
   use KindModule, only: DP, I4B
   use SimModule, only: store_error, count_errors
-  use ConstantsModule, only: LINELENGTH, LENBUDTXT, LENBUDROWLABEL, DZERO, &
-                             DTWO, DHUNDRED
+  use ConstantsModule, only: LINELENGTH, LENBUDTXT, LENBUDROWLABEL, DZERO
 
   implicit none
   private
@@ -40,44 +36,71 @@ module BudgetModule
       real(c_double), dimension(*), intent(in) :: flow
       real(c_double), intent(out) :: rin, rout
     end subroutine budget_rs_rate_accumulator
-    subroutine budget_rs_finalize_step(nterms, vbvl, delt) &
+    function budget_rs_new() result(b) bind(C, name='budget_rs_new')
+      import :: c_ptr
+      type(c_ptr) :: b
+    end function budget_rs_new
+    subroutine budget_rs_free(b) bind(C, name='budget_rs_free')
+      import :: c_ptr
+      type(c_ptr), value :: b
+    end subroutine budget_rs_free
+    subroutine budget_rs_define(b, maxsize, bdtype, lbdtype, bddim, lbddim, &
+                                labeltitle, llabeltitle, bdzone, lbdzone) &
+      bind(C, name='budget_rs_define')
+      import :: c_ptr, c_int, c_char
+      type(c_ptr), value :: b
+      integer(c_int), value :: maxsize, lbdtype, lbddim, llabeltitle, lbdzone
+      character(kind=c_char), dimension(*), intent(in) :: bdtype, bddim, &
+                                                          labeltitle, bdzone
+    end subroutine budget_rs_define
+    subroutine budget_rs_reset(b) bind(C, name='budget_rs_reset')
+      import :: c_ptr
+      type(c_ptr), value :: b
+    end subroutine budget_rs_reset
+    function budget_rs_add_entry(b, rin, rout, name, lname, rowlabel, &
+                                 lrowlabel, buf, cap) result(n) &
+      bind(C, name='budget_rs_add_entry')
+      import :: c_ptr, c_int, c_double, c_char
+      type(c_ptr), value :: b
+      real(c_double), value :: rin, rout
+      character(kind=c_char), dimension(*), intent(in) :: name, rowlabel
+      integer(c_int), value :: lname, lrowlabel, cap
+      character(kind=c_char), dimension(*), intent(inout) :: buf
+      integer(c_int) :: n
+    end function budget_rs_add_entry
+    function budget_rs_nterms(b) result(n) bind(C, name='budget_rs_nterms')
+      import :: c_ptr, c_int
+      type(c_ptr), value :: b
+      integer(c_int) :: n
+    end function budget_rs_nterms
+    subroutine budget_rs_finalize_step(b, delt) &
       bind(C, name='budget_rs_finalize_step')
-      import :: c_int, c_double
-      integer(c_int), value :: nterms
-      real(c_double), dimension(*), intent(inout) :: vbvl
+      import :: c_ptr, c_double
+      type(c_ptr), value :: b
       real(c_double), value :: delt
     end subroutine budget_rs_finalize_step
-    function budget_rs_table(nterms, labeled, vbvl, vbnm, rowlabel, lenrow, &
-                             bdtype, lbdtype, bddim, lbddim, labeltitle, &
-                             llabeltitle, bdzone, lbdzone, kstp, kper, &
-                             budperc, buf, cap) result(n) &
+    function budget_rs_table(b, kstp, kper, buf, cap) result(n) &
       bind(C, name='budget_rs_table')
-      import :: c_int, c_double, c_char
-      integer(c_int), value :: nterms, labeled, lenrow, lbdtype, lbddim, &
-                               llabeltitle, lbdzone, kstp, kper, cap
-      real(c_double), dimension(*), intent(in) :: vbvl
-      character(kind=c_char), dimension(*), intent(in) :: vbnm, rowlabel, &
-                                                          bdtype, bddim, &
-                                                          labeltitle, bdzone
-      real(c_double), intent(out) :: budperc
+      import :: c_ptr, c_int, c_char
+      type(c_ptr), value :: b
+      integer(c_int), value :: kstp, kper, cap
       character(kind=c_char), dimension(*), intent(inout) :: buf
       integer(c_int) :: n
     end function budget_rs_table
-    function budget_rs_csv_header(nterms, labeled, vbnm, rowlabel, lenrow, &
-                                  buf, cap) result(n) &
+    function budget_rs_csv_header(b, buf, cap) result(n) &
       bind(C, name='budget_rs_csv_header')
-      import :: c_int, c_char
-      integer(c_int), value :: nterms, labeled, lenrow, cap
-      character(kind=c_char), dimension(*), intent(in) :: vbnm, rowlabel
+      import :: c_ptr, c_int, c_char
+      type(c_ptr), value :: b
+      integer(c_int), value :: cap
       character(kind=c_char), dimension(*), intent(inout) :: buf
       integer(c_int) :: n
     end function budget_rs_csv_header
-    function budget_rs_csv_row(nterms, totim, vbvl, buf, cap) result(n) &
+    function budget_rs_csv_row(b, totim, buf, cap) result(n) &
       bind(C, name='budget_rs_csv_row')
-      import :: c_int, c_double, c_char
-      integer(c_int), value :: nterms, cap
+      import :: c_ptr, c_int, c_double, c_char
+      type(c_ptr), value :: b
       real(c_double), value :: totim
-      real(c_double), dimension(*), intent(in) :: vbvl
+      integer(c_int), value :: cap
       character(kind=c_char), dimension(*), intent(inout) :: buf
       integer(c_int) :: n
     end function budget_rs_csv_row
@@ -85,24 +108,12 @@ module BudgetModule
 
   !> @brief Derived type for the Budget object
   !!
-  !! This derived type stores and prints information about a
-  !! model budget.
+  !! This derived type points to the Rust budget of a model and writes
+  !! its table and csv output.
   !!
   !<
   type BudgetType
-    integer(I4B), pointer :: msum => null()
-    integer(I4B), pointer :: maxsize => null()
-    real(DP), pointer :: budperc => null()
-    logical, pointer :: written_once => null()
-    real(DP), dimension(:, :), pointer :: vbvl => null()
-    character(len=LENBUDTXT), dimension(:), pointer, contiguous :: vbnm => null()
-    character(len=20), pointer :: bdtype => null()
-    character(len=5), pointer :: bddim => null()
-    character(len=LENBUDROWLABEL), &
-      dimension(:), pointer, contiguous :: rowlabel => null()
-    character(len=16), pointer :: labeltitle => null()
-    character(len=20), pointer :: bdzone => null()
-    logical, pointer :: labeled => null()
+    type(c_ptr) :: rs = c_null_ptr !< Rust budget
     !
     ! -- csv output
     integer(I4B), pointer :: ibudcsv => null()
@@ -121,9 +132,8 @@ module BudgetModule
     procedure :: writecsv
     ! -- private
     procedure :: allocate_scalars
-    procedure, private :: allocate_arrays
-    procedure, private :: resize
     procedure, private :: write_csv_header
+    procedure, private :: add_entry
   end type BudgetType
 
 contains
@@ -134,7 +144,6 @@ contains
   !!
   !<
   subroutine budget_cr(this, name_model)
-    ! -- modules
     ! -- dummy
     type(BudgetType), pointer :: this !< BudgetType object
     character(len=*), intent(in) :: name_model !< name of the model
@@ -158,40 +167,19 @@ contains
     character(len=*), optional :: bddim !< dimensions of terms, default is L**3
     character(len=*), optional :: labeltitle !< budget label, default is PACKAGE NAME
     character(len=*), optional :: bdzone !< corresponding zone, default is ENTIRE MODEL
+    ! -- local
+    character(len=LINELENGTH) :: t, d, l, z
     !
-    ! -- Set values
-    this%maxsize = maxsize
-    !
-    ! -- Allocate arrays
-    call this%allocate_arrays()
-    !
-    ! -- Set the budget type
-    if (present(bdtype)) then
-      this%bdtype = bdtype
-    else
-      this%bdtype = 'VOLUME'
-    end if
-    !
-    ! -- Set the budget dimension
-    if (present(bddim)) then
-      this%bddim = bddim
-    else
-      this%bddim = 'L**3'
-    end if
-    !
-    ! -- Set the budget zone
-    if (present(bdzone)) then
-      this%bdzone = bdzone
-    else
-      this%bdzone = 'ENTIRE MODEL'
-    end if
-    !
-    ! -- Set the label title
-    if (present(labeltitle)) then
-      this%labeltitle = labeltitle
-    else
-      this%labeltitle = 'PACKAGE NAME'
-    end if
+    t = 'VOLUME'
+    if (present(bdtype)) t = bdtype
+    d = 'L**3'
+    if (present(bddim)) d = bddim
+    l = 'PACKAGE NAME'
+    if (present(labeltitle)) l = labeltitle
+    z = 'ENTIRE MODEL'
+    if (present(bdzone)) z = bdzone
+    call budget_rs_define(this%rs, maxsize, t, len(t), d, len(d), l, len(l), &
+                          z, len(z))
   end subroutine budget_df
 
   !> @brief Convert a number to a string
@@ -236,36 +224,21 @@ contains
     integer(I4B), intent(in) :: iout !< output unit number
     ! -- local
     character(kind=c_char), dimension(:), allocatable :: buf
-    integer(I4B) :: msum1, n, ilabeled
+    integer(I4B) :: n
     !
-    ! -- Determine number of individual budget entries.
-    this%budperc = DZERO
-    msum1 = this%msum - 1
-    if (msum1 <= 0) return
+    ! -- nothing to write without entries
+    if (budget_rs_nterms(this%rs) <= 0) return
     !
     ! -- Write the table
-    ilabeled = 0
-    if (this%labeled) ilabeled = 1
     allocate (buf(1))
-    n = budget_rs_table(msum1, ilabeled, this%vbvl, this%vbnm, this%rowlabel, &
-                        LENBUDROWLABEL, this%bdtype, len(this%bdtype), &
-                        this%bddim, len(this%bddim), this%labeltitle, &
-                        len(this%labeltitle), this%bdzone, len(this%bdzone), &
-                        kstp, kper, this%budperc, buf, 0)
+    n = budget_rs_table(this%rs, kstp, kper, buf, 0)
     deallocate (buf)
     allocate (buf(n))
-    n = budget_rs_table(msum1, ilabeled, this%vbvl, this%vbnm, this%rowlabel, &
-                        LENBUDROWLABEL, this%bdtype, len(this%bdtype), &
-                        this%bddim, len(this%bddim), this%labeltitle, &
-                        len(this%labeltitle), this%bdzone, len(this%bdzone), &
-                        kstp, kper, this%budperc, buf, n)
+    n = budget_rs_table(this%rs, kstp, kper, buf, n)
     call write_lines(iout, buf, n)
     !
     ! -- flush the file
     flush (iout)
-    !
-    ! -- set written_once to .true.
-    this%written_once = .true.
   end subroutine budget_ot
 
   !> @brief Deallocate memory
@@ -276,23 +249,10 @@ contains
   subroutine budget_da(this)
     class(BudgetType) :: this !< BudgetType object
     !
-    ! -- Scalars
-    deallocate (this%msum)
-    deallocate (this%maxsize)
-    deallocate (this%budperc)
-    deallocate (this%written_once)
-    deallocate (this%labeled)
-    deallocate (this%bdtype)
-    deallocate (this%bddim)
-    deallocate (this%labeltitle)
-    deallocate (this%bdzone)
+    call budget_rs_free(this%rs)
+    this%rs = c_null_ptr
     deallocate (this%ibudcsv)
     deallocate (this%icsvheader)
-    !
-    ! -- Arrays
-    deallocate (this%vbvl)
-    deallocate (this%vbnm)
-    deallocate (this%rowlabel)
   end subroutine budget_da
 
   !> @brief Reset the budget object
@@ -301,18 +261,41 @@ contains
   !!
   !<
   subroutine reset(this)
-    ! -- modules
-    ! -- dummy
     class(BudgetType) :: this !< BudgetType object
-    ! -- local
-    integer(I4B) :: i
     !
-    this%msum = 1
-    do i = 1, this%maxsize
-      this%vbvl(3, i) = DZERO
-      this%vbvl(4, i) = DZERO
-    end do
+    call budget_rs_reset(this%rs)
   end subroutine reset
+
+  !> @brief Add an entry; an error is stored if its name does not match
+  !! the entry at the same position of the budget written before
+  !<
+  subroutine add_entry(this, rin, rout, text, terminate, rowlabel)
+    class(BudgetType) :: this !< BudgetType object
+    real(DP), intent(in) :: rin !< inflow rate
+    real(DP), intent(in) :: rout !< outflow rate
+    character(len=*), intent(in) :: text !< name of the entry
+    logical, intent(in) :: terminate !< stop at an error
+    character(len=*), optional, intent(in) :: rowlabel !< row label
+    ! -- local
+    character(len=LINELENGTH) :: errmsg
+    character(len=*), parameter :: fmtbuderr = &
+      &"('Error in MODFLOW 6.', 'Entries do not match: ', (a), (a) )"
+    character(len=LENBUDTXT) :: expected
+    integer(I4B) :: n
+    !
+    expected = ''
+    if (present(rowlabel)) then
+      n = budget_rs_add_entry(this%rs, rin, rout, text, len(text), rowlabel, &
+                              len(rowlabel), expected, len(expected))
+    else
+      n = budget_rs_add_entry(this%rs, rin, rout, text, len(text), text, -1, &
+                              expected, len(expected))
+    end if
+    if (n >= 0) then
+      write (errmsg, fmtbuderr) expected(1:n), trim(adjustl(text))
+      call store_error(errmsg, terminate=terminate)
+    end if
+  end subroutine add_entry
 
   !> @brief Add a single row of information
   !!
@@ -338,42 +321,8 @@ contains
     character(len=LENBUDTXT), intent(in) :: text !< name of the entry
     integer(I4B), optional, intent(in) :: isupress_accumulate !< accumulate flag
     character(len=*), optional, intent(in) :: rowlabel !< row label
-    ! -- local
-    character(len=LINELENGTH) :: errmsg
-    character(len=*), parameter :: fmtbuderr = &
-      &"('Error in MODFLOW 6.', 'Entries do not match: ', (a), (a) )"
-    integer(I4B) :: iscv
-    integer(I4B) :: maxsize
     !
-    iscv = 0
-    if (present(isupress_accumulate)) then
-      iscv = isupress_accumulate
-    end if
-    !
-    ! -- ensure budget arrays are large enough
-    maxsize = this%msum
-    if (maxsize > this%maxsize) then
-      call this%resize(maxsize)
-    end if
-    !
-    ! -- If budget has been written at least once, then make sure that the present
-    !    text entry matches the last text entry
-    if (this%written_once) then
-      if (trim(adjustl(this%vbnm(this%msum))) /= trim(adjustl(text))) then
-        write (errmsg, fmtbuderr) trim(adjustl(this%vbnm(this%msum))), &
-          trim(adjustl(text))
-        call store_error(errmsg, terminate=.TRUE.)
-      end if
-    end if
-    !
-    this%vbvl(3, this%msum) = rin
-    this%vbvl(4, this%msum) = rout
-    this%vbnm(this%msum) = adjustr(text)
-    if (present(rowlabel)) then
-      this%rowlabel(this%msum) = adjustl(rowlabel)
-      this%labeled = .true.
-    end if
-    this%msum = this%msum + 1
+    call this%add_entry(rin, rout, text, .true., rowlabel)
   end subroutine add_single_entry
 
   !> @brief Add multiple rows of information
@@ -400,47 +349,12 @@ contains
     integer(I4B), optional, intent(in) :: isupress_accumulate !< suppress accumulate
     character(len=*), optional, intent(in) :: rowlabel !< row label
     ! -- local
-    character(len=LINELENGTH) :: errmsg
-    character(len=*), parameter :: fmtbuderr = &
-      &"('Error in MODFLOW 6.', 'Entries do not match: ', (a), (a) )"
-    integer(I4B) :: iscv, i
-    integer(I4B) :: nbudterms, maxsize
-    !
-    iscv = 0
-    if (present(isupress_accumulate)) then
-      iscv = isupress_accumulate
-    end if
-    !
-    ! -- ensure budget arrays are large enough
-    nbudterms = size(budtxt)
-    maxsize = this%msum - 1 + nbudterms
-    if (maxsize > this%maxsize) then
-      call this%resize(maxsize)
-    end if
+    integer(I4B) :: i
     !
     ! -- Process each of the multi-entry budget terms
     do i = 1, size(budtxt)
-      !
-      ! -- If budget has been written at least once, then make sure that the present
-      !    text entry matches the last text entry
-      if (this%written_once) then
-        if (trim(adjustl(this%vbnm(this%msum))) /= &
-            trim(adjustl(budtxt(i)))) then
-          write (errmsg, fmtbuderr) trim(adjustl(this%vbnm(this%msum))), &
-            trim(adjustl(budtxt(i)))
-          call store_error(errmsg)
-        end if
-      end if
-      !
-      this%vbvl(3, this%msum) = budterm(1, i)
-      this%vbvl(4, this%msum) = budterm(2, i)
-      this%vbnm(this%msum) = adjustr(budtxt(i))
-      if (present(rowlabel)) then
-        this%rowlabel(this%msum) = adjustl(rowlabel)
-        this%labeled = .true.
-      end if
-      this%msum = this%msum + 1
-      !
+      call this%add_entry(budterm(1, i), budterm(2, i), budtxt(i), .false., &
+                          rowlabel)
     end do
     !
     ! -- Check for errors
@@ -452,15 +366,14 @@ contains
   !> @brief Update accumulators
   !!
   !! This must be called before any output is written
-  !! in order to update the accumulators in vbvl(1,:)
-  !! and vbl(2,:).
+  !! in order to update the cumulative volumes.
   !<
   subroutine finalize_step(this, delt)
     ! -- dummy
     class(BudgetType) :: this !< BudgetType object
     real(DP), intent(in) :: delt
     !
-    call budget_rs_finalize_step(this%msum - 1, this%vbvl, delt)
+    call budget_rs_finalize_step(this%rs, delt)
   end subroutine finalize_step
 
   !> @brief allocate scalar variables
@@ -469,111 +382,16 @@ contains
   !!
   !<
   subroutine allocate_scalars(this, name_model)
-    ! -- modules
     ! -- dummy
     class(BudgetType) :: this !< BudgetType object
     character(len=*), intent(in) :: name_model !< name of the model
     !
-    allocate (this%msum)
-    allocate (this%maxsize)
-    allocate (this%budperc)
-    allocate (this%written_once)
-    allocate (this%labeled)
-    allocate (this%bdtype)
-    allocate (this%bddim)
-    allocate (this%labeltitle)
-    allocate (this%bdzone)
+    this%rs = budget_rs_new()
     allocate (this%ibudcsv)
     allocate (this%icsvheader)
-    !
-    ! -- Initialize values
-    this%msum = 0
-    this%maxsize = 0
-    this%written_once = .false.
-    this%labeled = .false.
-    this%bdtype = ''
-    this%bddim = ''
-    this%labeltitle = ''
-    this%bdzone = ''
     this%ibudcsv = 0
     this%icsvheader = 0
   end subroutine allocate_scalars
-
-  !> @brief allocate array variables
-  !!
-  !!  Allocate array variables of this budget object
-  !!
-  !<
-  subroutine allocate_arrays(this)
-    ! -- modules
-    ! -- dummy
-    class(BudgetType) :: this !< BudgetType object
-    !
-    ! -- If redefining, then need to deallocate/reallocate
-    if (associated(this%vbvl)) then
-      deallocate (this%vbvl)
-      nullify (this%vbvl)
-    end if
-    if (associated(this%vbnm)) then
-      deallocate (this%vbnm)
-      nullify (this%vbnm)
-    end if
-    if (associated(this%rowlabel)) then
-      deallocate (this%rowlabel)
-      nullify (this%rowlabel)
-    end if
-    !
-    ! -- Allocate
-    allocate (this%vbvl(4, this%maxsize))
-    allocate (this%vbnm(this%maxsize))
-    allocate (this%rowlabel(this%maxsize))
-    !
-    ! -- Initialize values
-    this%vbvl(:, :) = DZERO
-    this%vbnm(:) = ''
-    this%rowlabel(:) = ''
-  end subroutine allocate_arrays
-
-  !> @brief Resize the budget object
-  !!
-  !!  If the size wasn't allocated to be large enough, then the budget object
-  !!  we reallocate itself to a larger size.
-  !!
-  !<
-  subroutine resize(this, maxsize)
-    ! -- modules
-    ! -- dummy
-    class(BudgetType) :: this !< BudgetType object
-    integer(I4B), intent(in) :: maxsize !< maximum size
-    ! -- local
-    real(DP), dimension(:, :), allocatable :: vbvl
-    character(len=LENBUDTXT), dimension(:), allocatable :: vbnm
-    character(len=LENBUDROWLABEL), dimension(:), allocatable :: rowlabel
-    integer(I4B) :: maxsizeold
-    !
-    ! -- allocate and copy into local storage
-    maxsizeold = this%maxsize
-    allocate (vbvl(4, maxsizeold))
-    allocate (vbnm(maxsizeold))
-    allocate (rowlabel(maxsizeold))
-    vbvl(:, :) = this%vbvl(:, :)
-    vbnm(:) = this%vbnm(:)
-    rowlabel(:) = this%rowlabel(:)
-    !
-    ! -- Set new size and reallocate
-    this%maxsize = maxsize
-    call this%allocate_arrays()
-    !
-    ! -- Copy from local back into member variables
-    this%vbvl(:, 1:maxsizeold) = vbvl(:, 1:maxsizeold)
-    this%vbnm(1:maxsizeold) = vbnm(1:maxsizeold)
-    this%rowlabel(1:maxsizeold) = rowlabel(1:maxsizeold)
-    !
-    ! - deallocate local copies
-    deallocate (vbvl)
-    deallocate (vbnm)
-    deallocate (rowlabel)
-  end subroutine resize
 
   !> @brief Rate accumulator subroutine
   !!
@@ -596,7 +414,6 @@ contains
   !!
   !<
   subroutine set_ibudcsv(this, ibudcsv)
-    ! -- modules
     ! -- dummy
     class(BudgetType) :: this !< BudgetType object
     integer(I4B), intent(in) :: ibudcsv !< unit number for csv budget output
@@ -627,10 +444,10 @@ contains
       !
       ! -- write the time, the rates, and their totals and percent difference
       allocate (buf(1))
-      n = budget_rs_csv_row(this%msum - 1, totim, this%vbvl, buf, 0)
+      n = budget_rs_csv_row(this%rs, totim, buf, 0)
       deallocate (buf)
       allocate (buf(n))
-      n = budget_rs_csv_row(this%msum - 1, totim, this%vbvl, buf, n)
+      n = budget_rs_csv_row(this%rs, totim, buf, n)
       call write_lines(this%ibudcsv, buf, n)
       !
       ! -- flush the file
@@ -641,7 +458,7 @@ contains
   !> @brief Write csv header
   !!
   !!  This routine will write the csv header based on the
-  !!  names in vbnm
+  !!  names of the entries
   !!
   !<
   subroutine write_csv_header(this)
@@ -649,17 +466,13 @@ contains
     class(BudgetType) :: this !< BudgetType object
     ! -- local
     character(kind=c_char), dimension(:), allocatable :: buf
-    integer(I4B) :: n, ilabeled
+    integer(I4B) :: n
     !
-    ilabeled = 0
-    if (this%labeled) ilabeled = 1
     allocate (buf(1))
-    n = budget_rs_csv_header(this%msum - 1, ilabeled, this%vbnm, &
-                             this%rowlabel, LENBUDROWLABEL, buf, 0)
+    n = budget_rs_csv_header(this%rs, buf, 0)
     deallocate (buf)
     allocate (buf(n))
-    n = budget_rs_csv_header(this%msum - 1, ilabeled, this%vbnm, &
-                             this%rowlabel, LENBUDROWLABEL, buf, n)
+    n = budget_rs_csv_header(this%rs, buf, n)
     call write_lines(this%ibudcsv, buf, n)
   end subroutine write_csv_header
 

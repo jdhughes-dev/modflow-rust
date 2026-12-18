@@ -2,7 +2,7 @@ module GwfModule
 
   use KindModule, only: DP, I4B
   use ConstantsModule, only: LENFTYPE, LENMEMPATH, LENPAKLOC, DZERO, &
-                             DTEN, LENPACKAGETYPE
+                             DTEN, LENPACKAGETYPE, LENPACKAGENAME
   use SimModule, only: count_errors, store_error, store_error_filename
   use BaseModelModule, only: BaseModelType
   use SimVariablesModule, only: errmsg
@@ -61,6 +61,8 @@ module GwfModule
     type(c_ptr) :: gnc !< what the GNC object holds
     integer(c_int) :: lenpath !< length of each boundary package memory path
     type(c_ptr) :: bnd_path !< memory and input paths of each boundary package
+    integer(c_int) :: lentext !< length of each boundary package text and name
+    type(c_ptr) :: bnd_text !< budget text and name of each boundary package
   end type GwfModelArgsType
 
   !> @brief Solution arrays of a GWF model for the fc stages run from Rust
@@ -134,10 +136,11 @@ module GwfModule
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
     end function gwf_rs_cq_next
-    function gwf_rs_bd_next(h, nodes, nja, ia, flowja, next, code, ip) &
-      result(more) bind(C, name='gwf_rs_bd_next')
+    function gwf_rs_bd_next(h, budget, nodes, nja, ia, flowja, next, code, &
+                            ip) result(more) bind(C, name='gwf_rs_bd_next')
       import :: c_ptr, c_int, c_double
       type(c_ptr), value :: h
+      type(c_ptr), value :: budget
       integer(c_int), value :: nodes, nja
       integer(c_int), dimension(*), intent(in) :: ia
       real(c_double), dimension(*), intent(inout) :: flowja
@@ -727,6 +730,7 @@ contains
     type(NpfObjectArgsType), target :: npf
     type(GncObjectArgsType), target :: gnc
     character(kind=c_char), dimension(:), allocatable, target :: bnd_path
+    character(kind=c_char), dimension(:), allocatable, target :: bnd_text
     integer(I4B) :: i, j, k, nbnd
     !
     if (.not. c_associated(this%rs)) &
@@ -762,6 +766,20 @@ contains
     end do
     a%lenpath = LENMEMPATH
     a%bnd_path = c_loc(bnd_path)
+    !
+    ! -- budget text and package name of each boundary package
+    allocate (bnd_text(max(2 * nbnd * LENPACKAGENAME, 1)))
+    k = 0
+    do i = 1, nbnd
+      packobj => GetBndFromList(this%bndlist, i)
+      do j = 1, LENPACKAGENAME
+        bnd_text(k + j) = packobj%text(j:j)
+        bnd_text(k + LENPACKAGENAME + j) = packobj%packName(j:j)
+      end do
+      k = k + 2 * LENPACKAGENAME
+    end do
+    a%lentext = LENPACKAGENAME
+    a%bnd_text = c_loc(bnd_text)
     !
     ! -- NPF
     a%npf_cf = c_null_ptr
@@ -1098,9 +1116,9 @@ contains
     !    contributions from exg_cq().  The package routines run in the order
     !    Rust gives; Rust runs the stages it can itself.
     next = 0
-    do while (gwf_rs_bd_next(this%rs, this%dis%nodes, this%nja, &
-                             this%dis%con%ia, this%flowja, next, code, &
-                             ipak) /= 0)
+    do while (gwf_rs_bd_next(this%rs, this%budget%rs, this%dis%nodes, &
+                             this%nja, this%dis%con%ia, this%flowja, next, &
+                             code, ipak) /= 0)
       select case (code)
       case (FLOWJA_DIAGSUM)
         call csr_diagsum(this%dis%con%ia, this%flowja)

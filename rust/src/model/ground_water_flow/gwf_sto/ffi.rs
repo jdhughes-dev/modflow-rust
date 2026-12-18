@@ -10,6 +10,7 @@
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use super::Storage;
+use crate::utilities::budget::{Budget, rate_accumulator};
 use crate::utilities::memory::memory_manager::MemoryStore;
 
 /// Options and per-cell input, as the Fortran passes them.
@@ -204,6 +205,8 @@ pub struct StoStageArgs {
     pub nterm: *mut i32,
     pub strgss: *mut f64,
     pub strgsy: *mut f64,
+    /// whether any cell is convertible, which adds the specific yield term
+    pub iusesy: i32,
 }
 
 /// Run the STO fill-coefficients stage (sto_fc), or its Newton-Raphson
@@ -283,6 +286,32 @@ pub unsafe fn run_cq_stage(
     true
 }
 
+/// Run the STO budget stage (sto_bd): add the specific storage rates, and
+/// the specific yield rates when a cell is convertible, to the model
+/// budget. Returns false when the Fortran must run the stage: an extension
+/// formulation is active, or the names do not match the budget's, which
+/// the Fortran reports.
+///
+/// # Safety
+/// The rates hold `nodes` values.
+pub unsafe fn run_bd_stage(s: &StoStageArgs, budget: &mut Budget) -> bool {
+    const BUDTXT: [&str; 2] = ["          STO-SS", "          STO-SY"];
+    const ROWLABEL: &str = "         STORAGE";
+    let nterms = if s.iusesy == 1 { 2 } else { 1 };
+    if s.ext != 0 || !budget.names_match(&BUDTXT[..nterms]) {
+        return false;
+    }
+    let n = s.args.nodes.max(0) as usize;
+    unsafe {
+        let rates = [from_raw_parts(s.strgss, n), from_raw_parts(s.strgsy, n)];
+        for k in 0..nterms {
+            let (rin, rout) = rate_accumulator(rates[k]);
+            budget.add_entry(rin, rout, BUDTXT[k], Some(ROWLABEL));
+        }
+    }
+    true
+}
+
 /// What the Fortran STO object holds for its stage run from Rust: whether
 /// an extension formulation is active, or the default formulation is not
 /// used (the Fortran then runs the stage), and the default formulation's
@@ -333,6 +362,7 @@ pub unsafe fn stage_args_from_store(
             nterm: o.nterm,
             strgss: store.data_of(&sto, "STRGSS") as *mut f64,
             strgsy: store.data_of(&sto, "STRGSY") as *mut f64,
+            iusesy: store.scalar(&sto, "IUSESY"),
         }
     }
 }

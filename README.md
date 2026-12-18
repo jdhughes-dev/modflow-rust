@@ -423,10 +423,14 @@ package sends water to the mover. Rust also adds BUY's buoyancy flows,
 HFB's barrier flows without XT3D, and GNC's corrections within one
 model; CSUB and the other boundary packages calculate their flows in the
 Fortran. The budget
-stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`): Rust adds the
-flows of each row to its diagonal (`csr_diagsum`), and the Fortran resets
-the budget, adds the STO, CSUB, mover, and boundary package terms to it,
-and calculates the NPF specific discharge when it is asked for.
+stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`, which passes
+the model's Rust budget): Rust adds the flows of each row to its diagonal
+(`csr_diagsum`), resets the budget, and adds STO's terms without an
+extension formulation and the terms of the GHB, RIV, DRN, WEL, RCH, and
+EVT packages whose flows it calculates; the Fortran adds the CSUB,
+mover, and other boundary package terms, and any term whose name does
+not match the budget's, which it reports, and calculates the NPF
+specific discharge when it is asked for.
 
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
 the stages Rust runs. The Fortran model gives them once each time step, at
@@ -582,9 +586,13 @@ zero, a negative storage factor) are stored through a callback that holds
 a reference to the package, so they are written in the Fortran order and
 the delay solution stops where the Fortran does.
 
-Budget and output control: `budget.rs` (in `rust/src/utilities/`) sums
-the inflows and outflows of each term, accumulates the volumes of a time
-step, and writes the lines of the budget table and the budget CSV file,
+Budget and output control: `budget.rs` (in `rust/src/utilities/`) holds
+each budget (`Budget`: its terms, their names and labels, and their
+cumulative volumes; the Fortran `BudgetType` points to it and keeps only
+its CSV units), sums the inflows and outflows of each term, accumulates
+the volumes of a time step, checks that the terms keep their names from
+one time step to the next, and writes the lines of the budget table and
+the budget CSV file,
 with the gfortran F, ES, G0, and I edit descriptors reproduced in
 `fortran_format.rs` (checked against gfortran on 300,000 values, ties and
 overflowing fields included). `time_step_select.rs` decides whether a time
