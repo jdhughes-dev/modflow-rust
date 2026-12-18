@@ -28,7 +28,7 @@ src/Model/GroundWaterFlow/gwf-ghb.f90                                     48099d
 src/Model/GroundWaterFlow/gwf-hfb.f90                                     2810ca66c8577d44798e9a34064813c3e8895d29  src/Model/GroundWaterFlow/gwf-hfb.f90
 src/Model/GroundWaterFlow/gwf-ic.f90                                      efcff286620a6cdb653d1f9e4f90932400f3485e  src/Model/GroundWaterFlow/gwf-ic.f90
 src/Model/GroundWaterFlow/gwf-lak.f90                                     2f3da8e549db39b9a07f7e0dc7f6e71ffe4b5d74  src/Model/GroundWaterFlow/gwf-lak.f90
-src/Model/GroundWaterFlow/gwf-maw.f90                                     d5a790c6aa2f0d7f21aeac04772b893756154625  src/Model/GroundWaterFlow/gwf-maw.f90
+src/Model/GroundWaterFlow/gwf-maw.f90                                     1b2e64e022e8a0509f9d7d28d6a7a8b33ef396b0  src/Model/GroundWaterFlow/gwf-maw.f90
 src/Model/GroundWaterFlow/gwf-mvr.f90                                     8e58405b42bbfe756783d89b8bd378ea2d356bc0  src/Model/GroundWaterFlow/gwf-mvr.f90
 src/Model/GroundWaterFlow/gwf-npf.f90                                     2ad76c284638887363acf4708e76f499b0a6f370  src/Model/GroundWaterFlow/gwf-npf.f90
 src/Model/GroundWaterFlow/gwf-rch.f90                                     a17dd7b80715efa4a8beaed3d9664c4b3c9dee61  src/Model/GroundWaterFlow/gwf-rch.f90
@@ -146,7 +146,7 @@ src/Utilities/CompactionUtil.f90                                          f0910e
 src/Utilities/GeomUtil.f90                                                5d10b5749b9e2e68f00377217d42fae12c7d4204  rust/src/utilities/geom_util.rs
 src/Utilities/GeomUtil.f90                                                5d10b5749b9e2e68f00377217d42fae12c7d4204  src/Utilities/GeomUtil.f90
 src/Utilities/GridFileReader.f90                                          fa01526299f1780b8d033fb430dea02364770fd3  src/Utilities/GridFileReader.f90
-src/Utilities/HGeoUtil.f90                                                780d498d8df54e63f1656ccc0b222db77f2346d4  rust/src/utilities/h_geo_util.rs
+src/Utilities/HGeoUtil.f90                                                bea604e2b54aa414ef57ac631d7f51405f50e652  rust/src/utilities/h_geo_util.rs
 src/Utilities/HeadFileReader.f90                                          ae93b1b781fe05cabe2b71424a0de871a499d71b  src/Utilities/HeadFileReader.f90
 src/Utilities/Idm/LoadContext.f90                                         e0889797f4ab06bebe1c0df8998b2a92d9e423e7  rust/src/utilities/idm/mf6blockfile/load_mf6_file.rs
 src/Utilities/Idm/ModelPackageInputs.f90                                  9e53a811ee9a70cd3c1e35d4421935da177e06b2  rust/src/utilities/idm/idm_load.rs
@@ -180,8 +180,10 @@ src/Utilities/OutputControl/OutputControl.f90                             d5eae7
 src/Utilities/OutputControl/OutputControlData.f90                         7c61a711735c652144787a5f223bb2481dfccf5b  src/Utilities/OutputControl/OutputControlData.f90
 src/Utilities/OutputControl/PrintSaveManager.f90                          addf2607d8c3a4822bd9a598f703bfcb7dae89c5  src/Utilities/OutputControl/PrintSaveManager.f90
 src/Utilities/PackageBudget.f90                                           c2b8c5533907a879434b6d6d4f7ca4863ff8fb20  src/Utilities/PackageBudget.f90
+src/Utilities/PseudoInverse.f90                                           52864d58397ec8bc54ffa5a1d99a6aa95e9ce28b  rust/src/utilities/pseudo_inverse.rs
 src/Utilities/Sim.f90                                                     fda3e42e08369b5f5353d0eadddbc856626546af  src/Utilities/Sim.f90
 src/Utilities/SimVariables.f90                                            b616f10215b7fb02baaf51a2ff26ff91ce494565  src/Utilities/SimVariables.f90
+src/Utilities/SingularValueDecomposition.f90                              380d3061498ded5e313f7ba4915570472035de2b  rust/src/utilities/singular_value_decomposition.rs
 src/Utilities/SmoothingFunctions.f90                                      5f3b136dc1b141cffff987bb06fe42a30b69e006  src/Utilities/SmoothingFunctions.f90
 src/Utilities/Table.f90                                                   ab671a4efcae3e15c2e41783fdff59def017b022  src/Utilities/Table.f90
 src/Utilities/TableTerm.f90                                               d7432a9da5cb9d7c58c184f947eee7a38deb98d6  rust/src/utilities/table_term.rs

@@ -3,8 +3,10 @@
 pub mod ffi;
 
 use crate::utilities::constants::{
-    DEIGHT, DEM4, DEP20, DHALF, DNODATA, DONE, DP9, DPI, DPIO180, DQUARTER, DTWO, DTWOPI, DZERO,
+    DEIGHT, DEM4, DEM6, DEP20, DHALF, DNODATA, DONE, DP9, DPI, DPIO180, DQUARTER, DTWO, DTWOPI,
+    DZERO,
 };
+use crate::utilities::h_geo_util::pseudo_skin;
 use crate::utilities::smoothing_functions::{
     s_q_saturation, s_q_saturation_derivative, s_quadratic_saturation,
     s_quadratic_saturation_derivative, s_quadratic0sp, s_quadratic0sp_derivative,
@@ -31,6 +33,7 @@ pub struct MawGwf<'a> {
     pub icelltype: &'a [i32],
     pub k11: &'a [f64],
     pub k22: &'a [f64],
+    pub k33: &'a [f64],
     pub sat: &'a [f64],
     pub top: &'a [f64],
     pub bot: &'a [f64],
@@ -52,6 +55,8 @@ pub struct Maw<'a> {
     pub iflowingwells: i32,
     pub imawiss: i32,
     pub imover: i32,
+    /// 1 for the partial penetration correction of THIEM connections
+    pub ipartpen: i32,
     pub satomega: f64,
     pub theta: f64,
     pub kappa: f64,
@@ -152,10 +157,57 @@ pub struct ConnTerms {
     pub term2: f64,
 }
 
+/// The cosine of the tilt angle at or below which a connection is treated
+/// as (near) horizontal, about 89.99994 degrees from vertical.
+const COSHORIZONTAL: f64 = DEM6;
+
 /// In-cell screen length of a connection tilted `omega` radians from
 /// vertical (maw_screen_length).
 pub fn screen_length(dz: f64, radius: f64, omega: f64) -> f64 {
     (dz - DTWO * radius * omega.sin()) / omega.cos()
+}
+
+/// In-cell screen length of a connection (maw_connection_length): the
+/// specified connection length `connlen` if it is positive; otherwise the
+/// length from the vertical screen extent `dz` and the tilt angle `angle`
+/// (degrees from vertical), or zero for a (near) horizontal connection.
+pub fn connection_length(dz: f64, radius: f64, angle: f64, connlen: f64) -> f64 {
+    let omega = angle * DPIO180;
+    if connlen > DZERO {
+        connlen
+    } else if omega.cos() > COSHORIZONTAL {
+        screen_length(dz, radius, omega)
+    } else {
+        DZERO
+    }
+}
+
+/// Partial penetration loss of a screen from `botw` to `topw` in a confined
+/// cell from `bot` to `top` (maw_partial_penetration_term): the pseudo-skin
+/// of Yildiz and Cinar (1997) divided by 2 pi Kh b (`t2pi`), with the
+/// geometric mean horizontal conductivity `kh` and the vertical
+/// conductivity `kz`; zero when the screen fills the cell.
+#[allow(clippy::too_many_arguments)]
+pub fn partial_penetration_term(
+    top: f64,
+    bot: f64,
+    topw: f64,
+    botw: f64,
+    radius: f64,
+    kh: f64,
+    kz: f64,
+    t2pi: f64,
+) -> f64 {
+    if topw < top || botw > bot {
+        let thick = top - bot;
+        let hwd = (thick / radius) * (kh / kz).sqrt();
+        let hbd = [(botw - bot) / thick];
+        let hpd = [(topw - botw) / thick];
+        let (sp, _) = pseudo_skin(hwd, &hbd, &hpd, &[DZERO]);
+        sp / t2pi
+    } else {
+        DZERO
+    }
 }
 
 /// Effective radius of a cell for the Thiem equation
@@ -313,23 +365,6 @@ impl Maw<'_> {
         }
     }
 
-    /// Length correction of a slanted connection (maw_calc_lcorr).
-    pub fn calc_lcorr(&self, i: usize, jpos: usize) -> f64 {
-        if self.angle[jpos] == DZERO && self.connlen[jpos] <= DZERO {
-            return DONE;
-        }
-        let dz = self.topscrn[jpos] - self.botscrn[jpos];
-        if dz <= DZERO {
-            return DONE;
-        }
-        let lw = if self.connlen[jpos] > DZERO {
-            self.connlen[jpos]
-        } else {
-            screen_length(dz, self.radius[i], self.angle[jpos] * DPIO180)
-        };
-        lw / dz
-    }
-
     /// Saturated conductance of connection `j` of well `i` to cell `node`
     /// (maw_calculate_satcond). Returns the conductance before the length
     /// correction, the transmissivity contrast, and the error flags.
@@ -371,6 +406,20 @@ impl Maw<'_> {
         if ieqn == CONDEQN_THIEM || ieqn == CONDEQN_CUMULATIVE {
             lc1 = thiem_term(eradius, self.radius[i], t2pi);
         }
+        // partial penetration loss of a partly screened THIEM connection
+        let mut lc3 = DZERO;
+        if self.ipartpen != 0 && ieqn == CONDEQN_THIEM {
+            lc3 = partial_penetration_term(
+                gwftop,
+                gwfbot,
+                topw,
+                botw,
+                self.radius[i],
+                sqrtk11k22,
+                g.k33[node],
+                t2pi,
+            );
+        }
         if ieqn == CONDEQN_SKIN || ieqn == CONDEQN_CUMULATIVE {
             let hks = self.hk[jpos];
             if tthkw * hks > DZERO {
@@ -385,17 +434,21 @@ impl Maw<'_> {
         }
         let c = if ieqn == CONDEQN_MEAN {
             mean_conductance(self.hk[jpos], self.radius[i], self.sradius[jpos], tthkw)
-        } else if lc1 + lc2 != DZERO {
-            DONE / (lc1 + lc2)
+        } else if lc1 + lc2 + lc3 != DZERO {
+            DONE / (lc1 + lc2 + lc3)
         } else {
             -DNODATA
         };
         if c < DZERO && ierr & SATCOND_TCONTRAST == 0 {
             ierr |= SATCOND_NEGATIVE;
         }
+        // scale the conductance of a slanted connection by the ratio of the
+        // in-cell screen length to the vertical screen extent
         let mut csat = c;
-        if self.inonvert != 0 {
-            csat *= self.calc_lcorr(i, jpos);
+        let dzw = topw - botw;
+        if self.inonvert != 0 && dzw > DZERO {
+            let lw = connection_length(dzw, self.radius[i], self.angle[jpos], self.connlen[jpos]);
+            csat *= lw / dzw;
         }
         self.satcond[jpos] = csat;
         (c, tcontrast, ierr)
