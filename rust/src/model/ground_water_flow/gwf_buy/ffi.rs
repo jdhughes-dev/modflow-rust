@@ -324,6 +324,26 @@ pub unsafe fn run_stage(
     }
 }
 
+/// Run the BUY flow stage (buy_cq): add the buoyancy flow of each
+/// connection to the flows `flowja`.
+///
+/// # Safety
+/// `hnew` holds the model's cells, and `flowja` its connections.
+pub unsafe fn run_cq_stage(s: &BuyStageArgs, hnew: *const f64, flowja: *mut f64) {
+    unsafe {
+        buy_rs_cq(
+            &s.npf,
+            s.iform,
+            s.ireadelev,
+            s.denseref,
+            s.dense,
+            s.elev,
+            hnew,
+            flowja,
+        );
+    }
+}
+
 /// The arguments of the BUY calculate-coefficients stage run from Rust:
 /// whether the cell elevations are recalculated (`run`), and the arrays
 /// they are calculated from.

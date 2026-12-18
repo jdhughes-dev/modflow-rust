@@ -13,23 +13,28 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_CF, BND_CQ, BND_FC, BND_FN, BUY_CF, BUY_CF_BND, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC,
-    CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_FC, GNC_FN, GwfPackages, NPF_CF, NPF_CF_MSG, NPF_CQ,
-    NPF_FC, NPF_FN, STO_CQ, STO_FC, STO_FN, Stage, bd_stages, cf_stages, cq_stages, fc_stages,
-    next_stage,
+    BND_CF, BND_CQ, BND_FC, BND_FN, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_CHECK,
+    CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ,
+    HFB_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_CQ, STO_FC, STO_FN, Stage, bd_stages,
+    cf_stages, cq_stages, fc_stages, next_stage,
 };
 use crate::exchange::ghost_node::ffi::{
-    GncObjectArgs, GncStageArgs, run_stage as run_gnc, stage_args_from_store as gnc_from_store,
+    GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
+    stage_args_from_store as gnc_from_store,
 };
 use crate::model::ground_water_flow::gwf_buy::ffi::{
     BuyBndCfArgs, BuyCfArgs, BuyObjectArgs, BuyStageArgs, cf_args_from_store as buy_cf_from_store,
-    run_bnd_cf_stage as run_buy_bnd_cf, run_cf_stage as run_buy_cf, run_stage as run_buy,
-    stage_args_from_store as buy_from_store,
+    run_bnd_cf_stage as run_buy_bnd_cf, run_cf_stage as run_buy_cf, run_cq_stage as run_buy_cq,
+    run_stage as run_buy, stage_args_from_store as buy_from_store,
 };
 use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
 use crate::model::ground_water_flow::gwf_drn::ffi::{gwf_drn_cf, gwf_drn_fn};
 use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
+use crate::model::ground_water_flow::gwf_hfb::ffi::{
+    HfbStageArgs, run_cq_stage as run_hfb_cq, run_fc_stage as run_hfb_fc,
+    stage_args_from_store as hfb_from_store,
+};
 use crate::model::ground_water_flow::gwf_npf::ffi::{
     NpfCf, NpfCfArgs, NpfObjectArgs, NpfStageArgs, run_cf_stage as run_npf_cf,
     run_cq_stage as run_npf_cq, run_stage as run_npf, stage_args_from_store as npf_from_store,
@@ -232,6 +237,7 @@ pub struct GwfModel {
     buy: Option<BuyStageArgs>,
     npf: Option<NpfStageArgs>,
     gnc: Option<GncStageArgs>,
+    hfb: Option<HfbStageArgs>,
     /// WEL and EVT arguments read from the memory store, with the boundary
     /// package of each, which `bnd_cf` points to
     wel: Vec<(usize, WellArgs)>,
@@ -244,7 +250,8 @@ pub struct GwfModel {
 /// package, and the NPF cf and CSUB stage arguments, each null when the
 /// Fortran runs the stage. Rust reads the STO, NPF, BUY, and GNC stage
 /// arguments from the memory store, with what their objects hold, and the
-/// arguments of the GHB, RIV, DRN, WEL, RCH, and EVT packages. `bnd_path` holds the memory path and the
+/// HFB stage arguments and those of the GHB, RIV, DRN, WEL, RCH, and EVT
+/// packages. `bnd_path` holds the memory path and the
 /// input context's memory path of each boundary package, `lenpath`
 /// characters each, padded with blanks.
 #[repr(C)]
@@ -516,6 +523,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         buy: None,
         npf: None,
         gnc: None,
+        hfb: None,
         wel: Vec::new(),
         evt: Vec::new(),
     }))
@@ -596,6 +604,11 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
             copy_one(a.npf).map(|o| with_store(|store| npf_from_store(store, path, con_path, &o)));
         h.gnc =
             copy_one(a.gnc).map(|o| with_store(|store| gnc_from_store(store, path, con_path, &o)));
+        h.hfb = if h.p.inhfb > 0 {
+            Some(with_store(|store| hfb_from_store(store, path, con_path)))
+        } else {
+            None
+        };
     }
 }
 
@@ -739,6 +752,12 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
                 {
                     return None;
                 }
+            } else if s.code == HFB_FC {
+                if let Some(hfb) = &h.hfb
+                    && run_hfb_fc(hfb, hnew, idxglo, amat)
+                {
+                    return None;
+                }
             } else if s.code == BUY_FC || s.code == BUY_FN {
                 if let Some(buy) = &h.buy {
                     run_buy(buy, s.code == BUY_FN, hnew, rhs, idxglo, amat);
@@ -813,6 +832,26 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                 NPF_CQ => {
                     if let Some(npf) = &h.npf
                         && run_npf_cq(npf, hnew.as_ptr(), flowja.as_mut_ptr())
+                    {
+                        return None;
+                    }
+                }
+                BUY_CQ => {
+                    if let Some(buy) = &h.buy {
+                        run_buy_cq(buy, hnew.as_ptr(), flowja.as_mut_ptr());
+                        return None;
+                    }
+                }
+                HFB_CQ => {
+                    if let Some(hfb) = &h.hfb
+                        && run_hfb_cq(hfb, hnew, flowja)
+                    {
+                        return None;
+                    }
+                }
+                GNC_CQ => {
+                    if let Some(gnc) = &h.gnc
+                        && run_gnc_cq(gnc, flowja.as_mut_ptr())
                     {
                         return None;
                     }

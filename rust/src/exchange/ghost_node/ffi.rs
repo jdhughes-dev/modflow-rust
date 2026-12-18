@@ -215,6 +215,19 @@ pub struct GncStageArgs {
     pub ivarcv: i32,
 }
 
+/// Run the GNC flow stage (gnc_cq): add the ghost-node corrections to the
+/// flows `flowja`. Returns false when the Fortran must run the stage.
+///
+/// # Safety
+/// `flowja` holds the model's connections.
+pub unsafe fn run_cq_stage(s: &GncStageArgs, flowja: *mut f64) -> bool {
+    if s.smgnc == 0 {
+        return false;
+    }
+    unsafe { ghost_node_rs_cq(&s.fc, flowja) };
+    true
+}
+
 /// Run the GNC fill-coefficients stage (gnc_fc: the conductances read
 /// from the matrix values, then the ghost-node terms) or its Newton-Raphson
 /// terms when `newton` (gnc_fn), adding them to the matrix values `amat`.

@@ -411,15 +411,18 @@ the GHB, RIV, DRN, LAK, SFR, and MAW boundaries (`buy_bnd_cf_args`, which
 finds the auxiliary columns once for each cf call), and so do NPF's
 fill-coefficients and Newton-Raphson terms without XT3D or an extension
 formulation (`npf_stage_args`, which first sets up the connection
-normals), and GNC's terms within one model (`gnc_stage_args`; Rust reads
-the saturated conductances from the matrix values). The flow stages run
+normals), GNC's terms within one model (`gnc_stage_args`; Rust reads
+the saturated conductances from the matrix values), and HFB's barrier
+conductances without XT3D or VSC (`HfbStageArgs`). The flow stages run
 the same way (`gwf_rs_cq_next`, for `gwf_cq`): Rust zeroes the flows,
 adds NPF's flows without XT3D or an extension formulation and STO's
 change in storage without an extension formulation, and, for the GHB,
 RIV, DRN, WEL, RCH, and EVT packages it runs the cf stage of, calculates
 their terms again for the final heads and adds their flows, unless the
-package sends water to the mover; BUY, HFB, GNC, CSUB, and the other
-boundary packages calculate their flows in the Fortran. The budget
+package sends water to the mover. Rust also adds BUY's buoyancy flows,
+HFB's barrier flows without XT3D, and GNC's corrections within one
+model; CSUB and the other boundary packages calculate their flows in the
+Fortran. The budget
 stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`): Rust adds the
 flows of each row to its diagonal (`csr_diagsum`), and the Fortran resets
 the budget, adds the STO, CSUB, mover, and boundary package terms to it,
@@ -442,8 +445,10 @@ memory path the handle is given because an interface model's connections
 belong to its grid connection), with the work arrays and connection normals of the
 default formulation (`npf_object_args`). So do BUY's (`<model>/BUY`,
 with the connection normals BUY sets up, `buy_object_args`), and its cf
-stage reads only the store, and GNC's (`<model>/GNC`, with the
-addition buffers of the GNC object, `gnc_object_args`). This is the first part of moving a
+stage reads only the store, GNC's (`<model>/GNC`, with the
+addition buffers of the GNC object, `gnc_object_args`), and HFB's, which
+come only from the store (`<model>/HFB`, with the model's `XT3D` flag).
+This is the first part of moving a
 model's stages to Rust (README step 6, part two). Other kernels still
 return their matrix terms for the Fortran to add.
 
