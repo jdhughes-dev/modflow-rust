@@ -14,8 +14,9 @@
 
 use super::{
     BND_CF, BND_CQ, BND_FC, BND_FN, BUY_CF, BUY_CF_BND, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC,
-    CSUB_FN, FLOWJA_ZERO, GNC_FC, GNC_FN, GwfPackages, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN,
-    STO_CQ, STO_FC, STO_FN, Stage, cf_stages, cq_stages, fc_stages, next_stage,
+    CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_FC, GNC_FN, GwfPackages, NPF_CF, NPF_CF_MSG, NPF_CQ,
+    NPF_FC, NPF_FN, STO_CQ, STO_FC, STO_FN, Stage, bd_stages, cf_stages, cq_stages, fc_stages,
+    next_stage,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_stage as run_gnc, stage_args_from_store as gnc_from_store,
@@ -47,6 +48,7 @@ use crate::model::model_utilities::boundary_package::{assemble_diagonal, cq_simr
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
+use crate::utilities::sparse::csr_diagsum;
 use std::ffi::{CStr, c_char};
 
 // Boundary packages whose cf stage Rust runs (BndCfArgs.kind)
@@ -214,6 +216,8 @@ pub struct GwfModel {
     path: String,
     con_path: String,
     p: GwfPackages,
+    /// whether NPF calculates the specific discharge
+    icalcspdis: i32,
     bnd_inewton: Vec<i32>,
     bnd_fc: Vec<BndFcArgs>,
     bnd_cf: Vec<BndCfArgs>,
@@ -499,6 +503,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         path,
         con_path,
         p,
+        icalcspdis: 0,
         bnd_inewton: Vec::new(),
         bnd_fc: Vec::new(),
         bnd_cf: Vec::new(),
@@ -530,6 +535,12 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
     unsafe {
         let nbnd = a.p.nbnd.max(0) as usize;
         h.p = std::ptr::read(&a.p);
+        h.icalcspdis = if h.p.innpf > 0 {
+            let npf = format!("{}/NPF", h.path);
+            with_store(|store| store.scalar(&npf, "ICALCSPDIS"))
+        } else {
+            0
+        };
         h.bnd_inewton = copy_all(a.bnd_inewton, nbnd);
         h.bnd_fc = copy_all(a.bnd_fc, nbnd);
         h.bnd_cf = copy_all(a.bnd_cf, nbnd);
@@ -834,6 +845,38 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     }
                 }
                 _ => {}
+            }
+            Some(s)
+        });
+        *next = k as i32;
+        put_stage(found, code, ip)
+    }
+}
+
+/// Run the budget stages of a GWF model from position `next` (0-based)
+/// that Rust runs, with the flows between cells `flowja` (`nja`) and the
+/// row pointers `ia` of its `nodes` cells, and write the next one the
+/// Fortran runs to `code` and `ip`; returns 1, or 0 when no stage is left.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_bd_next(
+    h: &GwfModel,
+    nodes: i32,
+    nja: i32,
+    ia: *const i32,
+    flowja: *mut f64,
+    next: &mut i32,
+    code: &mut i32,
+    ip: &mut i32,
+) -> i32 {
+    unsafe {
+        let stages = bd_stages(&h.p, h.icalcspdis);
+        let ia = values(ia, nodes.max(0) as usize + 1);
+        let flowja = values_mut(flowja, nja.max(0) as usize);
+        let mut k = (*next).max(0) as usize;
+        let found = next_stage(&stages, &mut k, |s| {
+            if s.code == FLOWJA_DIAGSUM {
+                csr_diagsum(ia, flowja);
+                return None;
             }
             Some(s)
         });

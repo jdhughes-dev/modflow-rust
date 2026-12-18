@@ -85,6 +85,9 @@ module GwfModule
   integer(I4B), parameter :: FLOWJA_ZERO = 30, NPF_CQ = 31, BUY_CQ = 32, &
                              HFB_CQ = 33, GNC_CQ = 34, STO_CQ = 35, &
                              CSUB_CQ = 36, BND_CQ = 37
+  integer(I4B), parameter :: FLOWJA_DIAGSUM = 40, BUDGET_RESET = 41, &
+                             STO_BD = 42, CSUB_BD = 43, MVR_BD = 44, &
+                             BND_BD = 45, NPF_SPDIS = 46
 
   interface
     function gwf_rs_create(path, con_path) result(h) &
@@ -131,6 +134,17 @@ module GwfModule
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
     end function gwf_rs_cq_next
+    function gwf_rs_bd_next(h, nodes, nja, ia, flowja, next, code, ip) &
+      result(more) bind(C, name='gwf_rs_bd_next')
+      import :: c_ptr, c_int, c_double
+      type(c_ptr), value :: h
+      integer(c_int), value :: nodes, nja
+      integer(c_int), dimension(*), intent(in) :: ia
+      real(c_double), dimension(*), intent(inout) :: flowja
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function gwf_rs_bd_next
   end interface
 
   type, extends(NumericalModelType) :: GwfModelType
@@ -1068,37 +1082,43 @@ contains
     integer(I4B), intent(in) :: icnvg
     integer(I4B), intent(in) :: isuppress_output
     ! -- local
-    integer(I4B) :: ip
     class(BndType), pointer :: packobj
+    integer(I4B) :: next, code, ipak
     !
-    ! -- Finalize calculation of flowja by adding face flows to the diagonal.
-    !    This results in the flow residual being stored in the diagonal
-    !    position for each cell.
-    call csr_diagsum(this%dis%con%ia, this%flowja)
+    if (.not. c_associated(this%rs)) call this%gwf_rs_refresh()
     !
     ! -- Save the solution convergence flag
     this%icnvg = icnvg
     !
-    ! -- Budget routines (start by resetting).  Sole purpose of this section
-    !    is to add in and outs to model budget.  All ins and out for a model
-    !    should be added here to this%budget.  In a subsequent exchange call,
-    !    exchange flows might also be added.
-    call this%budget%reset()
-    if (this%insto > 0) call this%sto%sto_bd(isuppress_output, this%budget)
-    if (this%incsub > 0) call this%csub%csub_bd(isuppress_output, this%budget)
-    if (this%inmvr > 0) call this%mvr%mvr_bd()
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_bd(this%budget)
-    end do
-    !
-    ! -- npf velocities have to be calculated here, after gwf-gwf exchanges
-    !    have passed in their contributions from exg_cq()
-    if (this%innpf > 0) then
-      if (this%npf%icalcspdis /= 0) then
+    ! -- Finalize calculation of flowja by adding face flows to the diagonal,
+    !    so that it holds the flow residual of each cell.  Then add the ins
+    !    and outs of each package to the model budget; in a subsequent
+    !    exchange call, exchange flows might also be added.  NPF velocities
+    !    are calculated last, after gwf-gwf exchanges have passed in their
+    !    contributions from exg_cq().  The package routines run in the order
+    !    Rust gives; Rust runs the stages it can itself.
+    next = 0
+    do while (gwf_rs_bd_next(this%rs, this%dis%nodes, this%nja, &
+                             this%dis%con%ia, this%flowja, next, code, &
+                             ipak) /= 0)
+      select case (code)
+      case (FLOWJA_DIAGSUM)
+        call csr_diagsum(this%dis%con%ia, this%flowja)
+      case (BUDGET_RESET)
+        call this%budget%reset()
+      case (STO_BD)
+        call this%sto%sto_bd(isuppress_output, this%budget)
+      case (CSUB_BD)
+        call this%csub%csub_bd(isuppress_output, this%budget)
+      case (MVR_BD)
+        call this%mvr%mvr_bd()
+      case (BND_BD)
+        packobj => GetBndFromList(this%bndlist, ipak)
+        call packobj%bnd_bd(this%budget)
+      case (NPF_SPDIS)
         call this%npf%calc_spdis(this%flowja)
-      end if
-    end if
+      end select
+    end do
   end subroutine gwf_bd
 
   !> @brief GroundWater Flow Model Output

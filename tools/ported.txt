@@ -185,6 +185,7 @@ src/Utilities/Sim.f90                                                     fda3e4
 src/Utilities/SimVariables.f90                                            b616f10215b7fb02baaf51a2ff26ff91ce494565  src/Utilities/SimVariables.f90
 src/Utilities/SingularValueDecomposition.f90                              380d3061498ded5e313f7ba4915570472035de2b  rust/src/utilities/singular_value_decomposition.rs
 src/Utilities/SmoothingFunctions.f90                                      5f3b136dc1b141cffff987bb06fe42a30b69e006  src/Utilities/SmoothingFunctions.f90
+src/Utilities/Sparse.f90                                                  73025345eb9af10f255aed10139981e1581d2fef  rust/src/utilities/sparse.rs
 src/Utilities/Table.f90                                                   ab671a4efcae3e15c2e41783fdff59def017b022  src/Utilities/Table.f90
 src/Utilities/TableTerm.f90                                               d7432a9da5cb9d7c58c184f947eee7a38deb98d6  rust/src/utilities/table_term.rs
 src/Utilities/TimeSeries/TimeArray.f90                                    eb1cdc6919499ebaa3283774a3ebfe4be2f2368d  rust/src/utilities/time_series/time_array_series.rs

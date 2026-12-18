@@ -419,7 +419,11 @@ change in storage without an extension formulation, and, for the GHB,
 RIV, DRN, WEL, RCH, and EVT packages it runs the cf stage of, calculates
 their terms again for the final heads and adds their flows, unless the
 package sends water to the mover; BUY, HFB, GNC, CSUB, and the other
-boundary packages calculate their flows in the Fortran.
+boundary packages calculate their flows in the Fortran. The budget
+stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`): Rust adds the
+flows of each row to its diagonal (`csr_diagsum`), and the Fortran resets
+the budget, adds the STO, CSUB, mover, and boundary package terms to it,
+and calculates the NPF specific discharge when it is asked for.
 
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
 the stages Rust runs. The Fortran model gives them once each time step, at

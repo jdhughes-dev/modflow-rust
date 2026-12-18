@@ -1,8 +1,9 @@
 //! The order of the stages of a GWF model (gwf.f90).
 //!
 //! Rust decides which package routines run in the calculate-coefficients
-//! (`gwf_cf`), fill-coefficients (`gwf_fc`), and flow (`gwf_cq`) stages, in
-//! which order, and which Newton-Raphson terms are added. The Fortran runs
+//! (`gwf_cf`), fill-coefficients (`gwf_fc`), flow (`gwf_cq`), and budget
+//! (`gwf_bd`) stages, in which order, and which Newton-Raphson terms are
+//! added. The Fortran runs
 //! the list of stages it is given.
 
 pub mod ffi;
@@ -41,6 +42,16 @@ pub const GNC_CQ: i32 = 34;
 pub const STO_CQ: i32 = 35;
 pub const CSUB_CQ: i32 = 36;
 pub const BND_CQ: i32 = 37;
+/// Add the flows between cells to the diagonal of each row, which then
+/// holds the cell's flow residual.
+pub const FLOWJA_DIAGSUM: i32 = 40;
+pub const BUDGET_RESET: i32 = 41;
+pub const STO_BD: i32 = 42;
+pub const CSUB_BD: i32 = 43;
+pub const MVR_BD: i32 = 44;
+pub const BND_BD: i32 = 45;
+/// The NPF specific discharge, after the exchanges added their flows.
+pub const NPF_SPDIS: i32 = 46;
 
 /// The packages of a GWF model: the input unit of each (zero when the
 /// package is not used), the number of boundary packages, and the
@@ -191,6 +202,26 @@ pub fn cq_stages(p: &GwfPackages) -> Vec<Stage> {
     s
 }
 
+/// The budget stages (gwf_bd): finish the flow residuals, reset the
+/// budget, add the STO, CSUB, mover, and boundary package terms, and with
+/// `icalcspdis` calculate the NPF specific discharge.
+pub fn bd_stages(p: &GwfPackages, icalcspdis: i32) -> Vec<Stage> {
+    let mut s = vec![stage(FLOWJA_DIAGSUM), stage(BUDGET_RESET)];
+    let used = [(p.insto, STO_BD), (p.incsub, CSUB_BD), (p.inmvr, MVR_BD)];
+    for (inunit, code) in used {
+        if inunit > 0 {
+            s.push(stage(code));
+        }
+    }
+    for ip in 1..=p.nbnd {
+        s.push(Stage { code: BND_BD, ip });
+    }
+    if p.innpf > 0 && icalcspdis != 0 {
+        s.push(stage(NPF_SPDIS));
+    }
+    s
+}
+
 /// The next stage the Fortran runs, from position `next` (0-based) of
 /// `stages`, which moves past it. `run_in_rust` runs a stage it can and
 /// returns the stage the Fortran runs in its place: the stage itself when
@@ -294,6 +325,25 @@ mod tests {
                 (BND_CQ, 1)
             ]
         );
+    }
+
+    #[test]
+    fn bd_adds_each_package_then_the_specific_discharge() {
+        let mut p = packages();
+        p.inmvr = 1;
+        p.nbnd = 1;
+        assert_eq!(
+            codes(&bd_stages(&p, 1)),
+            [
+                (FLOWJA_DIAGSUM, 0),
+                (BUDGET_RESET, 0),
+                (STO_BD, 0),
+                (MVR_BD, 0),
+                (BND_BD, 1),
+                (NPF_SPDIS, 0)
+            ]
+        );
+        assert_eq!(codes(&bd_stages(&p, 0)).last(), Some(&(BND_BD, 1)));
     }
 
     #[test]

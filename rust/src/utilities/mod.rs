@@ -30,6 +30,7 @@ pub mod sim_variables;
 pub mod sin_cos;
 pub mod singular_value_decomposition;
 pub mod smoothing_functions;
+pub mod sparse;
 pub mod table;
 pub mod table_term;
 pub mod time_series;
