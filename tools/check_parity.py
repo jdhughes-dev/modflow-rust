@@ -4,7 +4,10 @@ Compare simulation outputs with a reference build byte for byte.
 Each simulation workspace kept by an autotest run (pytest --keep DIR) is
 copied, rerun with the reference mf6, and every file the reference run writes
 is compared with the file the tested build wrote. Listing files (.lst, and
-any named by LIST in a model name file) are skipped.
+any named by LIST in a model name file) hold the version, paths, and run
+times, so only their budget tables are compared: each block from a "BUDGET
+FOR ... AT END OF TIME STEP" or "BUDGET SUMMARY" heading through its
+"PERCENT DISCREPANCY" line.
 
 A workspace run through the shared library (libmf6) is skipped too: the test
 changes the simulation through the API as it runs, which a rerun of mf6
@@ -26,6 +29,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 from concurrent.futures import ThreadPoolExecutor
@@ -38,6 +42,9 @@ SKIP_DIRS = {"mf6_regression"}
 REF_SUFFIX = "_ref"
 # written by libmf6, which runs a simulation through the API
 API_STDOUT = "mfsim.stdout"
+# the first line of a budget table in a listing file, and its last line
+TABLE_START = re.compile(r"BUDGET FOR .* AT END OF TIME STEP|BUDGET SUMMARY")
+TABLE_END = "PERCENT DISCREPANCY"
 
 
 def workspaces(keep: Path) -> tuple[list[Path], int]:
@@ -124,9 +131,39 @@ def listing_files(ws: Path) -> set[str]:
     return names
 
 
+def tables_hash(path: Path) -> str:
+    """Hash of the budget tables in a listing file."""
+    h = hashlib.sha256()
+    inside = False
+    with path.open("rb") as f:
+        for raw in f:
+            line = raw.decode(errors="replace")
+            if TABLE_START.search(line):
+                inside = True
+            if inside:
+                h.update(line.rstrip().encode() + b"\n")
+                if TABLE_END in line:
+                    inside = False
+    return h.hexdigest()
+
+
+def own_listing(ws: Path, p: Path, names: set[str]) -> bool:
+    """Whether a file is a model listing file of this simulation, not of the
+    simulation itself or of one nested in a subdirectory."""
+    if p.name == "mfsim.lst" or not (p.suffix == ".lst" or p.name in names):
+        return False
+    d = p.parent
+    while d != ws:
+        if (d / "mfsim.nam").exists():
+            return False
+        d = d.parent
+    return True
+
+
 def reference_run(ws: Path, ref: Path) -> dict | None:
-    """Hashes of the input files and of the outputs the reference writes,
-    or none if the reference run failed."""
+    """Hashes of the input files, of the outputs the reference writes, and
+    of the budget tables in its listing files, or none if the reference run
+    failed."""
     rws = ws.with_name(ws.name + REF_SUFFIX)
     shutil.rmtree(rws, ignore_errors=True)
     shutil.copytree(
@@ -139,17 +176,19 @@ def reference_run(ws: Path, ref: Path) -> dict | None:
         return None
     # listing files hold the version, build, paths, and run times
     skip = listing_files(ws)
-    inputs, outputs = {}, {}
+    inputs, outputs, tables = {}, {}, {}
     for p in all_files(rws):
         name = p.relative_to(rws).as_posix()
         if p in before and p.stat().st_mtime_ns == before[p]:
             inputs[name] = input_hash(p)
+        elif own_listing(rws, p, skip):
+            tables[name] = tables_hash(p)
         elif p.parent == rws and not (
             p.suffix in (".lst", ".stdout") or p.name in skip
         ):
             outputs[name] = sha256(p)
     shutil.rmtree(rws, ignore_errors=True)
-    return {"inputs": inputs, "outputs": outputs}
+    return {"inputs": inputs, "outputs": outputs, "tables": tables}
 
 
 def inputs_match(ws: Path, entry: dict) -> bool:
@@ -164,7 +203,8 @@ def check(
     ws: Path, ref: Path, entry: dict | None
 ) -> tuple[list[str], dict | None, bool]:
     """Files that differ, the reference entry, and whether it was cached."""
-    cached = entry is not None and inputs_match(ws, entry)
+    # entries cached before tables were compared are rerun
+    cached = entry is not None and "tables" in entry and inputs_match(ws, entry)
     if not cached:
         entry = reference_run(ws, ref)
         if entry is None:
@@ -174,6 +214,10 @@ def check(
         p = ws / name
         if not p.is_file() or sha256(p) != h:
             diffs.append(name)
+    for name, h in sorted(entry["tables"].items()):
+        p = ws / name
+        if not p.is_file() or tables_hash(p) != h:
+            diffs.append(f"{name} (budget tables)")
     return diffs, entry, cached
 
 
