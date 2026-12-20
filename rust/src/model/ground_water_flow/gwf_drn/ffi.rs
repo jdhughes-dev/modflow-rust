@@ -7,7 +7,7 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{Drains, cf, fn_};
+use super::{Drains, accumulate_qformvr, cf, fn_};
 use crate::model::model_utilities::boundary_package::ffi::{
     BoundaryArgs, boundaries, sizes, values, values_mut,
 };
@@ -27,6 +27,35 @@ unsafe fn drains<'a>(
             iauxddrncol,
             icubic_scaling,
         }
+    }
+}
+
+/// Add the discharge of each drain to the flows available for the mover
+/// `qformvr`, from its terms `hcof` and `rhs`.
+///
+/// # Safety
+/// The arrays hold the `nbound` values of `args`.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn drn_qformvr(
+    args: &BoundaryArgs,
+    iauxddrncol: i32,
+    icubic_scaling: i32,
+    cond: *const f64,
+    elev: *const f64,
+    hcof: *const f64,
+    rhs: *const f64,
+    qformvr: *mut f64,
+) {
+    unsafe {
+        let (nb, _) = sizes(args);
+        let d = drains(nb, iauxddrncol, icubic_scaling, cond, elev);
+        accumulate_qformvr(
+            &boundaries(args),
+            &d,
+            values(hcof, nb),
+            values(rhs, nb),
+            values_mut(qformvr, nb),
+        );
     }
 }
 

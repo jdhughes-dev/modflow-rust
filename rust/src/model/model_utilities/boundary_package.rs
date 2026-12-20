@@ -143,6 +143,38 @@ pub fn cq_simrate(
     }
 }
 
+/// Add the discharge of each boundary, from its assembled terms and the
+/// head of its cell, to the flows available for the mover `qformvr`
+/// (ghb_fc, riv_fc).
+pub fn accumulate_discharge(
+    nodelist: &[i32],
+    xnew: &[f64],
+    hcof: &[f64],
+    rhs: &[f64],
+    qformvr: &mut [f64],
+) {
+    for i in 0..nodelist.len() {
+        if nodelist[i] <= 0 {
+            continue;
+        }
+        let n = nodelist[i] as usize - 1;
+        let q = rhs[i] - hcof[i] * xnew[n];
+        if q > DZERO {
+            qformvr[i] += q;
+        }
+    }
+}
+
+/// Add the rate of each well whose right-hand side term is positive to the
+/// flows available for the mover `qformvr` (wel_fc).
+pub fn accumulate_positive_rhs(rhs: &[f64], qformvr: &mut [f64]) {
+    for i in 0..rhs.len() {
+        if rhs[i] > DZERO {
+            qformvr[i] += rhs[i];
+        }
+    }
+}
+
 /// Flow from each boundary sent to the mover, taken from its outflow in
 /// `simvals` (bnd_cq_simtomvr).
 pub fn cq_simtomvr(
@@ -179,6 +211,24 @@ pub fn cq_simtomvr(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_discharge_is_available_for_the_mover() {
+        // boundary 1 discharges 2 = 4 - 1 * 2, boundary 2 takes in water,
+        // and boundary 3 has no cell
+        let mut qformvr = [1.0, 0.0, 0.0];
+        accumulate_discharge(
+            &[1, 2, 0],
+            &[2.0, 5.0],
+            &[1.0, 1.0, 1.0],
+            &[4.0, 1.0, 9.0],
+            &mut qformvr,
+        );
+        assert_eq!(qformvr, [3.0, 0.0, 0.0]);
+        let mut qformvr = [0.0, 0.0];
+        accumulate_positive_rhs(&[-2.0, 3.0], &mut qformvr);
+        assert_eq!(qformvr, [0.0, 3.0]);
+    }
 
     #[test]
     fn assemble_adds_terms_on_the_diagonal() {

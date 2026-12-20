@@ -29,7 +29,7 @@ use crate::model::ground_water_flow::gwf_buy::ffi::{
     run_stage as run_buy, stage_args_from_store as buy_from_store,
 };
 use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
-use crate::model::ground_water_flow::gwf_drn::ffi::{gwf_drn_cf, gwf_drn_fn};
+use crate::model::ground_water_flow::gwf_drn::ffi::{drn_qformvr, gwf_drn_cf, gwf_drn_fn};
 use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
 use crate::model::ground_water_flow::gwf_hfb::ffi::{
@@ -50,9 +50,12 @@ use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_we
 use crate::model::model_utilities::boundary_package::ffi::{
     BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
 };
-use crate::model::model_utilities::boundary_package::{assemble_diagonal, cq_simrate};
+use crate::model::model_utilities::boundary_package::{
+    accumulate_discharge, accumulate_positive_rhs, assemble_diagonal, cq_simrate, cq_simtomvr,
+};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
-use crate::utilities::budget::{Budget, rate_accumulator};
+use crate::model::model_utilities::package_mover;
+use crate::utilities::budget::{Budget, LENBUDTXT, rate_accumulator};
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
 use crate::utilities::sparse::csr_diagsum;
@@ -186,13 +189,72 @@ unsafe fn run_bnd_fn(
     true
 }
 
+/// The mover arrays of a GHB, RIV, DRN, or WEL package that sends water to
+/// the mover (its PackageMoverType, at the package's memory path), and its
+/// flows to the mover.
+struct BndMover {
+    nproviders: usize,
+    qformvr: *mut f64,
+    qtomvr: *const f64,
+    simtomvr: *mut f64,
+}
+
+/// Add a boundary package's terms to the model, as run_fc_stage, and, with
+/// a mover, first clear the flows available for the mover and then add the
+/// discharge of each boundary to them (ghb_fc, riv_fc, drn_fc, wel_fc).
+unsafe fn run_bnd_fc(
+    fc: &BndFcArgs,
+    cf: Option<&BndCfArgs>,
+    mover: Option<&BndMover>,
+    ia: &[i32],
+    idxglo: &[i32],
+    rhs: &mut [f64],
+    amat: &mut [f64],
+) -> bool {
+    let (Some(m), Some(b)) = (mover, cf) else {
+        return unsafe { run_fc_stage(fc, ia, idxglo, rhs, amat) };
+    };
+    let nb = b.args.nbound.max(0) as usize;
+    unsafe {
+        package_mover::fc(values_mut(m.qformvr, m.nproviders));
+        if !run_fc_stage(fc, ia, idxglo, rhs, amat) {
+            return false;
+        }
+        let qformvr = values_mut(m.qformvr, nb);
+        let (hcof, brhs) = (values(b.hcof, nb), values(b.rhs, nb));
+        match b.kind {
+            CF_GHB | CF_RIV => accumulate_discharge(
+                values(b.args.nodelist, nb),
+                values(b.args.xnew, b.args.nodes.max(0) as usize),
+                hcof,
+                brhs,
+                qformvr,
+            ),
+            CF_DRN => drn_qformvr(
+                &b.args,
+                b.iauxddrncol,
+                b.icubic_scaling,
+                b.cond,
+                b.head,
+                b.hcof,
+                b.rhs,
+                m.qformvr,
+            ),
+            CF_WEL => accumulate_positive_rhs(brhs, qformvr),
+            _ => {}
+        }
+    }
+    true
+}
+
 /// Add a boundary package's flows to the diagonal of the model flows
-/// `flowja` and store them in `simvals` (bnd_cq); false when the Fortran
-/// runs the stage, for a package whose cf stage the Fortran runs or that
-/// sends water to the mover.
+/// `flowja` and store them in `simvals`, less, with a mover, the flows to
+/// the mover (bnd_cq); false when the Fortran runs the stage, for a package
+/// whose cf stage the Fortran runs.
 unsafe fn run_bnd_cq(
     b: &BndCfArgs,
     simvals: *mut f64,
+    mover: Option<&BndMover>,
     ia: &[i32],
     hnew: &[f64],
     flowja: &mut [f64],
@@ -212,27 +274,56 @@ unsafe fn run_bnd_cq(
             flowja,
             values_mut(simvals, nb),
         );
+        if let Some(m) = mover
+            && nb > 0
+        {
+            cq_simtomvr(
+                values(b.args.nodelist, nb),
+                values(b.args.ibound, hnew.len()),
+                values(m.qtomvr, nb),
+                values_mut(simvals, nb),
+                values_mut(m.simtomvr, nb),
+            );
+        }
     }
     true
 }
 
 /// Add a boundary package's flows to the model budget as its budget text
-/// `text`, labeled with the package name (bnd_bd); false when the Fortran
-/// runs the stage: for a package whose flow stage it runs, or whose text
-/// does not match the budget's, which the Fortran reports.
+/// `text`, labeled with the package name, and with a mover its flows to the
+/// mover as `<text>-TO-MVR` (bnd_bd); false when the Fortran runs the
+/// stage: for a package whose flow stage it runs, or whose texts do not
+/// match the budget's, which the Fortran reports.
 unsafe fn run_bnd_bd(
     b: &BndCfArgs,
     simvals: *const f64,
+    mover: Option<&BndMover>,
     text: &str,
     name: &str,
     budget: &mut Budget,
 ) -> bool {
-    if b.kind == CF_FORTRAN || simvals.is_null() || !budget.names_match(&[text]) {
+    if b.kind == CF_FORTRAN || simvals.is_null() {
+        return false;
+    }
+    // the text is cut to the length of a package name, as in the Fortran
+    let tomvr: String = format!("{}-TO-MVR", text.trim())
+        .chars()
+        .take(LENBUDTXT)
+        .collect();
+    let matched = match mover {
+        Some(_) => budget.names_match(&[text, &tomvr]),
+        None => budget.names_match(&[text]),
+    };
+    if !matched {
         return false;
     }
     let nb = b.args.nbound.max(0) as usize;
     let (rin, rout) = rate_accumulator(unsafe { values(simvals, nb) });
     budget.add_entry(rin, rout, text, Some(name));
+    if let Some(m) = mover {
+        let (rin, rout) = rate_accumulator(unsafe { values(m.simtomvr, nb) });
+        budget.add_entry(rin, rout, &tomvr, Some(name));
+    }
     true
 }
 
@@ -251,6 +342,9 @@ pub struct GwfModel {
     /// the flows of each boundary package whose flow stage Rust runs, null
     /// for the others
     bnd_simvals: Vec<*mut f64>,
+    /// the mover arrays of each boundary package that Rust runs and that
+    /// sends water to the mover
+    bnd_mover: Vec<Option<BndMover>>,
     /// the budget text and the name of each boundary package
     bnd_names: Vec<(String, String)>,
     buy_bnd: Vec<BuyBndCfArgs>,
@@ -363,8 +457,6 @@ unsafe fn bnd_from_store(
         fc.wetlake = match cf.kind {
             // recharge and ET leave out the cells of wet lakes
             CF_RCH | CF_EVT => 1,
-            // with a mover the Fortran adds the terms (bnd_fc)
-            _ if store.scalar::<i32>(pkg, "IMOVER") != 0 => -1,
             _ => 0,
         };
         fc.nodelist = nodelist;
@@ -545,6 +637,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         bnd_fc: Vec::new(),
         bnd_cf: Vec::new(),
         bnd_simvals: Vec::new(),
+        bnd_mover: Vec::new(),
         bnd_names: Vec::new(),
         buy_bnd: Vec::new(),
         npf_cf: None,
@@ -586,6 +679,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.wel.clear();
         h.evt.clear();
         h.bnd_simvals = vec![std::ptr::null_mut(); nbnd];
+        h.bnd_mover = (0..nbnd).map(|_| None).collect();
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         h.bnd_names = bnd_paths(a.bnd_text, a.lentext, nbnd);
         for (i, (pkg, input)) in paths.iter().enumerate() {
@@ -599,9 +693,14 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
             with_store(|store| {
                 bnd_from_store(store, model, pkg, input, cf, fc);
                 bnd_arrays_from_store(store, model, pkg, input, cf);
-                // with a mover the Fortran calculates the flows (bnd_cq)
-                if store.scalar::<i32>(pkg, "IMOVER") == 0 {
-                    h.bnd_simvals[i] = store.data_of(pkg, "SIMVALS") as *mut f64;
+                h.bnd_simvals[i] = store.data_of(pkg, "SIMVALS") as *mut f64;
+                if store.scalar::<i32>(pkg, "IMOVER") != 0 {
+                    h.bnd_mover[i] = Some(BndMover {
+                        nproviders: store.scalar::<i32>(pkg, "NPROVIDERS").max(0) as usize,
+                        qformvr: store.data_of(pkg, "QFORMVR") as *mut f64,
+                        qtomvr: store.data_of(pkg, "QTOMVR") as *const f64,
+                        simtomvr: store.data_of(pkg, "SIMTOMVR") as *mut f64,
+                    });
                 }
             });
             if cf.kind == CF_WEL {
@@ -760,7 +859,15 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
                 }
             } else if s.code == BND_FC {
                 if let Some(b) = h.bnd_fc.get(pkg)
-                    && run_fc_stage(b, ia, idxglo, rhs, amat)
+                    && run_bnd_fc(
+                        b,
+                        h.bnd_cf.get(pkg),
+                        h.bnd_mover.get(pkg).and_then(|m| m.as_ref()),
+                        ia,
+                        idxglo,
+                        rhs,
+                        amat,
+                    )
                 {
                     return None;
                 }
@@ -909,8 +1016,9 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     }
                 }
                 BND_CQ => {
+                    let mover = h.bnd_mover.get(pkg).and_then(|m| m.as_ref());
                     if let (Some(b), Some(&simvals)) = (h.bnd_cf.get(pkg), h.bnd_simvals.get(pkg))
-                        && run_bnd_cq(b, simvals, ia, hnew, flowja)
+                        && run_bnd_cq(b, simvals, mover, ia, hnew, flowja)
                     {
                         return None;
                     }
@@ -969,8 +1077,14 @@ pub unsafe extern "C" fn gwf_rs_bd_next(
                         h.bnd_cf.get(pkg),
                         h.bnd_simvals.get(pkg),
                         h.bnd_names.get(pkg),
-                    ) && run_bnd_bd(b, simvals, text, name, budget)
-                    {
+                    ) && run_bnd_bd(
+                        b,
+                        simvals,
+                        h.bnd_mover.get(pkg).and_then(|m| m.as_ref()),
+                        text,
+                        name,
+                        budget,
+                    ) {
                         return None;
                     }
                 }

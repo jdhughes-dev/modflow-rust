@@ -53,6 +53,27 @@ fn factor(b: &Boundaries, d: &Drains, i: usize, n: usize) -> (f64, f64) {
     (fact, drnbot)
 }
 
+/// Add the discharge of each drain whose conductance applies at the head
+/// of its cell, from its assembled terms, to the flows available for the
+/// mover `qformvr` (drn_fc).
+pub fn accumulate_qformvr(
+    b: &Boundaries,
+    d: &Drains,
+    hcof: &[f64],
+    rhs: &[f64],
+    qformvr: &mut [f64],
+) {
+    for i in 0..b.nbound() {
+        let Some(n) = b.node(i) else {
+            continue;
+        };
+        let (fact, _) = factor(b, d, i, n);
+        if fact > DZERO {
+            qformvr[i] += rhs[i] - hcof[i] * b.xnew[n];
+        }
+    }
+}
+
 /// Diagonal and right-hand side terms of each drain (drn_cf).
 pub fn cf(b: &Boundaries, d: &Drains, hcof: &mut [f64], rhs: &mut [f64]) {
     for i in 0..b.nbound() {

@@ -374,8 +374,8 @@ of DRN and of WEL without a flow reduction provider, the MAW matrix
 operations, the terms SFR and UZF copy after their solve, and the terms of
 the
 boundary packages (`bnd_fc`; EVT and RCH, which leave out wet lake cells;
-and DRN, RIV, WEL, and GHB without the mover, which is still fed from the
-Fortran loop) are added this way. So are the transport terms that the
+and DRN, RIV, WEL, and GHB, which with the mover also offer their
+discharge to it) are added this way. So are the transport terms that the
 Rust kernels return as positions and values (ADV, FMI, MST, DSP and CND
 without XT3D, IST, EST, and the expanded APT terms) and the GWT SRC and
 GWE ESL terms without the mover; SSM and the non-expanded APT terms are
@@ -398,7 +398,9 @@ and CSUB's (`csub_stage_args`: the stress update and the coarse-grained
 and interbed terms), after which the Fortran checks the errors the terms
 stored (`CSUB_CHECK`), and the boundary packages whose fc only copies
 their terms into the solution (`bnd_fc_args`: RCH and EVT, and GHB, RIV,
-DRN, and WEL without the mover). The calculate-coefficients stages run
+DRN, and WEL, which with the mover first clear and then add to the
+water they offer it: the discharge of GHB and RIV boundaries, of drains
+whose conductance applies at the head, and positive WEL terms). The calculate-coefficients stages run
 the same way (`gwf_rs_cf_next`): Rust runs NPF's wetting, drying, and
 saturation (`npf_cf_args`), handing the Fortran an `NPF_CF_MSG` stage to
 write the cell conversions or store an error only when there are any, and
@@ -420,8 +422,8 @@ the same way (`gwf_rs_cq_next`, for `gwf_cq`): Rust zeroes the flows,
 adds NPF's flows without XT3D or an extension formulation and STO's
 change in storage without an extension formulation, and, for the GHB,
 RIV, DRN, WEL, RCH, and EVT packages it runs the cf stage of, calculates
-their terms again for the final heads and adds their flows, unless the
-package sends water to the mover. Rust also adds BUY's buoyancy flows,
+their terms again for the final heads and adds their flows, less, with
+the mover, what each boundary sent to it (`bnd_cq_simtomvr`). Rust also adds BUY's buoyancy flows,
 HFB's barrier flows without XT3D, and GNC's corrections within one
 model; CSUB and the other boundary packages calculate their flows in the
 Fortran. The budget
@@ -429,8 +431,8 @@ stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`, which passes
 the model's Rust budget): Rust adds the flows of each row to its diagonal
 (`csr_diagsum`), resets the budget, and adds STO's terms without an
 extension formulation and the terms of the GHB, RIV, DRN, WEL, RCH, and
-EVT packages whose flows it calculates; the Fortran adds the CSUB,
-mover, and other boundary package terms, and any term whose name does
+EVT packages whose flows it calculates, with their `-TO-MVR` terms; the
+Fortran adds the CSUB, mover, and other boundary package terms, and any term whose name does
 not match the budget's, which it reports, and calculates the NPF
 specific discharge when it is asked for. The output stages run the same way
 (`gwf_rs_ot_next`, for `gwf_ot`): Rust orders the observations, the saved
