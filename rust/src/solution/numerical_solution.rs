@@ -13,7 +13,7 @@
 pub mod ffi;
 pub mod stages;
 
-use crate::utilities::constants::{DEM20, DEM30, DHALF, DONE, DPREC, DTHREE, DZERO};
+use crate::utilities::constants::{DEM15, DEM20, DEM30, DHALF, DONE, DPREC, DSAME, DTHREE, DZERO};
 
 /// Under-relaxation methods (NONLINEAR_METHOD / nonmeth).
 pub const UR_SIMPLE: i32 = 1;
@@ -479,4 +479,180 @@ mod tests {
         dvunscale(dscale, &mut x, &mut b);
         assert_eq!((x, b), ([8.0], [2.0]));
     }
+}
+
+/// Pseudo-transient continuation settings and the state kept between
+/// outer iterations (the PTC options and ptcdel and l2norm0 of a
+/// NumericalSolutionType).
+pub struct Ptc<'a> {
+    /// -1 not in the first stress period, 0 never, 1 always (iallowptc)
+    pub iallowptc: i32,
+    /// 0 for the pseudo-time step from the storage, else from the norms
+    pub iptcopt: i32,
+    /// initial pseudo-time step, used when positive
+    pub ptcdel0: f64,
+    /// exponent of the change of the pseudo-time step
+    pub ptcexp: f64,
+    pub ptcdel: &'a mut f64,
+    pub l2norm0: &'a mut f64,
+}
+
+/// A line of the PTC output file: the header goes before the values on
+/// the first outer iteration.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PtcLine {
+    pub header: bool,
+    pub ptcdel: f64,
+    pub l2norm0: f64,
+    pub l2norm: f64,
+    pub bnorm: f64,
+    pub ptcval: f64,
+}
+
+// PTC is not used in the first stress period (PTC_FIRST_OFF)
+const PTC_FIRST_OFF: i32 = -1;
+
+/// The residual norm of the system (sln_l2norm): the 2-norm of A x - b
+/// over the active rows, summed in row order.
+pub fn l2norm(ia: &[i32], ja: &[i32], amat: &[f64], x: &[f64], rhs: &[f64], active: &[i32]) -> f64 {
+    let mut n2 = DZERO;
+    for irow in 0..rhs.len() {
+        let mut y = DZERO;
+        for ipos in ia[irow] as usize - 1..ia[irow + 1] as usize - 1 {
+            y += amat[ipos] * x[ja[ipos] as usize - 1];
+        }
+        let r = if active[irow] < 1 {
+            DZERO
+        } else {
+            -rhs[irow] + y
+        };
+        n2 += r * r;
+    }
+    n2.sqrt()
+}
+
+/// Prepare the system for the linear solve (sln_ls before the solver):
+/// save `x` in `xtemp`; give an active row with a near-zero diagonal a
+/// diagonal of -1, and an inactive or constant row the identity with its
+/// value on the right-hand side; for a symmetric matrix, move the
+/// constant columns of active rows to the right-hand side; and add the
+/// pseudo-transient continuation terms when `iptc` asks for them and the
+/// residual has changed, which clears `iptc` when it has not. Returns the
+/// PTC output line, when the terms were added.
+#[allow(clippy::too_many_arguments)]
+pub fn prepare_system(
+    ia: &[i32],
+    ja: &[i32],
+    amat: &mut [f64],
+    rhs: &mut [f64],
+    x: &[f64],
+    xtemp: &mut [f64],
+    active: &[i32],
+    symmetric: bool,
+    ptc: &mut Ptc,
+    iptc: &mut i32,
+    ptcf: f64,
+    kiter: i32,
+    kstp: i32,
+    kper: i32,
+) -> Option<PtcLine> {
+    let neq = rhs.len();
+    for ieq in 0..neq {
+        xtemp[ieq] = x[ieq];
+        let idiag = ia[ieq] as usize - 1;
+        if active[ieq] > 0 {
+            let diagval = -DONE;
+            if amat[idiag].abs() < DEM15 {
+                amat[idiag] = diagval;
+                rhs[ieq] += diagval * x[ieq];
+            }
+        } else {
+            amat[idiag] = DONE;
+            for v in &mut amat[idiag + 1..ia[ieq + 1] as usize - 1] {
+                *v = DZERO;
+            }
+            rhs[ieq] = x[ieq];
+        }
+    }
+    if symmetric {
+        for ieq in 0..neq {
+            if active[ieq] <= 0 {
+                continue;
+            }
+            for ipos in ia[ieq] as usize - 1..ia[ieq + 1] as usize - 1 {
+                let jcol = ja[ipos] as usize - 1;
+                if jcol == ieq {
+                    continue;
+                }
+                if active[jcol] < 0 {
+                    rhs[ieq] -= amat[ipos] * x[jcol];
+                    amat[ipos] = DZERO;
+                }
+            }
+        }
+    }
+    let iallowptc = if ptc.iallowptc == PTC_FIRST_OFF {
+        i32::from(kper > 1)
+    } else {
+        ptc.iallowptc
+    };
+    let mut l2 = DZERO;
+    if *iptc * iallowptc != 0 {
+        l2 = l2norm(ia, ja, amat, x, rhs, active);
+        // no terms when the residual has not grown since the last step or
+        // changed since the last iteration
+        if kiter == 1 {
+            if (kper > 1 || kstp > 1) && l2 <= *ptc.l2norm0 {
+                *iptc = 0;
+            }
+        } else if crate::utilities::math_util::is_close(l2, *ptc.l2norm0, DSAME, DZERO) {
+            *iptc = 0;
+        }
+    }
+    if *iptc * iallowptc == 0 {
+        return None;
+    }
+    if kiter == 1 {
+        if ptc.ptcdel0 > DZERO {
+            *ptc.ptcdel = ptc.ptcdel0;
+        } else if ptc.iptcopt == 0 {
+            // ptcf is the reciprocal of the pseudo-time step
+            *ptc.ptcdel = DONE / ptcf;
+        } else {
+            let mut bnorm = DZERO;
+            for ieq in 0..neq {
+                if active[ieq] > 0 {
+                    bnorm += rhs[ieq] * rhs[ieq];
+                }
+            }
+            *ptc.ptcdel = bnorm.sqrt() / l2;
+        }
+    } else if l2 > DZERO {
+        *ptc.ptcdel *= (*ptc.l2norm0 / l2).powf(ptc.ptcexp);
+    } else {
+        *ptc.ptcdel = DZERO;
+    }
+    let ptcval = if *ptc.ptcdel > DZERO {
+        DONE / *ptc.ptcdel
+    } else {
+        DONE
+    };
+    let mut bnorm = DZERO;
+    for ieq in 0..neq {
+        if active[ieq] > 0 {
+            bnorm += rhs[ieq] * rhs[ieq];
+            amat[ia[ieq] as usize - 1] += -ptcval;
+            rhs[ieq] -= ptcval * x[ieq];
+        }
+    }
+    let line = PtcLine {
+        header: kiter == 1,
+        ptcdel: *ptc.ptcdel,
+        l2norm0: *ptc.l2norm0,
+        l2norm: l2,
+        bnorm: bnorm.sqrt(),
+        ptcval,
+    };
+    *ptc.l2norm0 = l2;
+    Some(line)
 }

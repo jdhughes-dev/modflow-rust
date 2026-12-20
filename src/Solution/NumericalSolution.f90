@@ -90,6 +90,28 @@ module NumericalSolutionModule
     type(c_ptr) :: deold
   end type UnderRelaxArgsType
 
+  !> The system and pseudo-transient continuation of a solution, passed to
+  !! Rust to prepare the linear solve (prepare_system in
+  !! rust/src/solution/numerical_solution.rs)
+  type, bind(C) :: SystemArgsType
+    integer(c_int) :: neq
+    integer(c_int) :: nja
+    integer(c_int) :: symmetric
+    type(c_ptr) :: ia
+    type(c_ptr) :: ja
+    type(c_ptr) :: amat
+    type(c_ptr) :: rhs
+    type(c_ptr) :: x
+    type(c_ptr) :: xtemp
+    type(c_ptr) :: active
+    integer(c_int) :: iallowptc
+    integer(c_int) :: iptcopt
+    real(c_double) :: ptcdel0
+    real(c_double) :: ptcexp
+    type(c_ptr) :: ptcdel
+    type(c_ptr) :: l2norm0
+  end type SystemArgsType
+
   !> Backtracking of one outer iteration, decided in Rust
   !! (Backtracking in rust/src/solution/numerical_solution.rs)
   type, bind(C) :: BacktrackingType
@@ -301,6 +323,16 @@ module NumericalSolutionModule
       integer(c_int), intent(inout) :: next
       integer(c_int) :: code
     end function sln_rs_finalize_stage
+    function sln_rs_prepare_system(a, iptc, ptcf, kiter, kstp, kper, line) &
+      result(code) bind(C, name='sln_rs_prepare_system')
+      import :: SystemArgsType, c_int, c_double
+      type(SystemArgsType), intent(in) :: a
+      integer(c_int), intent(inout) :: iptc
+      real(c_double), value :: ptcf
+      integer(c_int), value :: kiter, kstp, kper
+      real(c_double), dimension(5), intent(inout) :: line
+      integer(c_int) :: code
+    end function sln_rs_prepare_system
   end interface
 
   type, extends(BaseSolutionType) :: NumericalSolutionType
@@ -2435,6 +2467,11 @@ contains
     character(len=*), parameter :: fmtfname = "('mf6mat_', i0, '_', i0, &
       &'_', i0, '_', i0, '.txt')"
     !
+    ! -- prepare the system in Rust when it is a local sparse matrix
+    if (prepare_system_rs(this, kiter, kstp, kper, iptc, ptcf)) then
+      call sln_solve_linear(this, kiter, kstp, in_iter)
+      return
+    end if
     ! -- take care of loose ends for all nodes before call to solver
     do ieq = 1, this%neq
       !
@@ -2603,7 +2640,16 @@ contains
     end if
     !-------------------------------------------------------
     !
-    ! -- call appropriate linear solver
+    call sln_solve_linear(this, kiter, kstp, in_iter)
+  end subroutine sln_ls
+
+  !> @brief Call the linear solver of the solution
+  !<
+  subroutine sln_solve_linear(this, kiter, kstp, in_iter)
+    class(NumericalSolutionType), intent(inout) :: this !< NumericalSolutionType instance
+    integer(I4B), intent(in) :: kiter !< outer iteration number
+    integer(I4B), intent(in) :: kstp !< time step number
+    integer(I4B), intent(inout) :: in_iter !< inner iterations of the solve
     !
     ! -- ims linear solver - linmeth option 1
     if (this%linsolver == IMS_SOLVER) then
@@ -2617,7 +2663,75 @@ contains
       in_iter = this%linear_solver%iteration_number
       this%icnvg = this%linear_solver%is_converged
     end if
-  end subroutine sln_ls
+  end subroutine sln_solve_linear
+
+  !> @brief Prepare the system for the linear solve in Rust
+  !!
+  !! Adjusts small diagonals and inactive and constant rows, moves the
+  !! constant columns of a symmetric matrix to the right-hand side, and
+  !! adds the pseudo-transient continuation terms, writing the PTC file.
+  !! False, with nothing done, when the system is not a local sparse
+  !! matrix.
+  !<
+  function prepare_system_rs(this, kiter, kstp, kper, iptc, ptcf) &
+    result(done)
+    use SparseMatrixModule, only: SparseMatrixType
+    class(NumericalSolutionType), intent(inout) :: this !< NumericalSolutionType instance
+    integer(I4B), intent(in) :: kiter !< outer iteration number
+    integer(I4B), intent(in) :: kstp !< time step number
+    integer(I4B), intent(in) :: kper !< stress period number
+    integer(I4B), intent(inout) :: iptc !< 1 to add the PTC terms
+    real(DP), intent(in) :: ptcf !< reciprocal of the pseudo-time step
+    logical(LGP) :: done
+    type(SystemArgsType) :: a
+    integer(I4B), dimension(:), pointer, contiguous :: ia, ja
+    real(DP), dimension(:), pointer, contiguous :: amat
+    real(DP), dimension(5) :: line
+    integer(I4B) :: code
+    !
+    done = .false.
+    if (this%matrix_offset /= 0 .or. this%neq < 1) return
+    select type (m => this%system_matrix)
+    type is (SparseMatrixType)
+      call m%get_aij(ia, ja, amat)
+    class default
+      return
+    end select
+    a%neq = this%neq
+    a%nja = size(amat)
+    a%symmetric = 0
+    if (this%isymmetric == 1 .and. simulation_mode == "SEQUENTIAL") then
+      a%symmetric = 1
+    end if
+    a%ia = c_loc(ia)
+    a%ja = c_loc(ja)
+    a%amat = c_loc(amat)
+    a%rhs = c_loc(this%rhs)
+    a%x = c_loc(this%x)
+    a%xtemp = c_loc(this%xtemp)
+    a%active = c_loc(this%active)
+    a%iallowptc = this%iallowptc
+    a%iptcopt = this%iptcopt
+    a%ptcdel0 = this%ptcdel0
+    a%ptcexp = this%ptcexp
+    a%ptcdel = c_loc(this%ptcdel)
+    a%l2norm0 = c_loc(this%l2norm0)
+    line = DZERO
+    code = sln_rs_prepare_system(a, iptc, ptcf, kiter, kstp, kper, line)
+    if (this%iptcout > 0) then
+      if (code == 2) then
+        write (this%iptcout, '(A10,6(1x,A15))') 'OUTER ITER', &
+          '         PTCDEL', '        L2NORM0', '         L2NORM', &
+          '        RHSNORM', '       1/PTCDEL', ' RHSNORM/L2NORM'
+      end if
+      if (code > 0) then
+        write (this%iptcout, '(i10,5(1x,e15.7),1(1x,f15.6))') &
+          kiter, line(1), line(2), line(3), line(4), line(5), &
+          line(4) / line(3)
+      end if
+    end if
+    done = .true.
+  end function prepare_system_rs
 
   !
   !> @brief Source IMS options

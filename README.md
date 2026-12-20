@@ -155,8 +155,9 @@ against `bin/`.
    and BiCGSTAB solves, the ILU0, MILU0, ILUT, and MILUT preconditioners and
    their structure, the scaling and reordering of the system, and the
    initial residual, the nonlinear iteration kernels, and the decisions of
-   the outer iteration and the order of its stages (see below). The outer
-   iteration still calls the models from Fortran.
+   the outer iteration and the order of its stages (see below), and the
+   preparation of the system for the linear solve. The outer iteration
+   still calls the models from Fortran.
 6. Simulation driver, timing, and the run loop; Fortran is then only BMI glue.
    Done: the time discretization and adaptive time stepping, the tables
    of the list file and CSV output, the summary of flows of the advanced
@@ -972,9 +973,16 @@ also decides the outer iteration: when to backtrack and when to stop (why,
 and how many times, for the outer iteration table), whether the largest
 change, a package change, or the change after Newton under-relaxation
 closes the iteration, and which change the outer iteration CSV file
-reports. The Fortran rebuilds the system, computes residual norms (with
-the matrix and vector classes PETSc also implements), calls the models and
-exchanges, and writes the tables; the parallel solution's reductions stay
+reports. Before the linear solve, Rust prepares a local sparse system
+(`prepare_system`): it saves the dependent variable, gives an active row
+with a near-zero diagonal a diagonal of -1 and an inactive or constant row
+the identity, moves the constant columns of a symmetric matrix to the
+right-hand side, and adds the pseudo-transient continuation terms with
+their residual norm, while the Fortran writes the PTC file; a distributed
+system keeps the Fortran preparation. The Fortran rebuilds the system,
+computes the other residual norms (with the matrix and vector classes
+PETSc also implements), calls the models and exchanges, and writes the
+tables; the parallel solution's reductions stay
 in its overrides of the convergence routines.
 
 Timing: `rust/src/timing/tdis.rs` advances the period and step counters,

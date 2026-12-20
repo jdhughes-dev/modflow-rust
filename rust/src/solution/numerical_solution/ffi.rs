@@ -294,3 +294,83 @@ pub unsafe extern "C" fn sln_rs_finalize_stage(
 ) -> i32 {
     unsafe { take(&stages::finalize_stages(&*s, icnvg), next) }
 }
+
+/// The system of a solution and its pseudo-transient continuation
+/// settings and state, as the Fortran passes them to prepare the linear
+/// solve. `ia` holds `neq` + 1 values and `ja` and `amat` hold `nja`.
+#[repr(C)]
+pub struct SystemArgs {
+    neq: i32,
+    nja: i32,
+    symmetric: i32,
+    ia: *const i32,
+    ja: *const i32,
+    amat: *mut f64,
+    rhs: *mut f64,
+    x: *const f64,
+    xtemp: *mut f64,
+    active: *const i32,
+    iallowptc: i32,
+    iptcopt: i32,
+    ptcdel0: f64,
+    ptcexp: f64,
+    ptcdel: *mut f64,
+    l2norm0: *mut f64,
+}
+
+/// Prepare the system for the linear solve (see `prepare_system`). Returns
+/// 0 when no PTC terms were added, 1 when they were, and 2 when the PTC
+/// file also gets its header; `line` then holds the pseudo-time step, the
+/// last and current residual norms, the right-hand side norm, and the
+/// reciprocal of the pseudo-time step.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn sln_rs_prepare_system(
+    a: &SystemArgs,
+    iptc: &mut i32,
+    ptcf: f64,
+    kiter: i32,
+    kstp: i32,
+    kper: i32,
+    line: *mut f64,
+) -> i32 {
+    let neq = a.neq.max(0) as usize;
+    let nja = a.nja.max(0) as usize;
+    if neq == 0 {
+        return 0;
+    }
+    unsafe {
+        let mut ptc = super::Ptc {
+            iallowptc: a.iallowptc,
+            iptcopt: a.iptcopt,
+            ptcdel0: a.ptcdel0,
+            ptcexp: a.ptcexp,
+            ptcdel: &mut *a.ptcdel,
+            l2norm0: &mut *a.l2norm0,
+        };
+        let found = super::prepare_system(
+            from_raw_parts(a.ia, neq + 1),
+            from_raw_parts(a.ja, nja),
+            from_raw_parts_mut(a.amat, nja),
+            from_raw_parts_mut(a.rhs, neq),
+            from_raw_parts(a.x, neq),
+            from_raw_parts_mut(a.xtemp, neq),
+            from_raw_parts(a.active, neq),
+            a.symmetric != 0,
+            &mut ptc,
+            iptc,
+            ptcf,
+            kiter,
+            kstp,
+            kper,
+        );
+        match found {
+            None => 0,
+            Some(l) => {
+                let out = from_raw_parts_mut(line, 5);
+                out.copy_from_slice(&[l.ptcdel, l.l2norm0, l.l2norm, l.bnorm, l.ptcval]);
+                if l.header { 2 } else { 1 }
+            }
+        }
+    }
+}
