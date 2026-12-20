@@ -54,6 +54,10 @@ use crate::model::ground_water_flow::gwf_npf::ffi::{
 };
 use crate::model::ground_water_flow::gwf_rch::ffi::gwf_rch_cf;
 use crate::model::ground_water_flow::gwf_riv::ffi::gwf_riv_cf;
+use crate::model::ground_water_flow::gwf_sfr::ffi::{
+    SfrArgs, SfrStageArrays, run_cf_stage as run_sfr_cf, run_cq_terms as run_sfr_cq_terms,
+    run_fc_solve as run_sfr_fc_solve, run_fn_stage as run_sfr_fn,
+};
 use crate::model::ground_water_flow::gwf_sto::ffi::{
     StoObjectArgs, StoStageArgs, run_bd_stage as run_sto_bd, run_cq_stage as run_sto_cq,
     run_stage as run_sto, stage_args_from_store as sto_from_store,
@@ -89,6 +93,7 @@ const CF_EVT: i32 = 6;
 const CF_CHD: i32 = 7;
 const CF_MAW: i32 = 8;
 const CF_LAK: i32 = 9;
+const CF_SFR: i32 = 10;
 
 /// The arguments of a boundary package's calculate-coefficients stage run
 /// from Rust: the package kind (`CF_FORTRAN` when the Fortran runs the
@@ -116,6 +121,7 @@ pub struct BndCfArgs {
     evt: *const EvtArgs,
     maw: *const MawArgs,
     lak: *const LakArgs,
+    sfr: *const SfrArgs,
 }
 
 /// Run a boundary package's calculate-coefficients stage; false when the
@@ -441,6 +447,9 @@ pub struct GwfModel {
     /// that Rust runs
     lak: Vec<(usize, LakArgs)>,
     lak_arrays: Vec<Option<LakStageArrays>>,
+    /// the SFR arguments and arrays, as for LAK
+    sfr: Vec<(usize, SfrArgs)>,
+    sfr_arrays: Vec<Option<SfrStageArrays>>,
     /// the budget text and the name of each boundary package
     bnd_names: Vec<(String, String)>,
     buy_bnd: Vec<BuyBndCfArgs>,
@@ -746,6 +755,8 @@ pub unsafe extern "C" fn gwf_rs_create(
         maw_mover: Vec::new(),
         lak: Vec::new(),
         lak_arrays: Vec::new(),
+        sfr: Vec::new(),
+        sfr_arrays: Vec::new(),
         bnd_mover: Vec::new(),
         bnd_names: Vec::new(),
         buy_bnd: Vec::new(),
@@ -796,6 +807,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.maw_mover = (0..nbnd).map(|_| None).collect();
         h.lak.clear();
         h.lak_arrays = (0..nbnd).map(|_| None).collect();
+        h.sfr.clear();
+        h.sfr_arrays = (0..nbnd).map(|_| None).collect();
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         h.bnd_names = bnd_paths(a.bnd_text, a.lentext, nbnd);
         h.mvr = a.mvr;
@@ -824,6 +837,27 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
                         chterm: ptr("CHTERM") as *mut f64,
                         qsto: ptr("QSTO") as *mut f64,
                         qleak: ptr("QLEAK") as *mut f64,
+                        nproviders: if mover {
+                            store.scalar::<i32>(pkg, "NPROVIDERS").max(0) as usize
+                        } else {
+                            0
+                        },
+                    });
+                } else if cf.kind == CF_SFR {
+                    let mover = store.scalar::<i32>(pkg, "IMOVER") != 0;
+                    let mut ptr = |name: &str| store.data_of(pkg, name);
+                    h.sfr_arrays[i] = Some(SfrStageArrays {
+                        igwftopnode: ptr("IGWFTOPNODE") as *const i32,
+                        igwfnode: ptr("IGWFNODE") as *mut i32,
+                        nodelist: ptr("NODELIST") as *mut i32,
+                        isfrorder: ptr("ISFRORDER") as *const i32,
+                        stage0: ptr("STAGE0") as *mut f64,
+                        usflow0: ptr("USFLOW0") as *mut f64,
+                        xsaus: ptr("XSAUS") as *mut f64,
+                        xsads: ptr("XSADS") as *mut f64,
+                        xsa: ptr("XSA") as *mut f64,
+                        qextoutflow: ptr("QEXTOUTFLOW") as *mut f64,
+                        qoutflow: ptr("QOUTFLOW") as *mut f64,
                         nproviders: if mover {
                             store.scalar::<i32>(pkg, "NPROVIDERS").max(0) as usize
                         } else {
@@ -861,6 +895,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
                 h.maw.push((i, std::ptr::read(cf.maw)));
             } else if cf.kind == CF_LAK {
                 h.lak.push((i, std::ptr::read(cf.lak)));
+            } else if cf.kind == CF_SFR {
+                h.sfr.push((i, std::ptr::read(cf.sfr)));
             } else if cf.kind == CF_EVT {
                 let e = with_store(|store| evt_from_store(store, model, pkg, input, &*cf.evt));
                 h.evt.push((i, e));
@@ -878,6 +914,9 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         }
         for (i, l) in &h.lak {
             h.bnd_cf[*i].lak = l;
+        }
+        for (i, f) in &h.sfr {
+            h.bnd_cf[*i].sfr = f;
         }
         h.buy_bnd = copy_all(a.buy_bnd, nbnd);
         h.npf_cf = copy_one(a.npf_cf);
@@ -935,6 +974,12 @@ pub unsafe extern "C" fn gwf_rs_cf_next(
                 };
             }
             if s.code == BND_CF
+                && let Some((_, arrays, b, _)) = sfr_stage(h, s.ip as usize - 1)
+            {
+                run_sfr_cf(b.args.nbound.max(0) as usize, arrays, &b.grid, ibound_of(b));
+                return None;
+            }
+            if s.code == BND_CF
                 && let Some((l, arrays, b)) = lak_stage(h, s.ip as usize - 1)
             {
                 run_lak_cf(l, arrays, &b.grid);
@@ -974,6 +1019,25 @@ unsafe fn lak_stage(h: &GwfModel, pkg: usize) -> Option<(&LakArgs, &LakStageArra
     }
     let arrays = h.lak_arrays.get(pkg)?.as_ref()?;
     Some((unsafe { &*b.lak }, arrays, b))
+}
+
+/// The model's `ibound`, as a boundary package's arguments point to it.
+unsafe fn ibound_of(b: &BndCfArgs) -> &[i32] {
+    unsafe { values(b.args.ibound, b.args.nodes.max(0) as usize) }
+}
+
+/// The arguments, arrays, and cf and fc arguments of boundary package
+/// `pkg` (0-based) when it is an SFR package whose stages Rust runs.
+unsafe fn sfr_stage(
+    h: &GwfModel,
+    pkg: usize,
+) -> Option<(&SfrArgs, &SfrStageArrays, &BndCfArgs, &BndFcArgs)> {
+    let b = h.bnd_cf.get(pkg)?;
+    if b.kind != CF_SFR {
+        return None;
+    }
+    let arrays = h.sfr_arrays.get(pkg)?.as_ref()?;
+    Some((unsafe { &*b.sfr }, arrays, b, h.bnd_fc.get(pkg)?))
 }
 
 /// Write a stage's code and package number; 1, or 0 when there is none.
@@ -1033,6 +1097,21 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
             let pkg = (s.ip as usize).wrapping_sub(1);
+            if (s.code == BND_FC || s.code == BND_FN)
+                && let Some((f, arrays, b, fc)) = sfr_stage(h, pkg)
+            {
+                let rhs = &mut rhs_all[..n];
+                let nb = b.args.nbound.max(0) as usize;
+                let hcof = values_mut(b.hcof, nb);
+                let brhs = values_mut(b.rhs, nb);
+                if s.code == BND_FC {
+                    run_sfr_fc_solve(f, arrays, nb, hnew, hcof, brhs);
+                    run_fc_stage(fc, ia, idxglo, rhs, amat);
+                } else {
+                    run_sfr_fn(f, arrays, nb, hnew, hcof, brhs, ia, idxglo, rhs, amat);
+                }
+                return None;
+            }
             if (s.code == BND_FC || s.code == BND_FN)
                 && let Some((l, arrays, _)) = lak_stage(h, pkg)
             {
@@ -1255,6 +1334,10 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     }
                 }
                 BND_CF => {
+                    if let Some((_, arrays, b, _)) = sfr_stage(h, pkg) {
+                        run_sfr_cf(b.args.nbound.max(0) as usize, arrays, &b.grid, ibound_of(b));
+                        return None;
+                    }
                     if let Some((l, arrays, b)) = lak_stage(h, pkg) {
                         run_lak_cf(l, arrays, &b.grid);
                         return None;
@@ -1269,6 +1352,17 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     if let Some(b) = h.buy_bnd.get(pkg) {
                         run_buy_bnd_cf(b, hnew.as_ptr());
                         return None;
+                    }
+                }
+                BND_CQ if sfr_stage(h, pkg).is_some() => {
+                    let (f, arrays, b, _) = sfr_stage(h, pkg).unwrap();
+                    let simvals = h.bnd_simvals[pkg];
+                    if run_bnd_cq(b, simvals, None, ia, hnew, flowja) {
+                        run_sfr_cq_terms(f, arrays);
+                        return Some(Stage {
+                            code: BND_BUDOBJ,
+                            ip: s.ip,
+                        });
                     }
                 }
                 BND_CQ if lak_stage(h, pkg).is_some() => {

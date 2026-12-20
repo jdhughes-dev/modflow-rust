@@ -436,7 +436,11 @@ MAW's budget object (`BND_BUDOBJ`); it runs LAK's stages the same way
 without the IMPLICIT option (`lak_cf_args`: the highest active cells and
 wet-lake marks, the substitution solve and its terms, the
 Newton-Raphson terms from a perturbed head, and the constant-stage,
-storage, and leakage terms); and the other boundary packages
+storage, and leakage terms); it runs SFR's stages the same way
+(`sfr_cf_args`: the highest active cells, the Picard solve of the reaches
+in order and their terms, the Newton-Raphson terms from a perturbed head,
+and the wetted areas and external and outflow terms); and the other
+boundary packages
 calculate their flows in the Fortran. The budget
 stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`, which passes
 the model's Rust budget): Rust adds the flows of each row to its diagonal
@@ -444,7 +448,7 @@ the model's Rust budget): Rust adds the flows of each row to its diagonal
 extension formulation, CSUB's storage and water compressibility terms,
 and the terms of the GHB, RIV, DRN, WEL, RCH, and
 EVT packages whose flows it calculates, with their `-TO-MVR` terms, MAW's
-and LAK's flows to the model, and
+LAK's, and SFR's flows to the model, and
 CHD's flows, which it calculates in this stage from the flows of each
 constant-head cell's connections, once the exchanges have added theirs
 (`calc_chd_rate`); the

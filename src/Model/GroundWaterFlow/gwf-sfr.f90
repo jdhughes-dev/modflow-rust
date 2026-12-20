@@ -22,7 +22,7 @@ module SfrModule
                              TABLEFT, TABCENTER, TABRIGHT, &
                              MNORMAL
   use CharacterStringModule, only: CharacterStringType
-  use BndModule, only: BndType
+  use BndModule, only: BndType, BndCfArgsType, BND_CF_SFR
   use BndExtModule, only: BndExtType
   use MemoryManagerExtModule, only: memorystore_release
 
@@ -81,7 +81,29 @@ module SfrModule
     procedure :: destroy => sfr_input_destroy
   end type SfrInputType
 
+  !> @brief The scalars and arrays of an SfrType passed to Rust
+  !<
+  type, bind(C) :: SfrArgsType
+    integer(c_int) :: nodes, maxbound, nconn, ncross, ndiv
+    integer(c_int) :: imover, ivsc, idense, gwfiss, istorage
+    integer(c_int) :: maxsfrit, maxsfrpicard
+    real(c_double) :: ats_courant, unitconv, deps, dmaxchg, storage_weight
+    real(c_double) :: delt
+    type(c_ptr) :: ibound, iboundpak, igwfnode, ia, ja, idir, idiv, qconn
+    type(c_ptr) :: length, strtop, bthick, hk, slope, rough, ustrf, ftotnd
+    type(c_ptr) :: rain, evap, inflow, runoff, sstage
+    type(c_ptr) :: ncrosspts, iacross, station, xsheight, xsrough
+    type(c_ptr) :: iadiv, divcprior, divflow, divq
+    type(c_ptr) :: usflow, dsflow, dsflowold, usinflow, usinflowold
+    type(c_ptr) :: xsausold, xsadsold, xsaold, ikinup
+    type(c_ptr) :: itvd_upstream, crmin, crmax, crsum, crcnt
+    type(c_ptr) :: depth, stage, stageold, gwflow, simevap, simrunoff
+    type(c_ptr) :: storage, denseterms, viscratios
+    type(c_ptr) :: qfrommvr, qformvr, qtomvr
+  end type SfrArgsType
+
   type, extends(BndExtType) :: SfrType
+    type(SfrArgsType) :: rsargs !< arguments of the stages run from Rust
     ! -- scalars
     ! -- for budgets
     ! -- characters
@@ -276,6 +298,8 @@ module SfrModule
     ! -- budget
     procedure, private :: sfr_setup_budobj
     procedure, private :: sfr_fill_budobj
+    procedure :: bnd_fill_budobj => sfr_fill_budobj
+    procedure :: bnd_cf_args => sfr_cf_args
     ! -- table
     procedure, private :: sfr_setup_tableobj
     ! -- density
@@ -284,27 +308,6 @@ module SfrModule
     procedure :: sfr_activate_viscosity
     procedure, private :: sfr_args
   end type SfrType
-
-  !> @brief The scalars and arrays of an SfrType passed to Rust
-  !<
-  type, bind(C) :: SfrArgsType
-    integer(c_int) :: nodes, maxbound, nconn, ncross, ndiv
-    integer(c_int) :: imover, ivsc, idense, gwfiss, istorage
-    integer(c_int) :: maxsfrit, maxsfrpicard
-    real(c_double) :: ats_courant, unitconv, deps, dmaxchg, storage_weight
-    real(c_double) :: delt
-    type(c_ptr) :: ibound, iboundpak, igwfnode, ia, ja, idir, idiv, qconn
-    type(c_ptr) :: length, strtop, bthick, hk, slope, rough, ustrf, ftotnd
-    type(c_ptr) :: rain, evap, inflow, runoff, sstage
-    type(c_ptr) :: ncrosspts, iacross, station, xsheight, xsrough
-    type(c_ptr) :: iadiv, divcprior, divflow, divq
-    type(c_ptr) :: usflow, dsflow, dsflowold, usinflow, usinflowold
-    type(c_ptr) :: xsausold, xsadsold, xsaold, ikinup
-    type(c_ptr) :: itvd_upstream, crmin, crmax, crsum, crcnt
-    type(c_ptr) :: depth, stage, stageold, gwflow, simevap, simrunoff
-    type(c_ptr) :: storage, denseterms, viscratios
-    type(c_ptr) :: qfrommvr, qformvr, qtomvr
-  end type SfrArgsType
 
   interface
     subroutine sfr_rs_solve(a, n, h, update, hcof, rhs) &
@@ -5283,6 +5286,22 @@ contains
     nullify (this%auxname)
     nullify (this%auxval)
   end subroutine sfr_input_destroy
+
+  !> @brief Arguments of the stages run from Rust
+  !!
+  !! Rust runs the cf, fc, Newton-Raphson, flow, and budget stages with
+  !! these arguments; the Fortran fills the budget object after the flow
+  !! stage.
+  !<
+  function sfr_cf_args(this) result(a)
+    class(SfrType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_SFR)
+    if (a%kind /= BND_CF_SFR) return
+    this%rsargs = this%sfr_args()
+    a%sfr = c_loc(this%rsargs)
+  end function sfr_cf_args
 
   !> @brief The scalars and arrays of the package for Rust
   !<
