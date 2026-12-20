@@ -15,9 +15,9 @@
 use super::{
     BND_BD, BND_CF, BND_CQ, BND_FC, BND_FN, BUDGET_FINALIZE, BUDGET_RESET, BUY_CF, BUY_CF_BND,
     BUY_CQ, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ,
-    GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN,
-    STO_BD, STO_CQ, STO_FC, STO_FN, Stage, TIMES_PRINT, bd_stages, cf_stages, cq_stages, fc_stages,
-    next_stage, ot_stages,
+    GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC,
+    NPF_FN, STO_BD, STO_CQ, STO_FC, STO_FN, Stage, TIMES_PRINT, bd_stages, cf_stages, cq_stages,
+    fc_stages, next_stage, ot_stages,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -36,6 +36,7 @@ use crate::model::ground_water_flow::gwf_hfb::ffi::{
     HfbStageArgs, run_cq_stage as run_hfb_cq, run_fc_stage as run_hfb_fc,
     stage_args_from_store as hfb_from_store,
 };
+use crate::model::ground_water_flow::gwf_mvr::GwfMvr;
 use crate::model::ground_water_flow::gwf_npf::ffi::{
     NpfCf, NpfCfArgs, NpfObjectArgs, NpfStageArgs, run_cf_stage as run_npf_cf,
     run_cq_stage as run_npf_cq, run_stage as run_npf, stage_args_from_store as npf_from_store,
@@ -360,6 +361,8 @@ pub struct GwfModel {
     /// package of each, which `bnd_cf` points to
     wel: Vec<(usize, WellArgs)>,
     evt: Vec<(usize, EvtArgs)>,
+    /// the model's own water mover, null without one
+    mvr: *mut GwfMvr,
 }
 
 /// The stage arguments of a GWF model as the Fortran gives them: the
@@ -390,6 +393,8 @@ pub struct GwfModelArgs {
     bnd_path: *const c_char,
     lentext: i32,
     bnd_text: *const c_char,
+    /// the model's own water mover, null without one
+    mvr: *mut GwfMvr,
 }
 
 /// Two strings for each of `n` boundary packages (the memory path and the
@@ -650,6 +655,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         hfb: None,
         wel: Vec::new(),
         evt: Vec::new(),
+        mvr: std::ptr::null_mut(),
     }))
 }
 
@@ -682,6 +688,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.bnd_mover = (0..nbnd).map(|_| None).collect();
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         h.bnd_names = bnd_paths(a.bnd_text, a.lentext, nbnd);
+        h.mvr = a.mvr;
         for (i, (pkg, input)) in paths.iter().enumerate() {
             let (Some(cf), Some(fc)) = (h.bnd_cf.get_mut(i), h.bnd_fc.get_mut(i)) else {
                 continue;
@@ -883,6 +890,11 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
                         amat.as_mut_ptr(),
                     )
                 {
+                    return None;
+                }
+            } else if s.code == MVR_FC {
+                if !h.mvr.is_null() {
+                    (*h.mvr).fc();
                     return None;
                 }
             } else if s.code == GNC_FC || s.code == GNC_FN {
@@ -1190,6 +1202,7 @@ mod tests {
                 bnd_path: std::ptr::null(),
                 lentext: 0,
                 bnd_text: std::ptr::null(),
+                mvr: std::ptr::null_mut(),
             };
             gwf_rs_set(&mut *h, &a);
             assert_eq!(fortran_stages(&*h, true), [(NPF_CF, 0), (BND_CF, 1)]);

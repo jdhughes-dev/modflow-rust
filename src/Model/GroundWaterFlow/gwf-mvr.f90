@@ -102,7 +102,8 @@
 !      if(this%inmvr > 0) call this%mvr%mvr_ot()
 !
 module GwfMvrModule
-  use iso_c_binding, only: c_int, c_double
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_null_ptr, c_associated, &
+                           c_char
   use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: LENMEMPATH, LENPACKAGENAME, LENMODELNAME, &
                              LENBUDTXT, LENAUXNAME, LENPAKLOC, &
@@ -148,6 +149,7 @@ module GwfMvrModule
     ! -- table objects
     type(TableType), pointer :: outputtab => null()
     logical(LGP) :: suppress_fileout = .false. !< flag to disable output file (budget, budget csv)
+    type(c_ptr) :: rs = c_null_ptr !< movers of a model's own mover in Rust; null for an exchange mover
 
   contains
     procedure :: mvr_init
@@ -172,6 +174,7 @@ module GwfMvrModule
     procedure :: fill_budobj
     procedure :: allocate_scalars
     procedure :: allocate_arrays
+    procedure, private :: mvr_rs_set
     procedure, private :: mvr_setup_budobj
     procedure, private :: mvr_setup_outputtab
     procedure, private :: mvr_print_outputtab
@@ -180,6 +183,43 @@ module GwfMvrModule
   end type GwfMvrType
 
   interface
+    function gwf_mvr_rs_new() result(h) bind(C, name='gwf_mvr_rs_new')
+      import :: c_ptr
+      type(c_ptr) :: h
+    end function gwf_mvr_rs_new
+    subroutine gwf_mvr_rs_free(h) bind(C, name='gwf_mvr_rs_free')
+      import :: c_ptr
+      type(c_ptr), value :: h
+    end subroutine gwf_mvr_rs_free
+    subroutine gwf_mvr_rs_set(h, npak, lenpath, paths, lenname, names, nmvr, &
+                              imvrtype, value, ipaksrc, idsrc, ipaktgt, idtgt) &
+      bind(C, name='gwf_mvr_rs_set')
+      import :: c_ptr, c_int, c_double, c_char
+      type(c_ptr), value :: h
+      integer(c_int), value :: npak, lenpath, lenname, nmvr
+      character(kind=c_char), dimension(*), intent(in) :: paths, names
+      integer(c_int), dimension(*), intent(in) :: imvrtype, ipaksrc, idsrc, &
+                                                  ipaktgt, idtgt
+      real(c_double), dimension(*), intent(in) :: value
+    end subroutine gwf_mvr_rs_set
+    subroutine gwf_mvr_rs_fc(h) bind(C, name='gwf_mvr_rs_fc')
+      import :: c_ptr
+      type(c_ptr), value :: h
+    end subroutine gwf_mvr_rs_fc
+    subroutine gwf_mvr_rs_moved(h, nmvr, qavailable, qpactual) &
+      bind(C, name='gwf_mvr_rs_moved')
+      import :: c_ptr, c_int, c_double
+      type(c_ptr), value :: h
+      integer(c_int), value :: nmvr
+      real(c_double), dimension(*), intent(inout) :: qavailable, qpactual
+    end subroutine gwf_mvr_rs_moved
+    function gwf_mvr_rs_bdsummary(h, budget, delt) result(done) &
+      bind(C, name='gwf_mvr_rs_bdsummary')
+      import :: c_ptr, c_int, c_double
+      type(c_ptr), value :: h, budget
+      real(c_double), value :: delt
+      integer(c_int) :: done
+    end function gwf_mvr_rs_bdsummary
     subroutine gwf_mvr_rs_rates(nmvr, npak, ipaksrc, ipaktgt, qpactual, &
                                 ratin, ratout) bind(C, name='gwf_mvr_rs_rates')
       import :: c_int, c_double
@@ -278,6 +318,13 @@ contains
     !
     ! -- setup the budget object
     call this%mvr_setup_budobj()
+    !
+    ! -- a model's own movers are kept in Rust, which adds the budget term
+    !    of each package even before a period block gives movers
+    if (this%iexgmvr == 0) then
+      this%rs = gwf_mvr_rs_new()
+      call this%mvr_rs_set()
+    end if
   end subroutine mvr_ar
 
   !> @brief Read and Prepare
@@ -407,6 +454,9 @@ contains
         ipos = (ii - 1) * this%maxpackages + jj
         this%ientries(ipos) = this%ientries(ipos) + 1
       end do
+      !
+      ! -- give the movers to Rust
+      if (c_associated(this%rs)) call this%mvr_rs_set()
     else
       write (this%iout, fmtlsp) 'MVR'
       !
@@ -450,6 +500,10 @@ contains
     ! local
     integer(I4B) :: i
 
+    if (c_associated(this%rs)) then
+      call gwf_mvr_rs_fc(this%rs)
+      return
+    end if
     do i = 1, this%nmvr
       call this%mvr(i)%update_provider()
       call this%mvr(i)%update_receiver()
@@ -490,7 +544,19 @@ contains
     ! -- dummy
     class(GwfMvrType) :: this
     ! -- locals
+    integer(I4B) :: i
+    real(DP), dimension(:), allocatable :: qavailable, qpactual
     ! -- formats
+    !
+    ! -- get the rates the movers in Rust found available and moved
+    if (c_associated(this%rs)) then
+      allocate (qavailable(max(this%nmvr, 1)), qpactual(max(this%nmvr, 1)))
+      call gwf_mvr_rs_moved(this%rs, this%nmvr, qavailable, qpactual)
+      do i = 1, this%nmvr
+        this%mvr(i)%qavailable = qavailable(i)
+        this%mvr(i)%qpactual = qpactual(i)
+      end do
+    end if
     !
     ! -- set the feature maps; for performance reasons,
     !    this should only be called for the first time
@@ -591,6 +657,17 @@ contains
     real(DP), allocatable, dimension(:) :: ratin, ratout, qpactual
     integer(I4B), allocatable, dimension(:) :: ipaksrc, ipaktgt
     !
+    ! -- Rust fills the budget of a model's own movers
+    if (c_associated(this%rs)) then
+      if (gwf_mvr_rs_bdsummary(this%rs, this%budget%rs, delt) /= 0) then
+        if (ibudfl /= 0) then
+          call this%budget%budget_ot(kstp, kper, this%iout)
+        end if
+        call this%budget%writecsv(totim)
+        return
+      end if
+    end if
+    !
     ! -- Allocate and initialize ratin/ratout
     allocate (ratin(this%maxpackages), ratout(this%maxpackages))
     allocate (ipaksrc(max(this%nmvr, 1)), ipaktgt(max(this%nmvr, 1)))
@@ -642,6 +719,10 @@ contains
     ! -- dummy
     class(GwfMvrType) :: this
     !
+    ! -- movers in Rust
+    if (c_associated(this%rs)) call gwf_mvr_rs_free(this%rs)
+    this%rs = c_null_ptr
+    !
     ! -- Arrays
     if (this%inunit > 0) then
       call mem_deallocate(this%ientries)
@@ -686,6 +767,47 @@ contains
     ! -- deallocate scalars in NumericalPackageType
     call this%NumericalPackageType%da()
   end subroutine mvr_da
+
+  !> @brief Give Rust the memory path and name of each package and the
+  !! movers of the stress period
+  !<
+  subroutine mvr_rs_set(this)
+    ! -- dummy
+    class(GwfMvrType) :: this
+    ! -- local
+    character(kind=c_char), dimension(:), allocatable :: paths, names
+    integer(I4B), dimension(:), allocatable :: imvrtype, ipaksrc, idsrc
+    integer(I4B), dimension(:), allocatable :: ipaktgt, idtgt
+    real(DP), dimension(:), allocatable :: value
+    integer(I4B) :: i, j, k, n
+    !
+    allocate (paths(max(this%maxpackages * LENMEMPATH, 1)))
+    allocate (names(max(this%maxpackages * LENPACKAGENAME, 1)))
+    do i = 1, this%maxpackages
+      k = (i - 1) * LENMEMPATH
+      do j = 1, LENMEMPATH
+        paths(k + j) = this%pckMemPaths(i) (j:j)
+      end do
+      k = (i - 1) * LENPACKAGENAME
+      do j = 1, LENPACKAGENAME
+        names(k + j) = this%paknames(i) (j:j)
+      end do
+    end do
+    n = max(this%nmvr, 1)
+    allocate (imvrtype(n), value(n), ipaksrc(n), idsrc(n), ipaktgt(n), &
+              idtgt(n))
+    do i = 1, this%nmvr
+      imvrtype(i) = this%mvr(i)%imvrtype
+      value(i) = this%mvr(i)%value
+      ipaksrc(i) = this%mvr(i)%ipaksrc
+      idsrc(i) = this%mvr(i)%iRchNrSrc
+      ipaktgt(i) = this%mvr(i)%ipaktgt
+      idtgt(i) = this%mvr(i)%iRchNrTgt
+    end do
+    call gwf_mvr_rs_set(this%rs, this%maxpackages, LENMEMPATH, paths, &
+                        LENPACKAGENAME, names, this%nmvr, imvrtype, value, &
+                        ipaksrc, idsrc, ipaktgt, idtgt)
+  end subroutine mvr_rs_set
 
   !> @brief Read options specified in the input options block
   !<

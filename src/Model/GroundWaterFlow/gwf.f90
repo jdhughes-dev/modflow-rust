@@ -63,6 +63,7 @@ module GwfModule
     type(c_ptr) :: bnd_path !< memory and input paths of each boundary package
     integer(c_int) :: lentext !< length of each boundary package text and name
     type(c_ptr) :: bnd_text !< budget text and name of each boundary package
+    type(c_ptr) :: mvr !< the model's own movers in Rust, or null
   end type GwfModelArgsType
 
   !> @brief Solution arrays of a GWF model for the fc stages run from Rust
@@ -838,6 +839,10 @@ contains
       csub = this%csub%csub_stage_args()
       a%csub = c_loc(csub)
     end if
+    !
+    ! -- mover
+    a%mvr = c_null_ptr
+    if (this%inmvr > 0) a%mvr = this%mvr%rs
     !
     call gwf_rs_set(this%rs, a)
   end subroutine gwf_rs_refresh

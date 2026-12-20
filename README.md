@@ -527,11 +527,17 @@ points at the concentrations of the transport models.
 
 Water mover: `mover.rs` computes the rate each mover takes from its
 provider, by type, and adds it to the receiver; `package_mover.rs` resets
-the mover arrays of each package; and `gwf_mvr.rs` sums the rates each
-package provides and receives for the mover budget. The Fortran mover
-passes the elements of the provider and receiver arrays it points at, one
-mover at a time in its order, since movers that share a provider draw on
-it in turn. The exchange mover uses the same updates.
+the mover arrays of each package; and `gwf_mvr.rs` keeps a model's own
+movers (`GwfMvr`): each mover's type, value, provider, and receiver, given
+when a period block is read, with the mover arrays of each package read
+from the memory store by its memory path. Rust moves the water one mover
+at a time in order, since movers that share a provider draw on it in
+turn, as the GWF model's `MVR_FC` stage, and fills the mover budget with
+the rate each package provides and receives. The Fortran copies the
+rates found available and moved into its movers for the mover budget
+object and flow table. The exchange mover keeps its movers in the
+Fortran, which passes the elements of the arrays they point at to the
+same updates.
 
 UZF: `uzf_cell_group.rs` holds the unsaturated-zone cells of a UZF
 package and solves each cell for a time step: infiltration rejected near
