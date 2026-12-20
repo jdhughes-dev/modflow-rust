@@ -41,7 +41,7 @@ module GwfModule
   !> @brief Packages of a GWF model, for the order of its stages in Rust
   type, bind(C) :: GwfPackagesType
     integer(c_int) :: innpf, inbuy, inhfb, ingnc, insto, incsub, inmvr, nbnd
-    integer(c_int) :: npf_inewton, sto_inewton, csub_inewton
+    integer(c_int) :: npf_inewton, sto_inewton, csub_inewton, invsc
   end type GwfPackagesType
 
   !> @brief Stage arguments of a GWF model for Rust; each is null when the
@@ -90,6 +90,16 @@ module GwfModule
   integer(I4B), parameter :: FLOWJA_DIAGSUM = 40, BUDGET_RESET = 41, &
                              STO_BD = 42, CSUB_BD = 43, MVR_BD = 44, &
                              BND_BD = 45, NPF_SPDIS = 46
+  integer(I4B), parameter :: OBS_OT = 50, CSUB_OBS_OT = 51, BND_OBS_OT = 52, &
+                             STO_SAVE = 53, NPF_SAVE = 54, CSUB_SAVE = 55, &
+                             BND_SAVE_MODEL = 56, BND_SAVE_PACKAGE = 57, &
+                             MVR_SAVE = 58, NPF_PRINT = 59, GNC_PRINT = 60, &
+                             BND_PRINT_MODEL = 61, BND_PRINT_PACKAGE = 62, &
+                             MVR_PRINT = 63, CSUB_DV = 64, BUY_DV = 65, &
+                             VSC_DV = 66, BND_DV = 67, OC_OT = 68, &
+                             BND_BDSUMMARY = 69, MVR_BDSUMMARY = 70, &
+                             BUDGET_FINALIZE = 71, BUDGET_PRINT = 72, &
+                             BUDGET_CSV = 73, TIMES_PRINT = 74, NOT_CONVERGED = 75
 
   interface
     function gwf_rs_create(path, con_path) result(h) &
@@ -148,6 +158,16 @@ module GwfModule
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
     end function gwf_rs_bd_next
+    function gwf_rs_ot_next(h, budget, ibudfl, icnvg, ipflag, next, code, &
+                            ip) result(more) bind(C, name='gwf_rs_ot_next')
+      import :: c_ptr, c_int
+      type(c_ptr), value :: h
+      type(c_ptr), value :: budget
+      integer(c_int), value :: ibudfl, icnvg, ipflag
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function gwf_rs_ot_next
   end interface
 
   type, extends(NumericalModelType) :: GwfModelType
@@ -211,10 +231,6 @@ module GwfModule
     procedure :: allocate_scalars
     procedure :: package_create
     procedure :: ftype_check
-    procedure :: gwf_ot_obs
-    procedure :: gwf_ot_flow
-    procedure :: gwf_ot_dv
-    procedure :: gwf_ot_bdsummary
     procedure, private :: create_packages
     procedure, private :: create_bndpkgs
     procedure, private :: log_namfile_options
@@ -706,6 +722,7 @@ contains
     if (this%insto > 0) p%sto_inewton = this%sto%inewton
     p%csub_inewton = 0
     if (this%incsub > 0) p%csub_inewton = this%csub%inewton
+    p%invsc = this%invsc
   end subroutine gwf_packages
 
   !> @brief Give Rust the arguments of the stages it runs
@@ -1140,29 +1157,38 @@ contains
   end subroutine gwf_bd
 
   !> @brief GroundWater Flow Model Output
+  !!
+  !! Calculate and save observations, save and print flows, save and print
+  !! dependent variables, and print budget summaries. The package routines
+  !! run in the order Rust gives; Rust runs the stages it can itself.
   !<
   subroutine gwf_ot(this)
     ! -- modules
-    use TdisModule, only: kstp, kper, tdis_ot, endofperiod
+    use TdisModule, only: kstp, kper, totim, tdis_ot, endofperiod
     ! -- dummy
     class(GwfModelType) :: this
     ! -- local
+    class(BndType), pointer :: packobj
     integer(I4B) :: idvsave
     integer(I4B) :: idvprint
     integer(I4B) :: icbcfl
     integer(I4B) :: icbcun
     integer(I4B) :: ibudfl
     integer(I4B) :: ipflag
+    integer(I4B) :: next, code, ipak
     ! -- formats
     character(len=*), parameter :: fmtnocnvg = &
       "(1X,/9X,'****FAILED TO MEET SOLVER CONVERGENCE CRITERIA IN TIME STEP ', &
       &I0,' OF STRESS PERIOD ',I0,'****')"
+    !
+    if (.not. c_associated(this%rs)) call this%gwf_rs_refresh()
     !
     ! -- Set write and print flags
     idvsave = 0
     idvprint = 0
     icbcfl = 0
     ibudfl = 0
+    ipflag = 0
     if (this%oc%oc_save('HEAD')) idvsave = 1
     if (this%oc%oc_print('HEAD')) idvprint = 1
     if (this%oc%oc_save('BUDGET')) icbcfl = 1
@@ -1174,170 +1200,70 @@ contains
     ibudfl = this%oc%set_print_flag('BUDGET', this%icnvg, endofperiod)
     idvprint = this%oc%set_print_flag('HEAD', this%icnvg, endofperiod)
     !
-    !   Calculate and save observations
-    call this%gwf_ot_obs()
-    !
-    !   Save and print flows
-    call this%gwf_ot_flow(icbcfl, ibudfl, icbcun)
-    !
-    !   Save and print dependent variables
-    call this%gwf_ot_dv(idvsave, idvprint, ipflag)
-    !
-    !   Print budget summaries
-    call this%gwf_ot_bdsummary(ibudfl, ipflag)
-    !
-    ! -- Timing Output; if any dependent variables or budgets
-    !    are printed, then ipflag is set to 1.
-    if (ipflag == 1) call tdis_ot(this%iout)
-    !
-    ! -- Write non-convergence message
-    if (this%icnvg == 0) then
-      write (this%iout, fmtnocnvg) kstp, kper
-    end if
+    next = 0
+    do while (gwf_rs_ot_next(this%rs, this%budget%rs, ibudfl, this%icnvg, &
+                             ipflag, next, code, ipak) /= 0)
+      if (ipak > 0) packobj => GetBndFromList(this%bndlist, ipak)
+      select case (code)
+      case (OBS_OT)
+        call this%obs%obs_bd()
+        call this%obs%obs_ot()
+      case (CSUB_OBS_OT)
+        call this%csub%csub_bd_obs()
+        call this%csub%obs%obs_ot()
+      case (BND_OBS_OT)
+        call packobj%bnd_bd_obs()
+        call packobj%bnd_ot_obs()
+      case (STO_SAVE)
+        call this%sto%sto_save_model_flows(icbcfl, icbcun)
+      case (NPF_SAVE)
+        call this%npf%npf_save_model_flows(this%flowja, icbcfl, icbcun)
+      case (CSUB_SAVE)
+        call this%csub%csub_save_model_flows(icbcfl, icbcun)
+      case (BND_SAVE_MODEL)
+        call packobj%bnd_ot_model_flows(icbcfl=icbcfl, ibudfl=0, &
+                                        icbcun=icbcun)
+      case (BND_SAVE_PACKAGE)
+        call packobj%bnd_ot_package_flows(icbcfl=icbcfl, ibudfl=0)
+      case (MVR_SAVE)
+        call this%mvr%mvr_ot_saveflow(icbcfl, ibudfl)
+      case (NPF_PRINT)
+        call this%npf%npf_print_model_flows(ibudfl, this%flowja)
+      case (GNC_PRINT)
+        call this%gnc%gnc_ot(ibudfl)
+      case (BND_PRINT_MODEL)
+        call packobj%bnd_ot_model_flows(icbcfl=icbcfl, ibudfl=ibudfl, &
+                                        icbcun=0)
+      case (BND_PRINT_PACKAGE)
+        call packobj%bnd_ot_package_flows(icbcfl=0, ibudfl=ibudfl)
+      case (MVR_PRINT)
+        call this%mvr%mvr_ot_printflow(icbcfl, ibudfl)
+      case (CSUB_DV)
+        call this%csub%csub_ot_dv(idvsave, idvprint)
+      case (BUY_DV)
+        call this%buy%buy_ot_dv(idvsave)
+      case (VSC_DV)
+        call this%vsc%vsc_ot_dv(idvsave)
+      case (BND_DV)
+        call packobj%bnd_ot_dv(idvsave, idvprint)
+      case (OC_OT)
+        call this%oc%oc_ot(ipflag, this%icnvg)
+      case (BND_BDSUMMARY)
+        call packobj%bnd_ot_bdsummary(kstp, kper, this%iout, ibudfl)
+      case (MVR_BDSUMMARY)
+        call this%mvr%mvr_ot_bdsummary(ibudfl)
+      case (BUDGET_PRINT)
+        ipflag = 1
+        call this%budget%budget_ot(kstp, kper, this%iout)
+      case (BUDGET_CSV)
+        call this%budget%writecsv(totim)
+      case (TIMES_PRINT)
+        call tdis_ot(this%iout)
+      case (NOT_CONVERGED)
+        write (this%iout, fmtnocnvg) kstp, kper
+      end select
+    end do
   end subroutine gwf_ot
-
-  !> @brief GroundWater Flow Model output observations
-  !<
-  subroutine gwf_ot_obs(this)
-    class(GwfModelType) :: this
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
-
-    ! -- Calculate and save GWF observations
-    call this%obs%obs_bd()
-    call this%obs%obs_ot()
-
-    ! -- Calculate and save csub observations
-    if (this%incsub > 0) then
-      call this%csub%csub_bd_obs()
-      call this%csub%obs%obs_ot()
-    end if
-
-    ! -- Calculate and save package observations
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_bd_obs()
-      call packobj%bnd_ot_obs()
-    end do
-
-  end subroutine gwf_ot_obs
-
-  !> @brief Groundwater Flow Model output flows
-  !<
-  subroutine gwf_ot_flow(this, icbcfl, ibudfl, icbcun)
-    class(GwfModelType) :: this
-    integer(I4B), intent(in) :: icbcfl
-    integer(I4B), intent(in) :: ibudfl
-    integer(I4B), intent(in) :: icbcun
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
-
-    ! -- Save GWF flows
-    if (this%insto > 0) then
-      call this%sto%sto_save_model_flows(icbcfl, icbcun)
-    end if
-    if (this%innpf > 0) then
-      call this%npf%npf_save_model_flows(this%flowja, icbcfl, icbcun)
-    end if
-    if (this%incsub > 0) call this%csub%csub_save_model_flows(icbcfl, icbcun)
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_model_flows(icbcfl=icbcfl, ibudfl=0, icbcun=icbcun)
-    end do
-
-    ! -- Save advanced package flows
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_package_flows(icbcfl=icbcfl, ibudfl=0)
-    end do
-    if (this%inmvr > 0) then
-      call this%mvr%mvr_ot_saveflow(icbcfl, ibudfl)
-    end if
-
-    ! -- Print GWF flows
-    if (this%innpf > 0) call this%npf%npf_print_model_flows(ibudfl, this%flowja)
-    if (this%ingnc > 0) call this%gnc%gnc_ot(ibudfl)
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_model_flows(icbcfl=icbcfl, ibudfl=ibudfl, icbcun=0)
-    end do
-
-    ! -- Print advanced package flows
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_package_flows(icbcfl=0, ibudfl=ibudfl)
-    end do
-    if (this%inmvr > 0) then
-      call this%mvr%mvr_ot_printflow(icbcfl, ibudfl)
-    end if
-
-  end subroutine gwf_ot_flow
-
-  !> @brief Groundwater Flow Model output dependent variable
-  !<
-  subroutine gwf_ot_dv(this, idvsave, idvprint, ipflag)
-    class(GwfModelType) :: this
-    integer(I4B), intent(in) :: idvsave
-    integer(I4B), intent(in) :: idvprint
-    integer(I4B), intent(inout) :: ipflag
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
-    !
-    ! -- Save compaction to binary file
-    if (this%incsub > 0) call this%csub%csub_ot_dv(idvsave, idvprint)
-    !
-    ! -- save density to binary file
-    if (this%inbuy > 0) then
-      call this%buy%buy_ot_dv(idvsave)
-    end if
-    !
-    ! -- save viscosity to binary file
-    if (this%invsc > 0) then
-      call this%vsc%vsc_ot_dv(idvsave)
-    end if
-    !
-    ! -- Print advanced package dependent variables
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_dv(idvsave, idvprint)
-    end do
-    !
-    ! -- save head and print head
-    call this%oc%oc_ot(ipflag, this%icnvg)
-  end subroutine gwf_ot_dv
-
-  !> @brief Groundwater Flow Model output budget summary
-  !<
-  subroutine gwf_ot_bdsummary(this, ibudfl, ipflag)
-    use TdisModule, only: kstp, kper, totim, delt
-    class(GwfModelType) :: this
-    integer(I4B), intent(in) :: ibudfl
-    integer(I4B), intent(inout) :: ipflag
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
-
-    ! -- Package budget summary
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_bdsummary(kstp, kper, this%iout, ibudfl)
-    end do
-
-    ! -- mover budget summary
-    if (this%inmvr > 0) then
-      call this%mvr%mvr_ot_bdsummary(ibudfl)
-    end if
-
-    ! -- model budget summary
-    call this%budget%finalize_step(delt)
-    if (ibudfl /= 0) then
-      ipflag = 1
-      call this%budget%budget_ot(kstp, kper, this%iout)
-    end if
-
-    ! -- Write to budget csv every time step
-    call this%budget%writecsv(totim)
-
-  end subroutine gwf_ot_bdsummary
 
   !> @brief Submit boundary-package ATS time step requests
   !<

@@ -1,10 +1,10 @@
 //! The order of the stages of a GWF model (gwf.f90).
 //!
 //! Rust decides which package routines run in the calculate-coefficients
-//! (`gwf_cf`), fill-coefficients (`gwf_fc`), flow (`gwf_cq`), and budget
-//! (`gwf_bd`) stages, in which order, and which Newton-Raphson terms are
-//! added. The Fortran runs
-//! the list of stages it is given.
+//! (`gwf_cf`), fill-coefficients (`gwf_fc`), flow (`gwf_cq`), budget
+//! (`gwf_bd`), and output (`gwf_ot`) stages, in which order, and which
+//! Newton-Raphson terms are added. The Fortran runs the list of stages it
+//! is given.
 
 pub mod ffi;
 
@@ -52,6 +52,39 @@ pub const MVR_BD: i32 = 44;
 pub const BND_BD: i32 = 45;
 /// The NPF specific discharge, after the exchanges added their flows.
 pub const NPF_SPDIS: i32 = 46;
+// output stages: observations, then saved flows, printed flows, dependent
+// variables, and budget summaries
+pub const OBS_OT: i32 = 50;
+pub const CSUB_OBS_OT: i32 = 51;
+pub const BND_OBS_OT: i32 = 52;
+pub const STO_SAVE: i32 = 53;
+pub const NPF_SAVE: i32 = 54;
+pub const CSUB_SAVE: i32 = 55;
+pub const BND_SAVE_MODEL: i32 = 56;
+pub const BND_SAVE_PACKAGE: i32 = 57;
+pub const MVR_SAVE: i32 = 58;
+pub const NPF_PRINT: i32 = 59;
+pub const GNC_PRINT: i32 = 60;
+pub const BND_PRINT_MODEL: i32 = 61;
+pub const BND_PRINT_PACKAGE: i32 = 62;
+pub const MVR_PRINT: i32 = 63;
+pub const CSUB_DV: i32 = 64;
+pub const BUY_DV: i32 = 65;
+pub const VSC_DV: i32 = 66;
+pub const BND_DV: i32 = 67;
+/// Save and print the heads (OC); sets the print flag when printed.
+pub const OC_OT: i32 = 68;
+pub const BND_BDSUMMARY: i32 = 69;
+pub const MVR_BDSUMMARY: i32 = 70;
+/// Add the rates times the time step length to the budget volumes.
+pub const BUDGET_FINALIZE: i32 = 71;
+/// Print the model budget table; sets the print flag.
+pub const BUDGET_PRINT: i32 = 72;
+pub const BUDGET_CSV: i32 = 73;
+/// Print the times when heads or a budget were printed.
+pub const TIMES_PRINT: i32 = 74;
+/// Print that the solution did not converge.
+pub const NOT_CONVERGED: i32 = 75;
 
 /// The packages of a GWF model: the input unit of each (zero when the
 /// package is not used), the number of boundary packages, and the
@@ -69,6 +102,7 @@ pub struct GwfPackages {
     pub npf_inewton: i32,
     pub sto_inewton: i32,
     pub csub_inewton: i32,
+    pub invsc: i32,
 }
 
 /// A stage to run: its code and, for a boundary package stage, the
@@ -222,6 +256,85 @@ pub fn bd_stages(p: &GwfPackages, icalcspdis: i32) -> Vec<Stage> {
     s
 }
 
+/// The output stages (gwf_ot): observations, saved and then printed model
+/// and package flows, dependent variables, heads, and budget summaries.
+/// The model budget table is printed when `ibudfl` is set; TIMES_PRINT is
+/// left to the Fortran only if heads or a budget were printed.
+pub fn ot_stages(p: &GwfPackages, ibudfl: i32, icnvg: i32) -> Vec<Stage> {
+    let mut s = vec![stage(OBS_OT)];
+    if p.incsub > 0 {
+        s.push(stage(CSUB_OBS_OT));
+    }
+    for ip in 1..=p.nbnd {
+        s.push(Stage {
+            code: BND_OBS_OT,
+            ip,
+        });
+    }
+    // saved flows
+    for (inunit, code) in [
+        (p.insto, STO_SAVE),
+        (p.innpf, NPF_SAVE),
+        (p.incsub, CSUB_SAVE),
+    ] {
+        if inunit > 0 {
+            s.push(stage(code));
+        }
+    }
+    for code in [BND_SAVE_MODEL, BND_SAVE_PACKAGE] {
+        for ip in 1..=p.nbnd {
+            s.push(Stage { code, ip });
+        }
+    }
+    if p.inmvr > 0 {
+        s.push(stage(MVR_SAVE));
+    }
+    // printed flows
+    for (inunit, code) in [(p.innpf, NPF_PRINT), (p.ingnc, GNC_PRINT)] {
+        if inunit > 0 {
+            s.push(stage(code));
+        }
+    }
+    for code in [BND_PRINT_MODEL, BND_PRINT_PACKAGE] {
+        for ip in 1..=p.nbnd {
+            s.push(Stage { code, ip });
+        }
+    }
+    if p.inmvr > 0 {
+        s.push(stage(MVR_PRINT));
+    }
+    // dependent variables
+    for (inunit, code) in [(p.incsub, CSUB_DV), (p.inbuy, BUY_DV), (p.invsc, VSC_DV)] {
+        if inunit > 0 {
+            s.push(stage(code));
+        }
+    }
+    for ip in 1..=p.nbnd {
+        s.push(Stage { code: BND_DV, ip });
+    }
+    s.push(stage(OC_OT));
+    // budget summaries
+    for ip in 1..=p.nbnd {
+        s.push(Stage {
+            code: BND_BDSUMMARY,
+            ip,
+        });
+    }
+    if p.inmvr > 0 {
+        s.push(stage(MVR_BDSUMMARY));
+    }
+    s.push(stage(BUDGET_FINALIZE));
+    if ibudfl != 0 {
+        s.push(stage(BUDGET_PRINT));
+    }
+    s.push(stage(BUDGET_CSV));
+    s.push(stage(TIMES_PRINT));
+    if icnvg == 0 {
+        s.push(stage(NOT_CONVERGED));
+    }
+    s
+}
+
 /// The next stage the Fortran runs, from position `next` (0-based) of
 /// `stages`, which moves past it. `run_in_rust` runs a stage it can and
 /// returns the stage the Fortran runs in its place: the stage itself when
@@ -258,6 +371,7 @@ mod tests {
             npf_inewton: 1,
             sto_inewton: 0,
             csub_inewton: 0,
+            invsc: 0,
         }
     }
 
@@ -344,6 +458,41 @@ mod tests {
             ]
         );
         assert_eq!(codes(&bd_stages(&p, 0)).last(), Some(&(BND_BD, 1)));
+    }
+
+    #[test]
+    fn ot_saves_then_prints_then_summarizes() {
+        let mut p = packages();
+        p.nbnd = 1;
+        p.inmvr = 1;
+        assert_eq!(
+            codes(&ot_stages(&p, 1, 0)),
+            [
+                (OBS_OT, 0),
+                (BND_OBS_OT, 1),
+                (STO_SAVE, 0),
+                (NPF_SAVE, 0),
+                (BND_SAVE_MODEL, 1),
+                (BND_SAVE_PACKAGE, 1),
+                (MVR_SAVE, 0),
+                (NPF_PRINT, 0),
+                (BND_PRINT_MODEL, 1),
+                (BND_PRINT_PACKAGE, 1),
+                (MVR_PRINT, 0),
+                (BND_DV, 1),
+                (OC_OT, 0),
+                (BND_BDSUMMARY, 1),
+                (MVR_BDSUMMARY, 0),
+                (BUDGET_FINALIZE, 0),
+                (BUDGET_PRINT, 0),
+                (BUDGET_CSV, 0),
+                (TIMES_PRINT, 0),
+                (NOT_CONVERGED, 0)
+            ]
+        );
+        let s = codes(&ot_stages(&p, 0, 1));
+        assert!(!s.contains(&(BUDGET_PRINT, 0)));
+        assert_eq!(s.last(), Some(&(TIMES_PRINT, 0)));
     }
 
     #[test]

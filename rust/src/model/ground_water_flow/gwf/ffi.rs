@@ -13,10 +13,11 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_BD, BND_CF, BND_CQ, BND_FC, BND_FN, BUDGET_RESET, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC,
-    BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN,
-    GwfPackages, HFB_CQ, HFB_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ,
-    STO_FC, STO_FN, Stage, bd_stages, cf_stages, cq_stages, fc_stages, next_stage,
+    BND_BD, BND_CF, BND_CQ, BND_FC, BND_FN, BUDGET_FINALIZE, BUDGET_RESET, BUY_CF, BUY_CF_BND,
+    BUY_CQ, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ,
+    GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN,
+    STO_BD, STO_CQ, STO_FC, STO_FN, Stage, TIMES_PRINT, bd_stages, cf_stages, cq_stages, fc_stages,
+    next_stage, ot_stages,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -533,6 +534,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         npf_inewton: 0,
         sto_inewton: 0,
         csub_inewton: 0,
+        invsc: 0,
     };
     Box::into_raw(Box::new(GwfModel {
         path,
@@ -979,6 +981,41 @@ pub unsafe extern "C" fn gwf_rs_bd_next(
         *next = k as i32;
         put_stage(found, code, ip)
     }
+}
+
+/// The next output stage (gwf_ot) the Fortran runs, as for gwf_rs_cf_next.
+/// `ibudfl` is set when the model budget table is printed, and `ipflag` when
+/// heads or the budget table were printed by the stages run so far. Rust
+/// adds the step's volumes to the budget and leaves TIMES_PRINT out unless
+/// something was printed.
+///
+/// # Safety
+///
+/// `h` is a handle from gwf_rs_create and `budget` one from budget_rs_new.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_ot_next(
+    h: &GwfModel,
+    budget: &mut Budget,
+    ibudfl: i32,
+    icnvg: i32,
+    ipflag: i32,
+    next: &mut i32,
+    code: &mut i32,
+    ip: &mut i32,
+) -> i32 {
+    let stages = ot_stages(&h.p, ibudfl, icnvg);
+    let mut k = (*next).max(0) as usize;
+    let found = next_stage(&stages, &mut k, |s| match s.code {
+        BUDGET_FINALIZE => {
+            let delt: f64 = with_store(|store| unsafe { store.scalar("TDIS", "DELT") });
+            budget.finalize_step(delt);
+            None
+        }
+        TIMES_PRINT if ipflag == 0 => None,
+        _ => Some(s),
+    });
+    *next = k as i32;
+    put_stage(found, code, ip)
 }
 
 #[cfg(test)]

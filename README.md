@@ -432,7 +432,13 @@ extension formulation and the terms of the GHB, RIV, DRN, WEL, RCH, and
 EVT packages whose flows it calculates; the Fortran adds the CSUB,
 mover, and other boundary package terms, and any term whose name does
 not match the budget's, which it reports, and calculates the NPF
-specific discharge when it is asked for.
+specific discharge when it is asked for. The output stages run the same way
+(`gwf_rs_ot_next`, for `gwf_ot`): Rust orders the observations, the saved
+and then printed model and package flows, the dependent variables and
+heads, and the budget summaries, and adds the time step's volumes to the
+budget (with the step length from `TDIS/DELT`); the Fortran keeps output
+control and writes the files and tables, and prints the times only when
+heads or a budget table were printed.
 
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
 the stages Rust runs. The Fortran model gives them once each time step, at
