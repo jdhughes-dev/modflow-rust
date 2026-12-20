@@ -39,6 +39,10 @@ use crate::model::ground_water_flow::gwf_hfb::ffi::{
     HfbStageArgs, run_cq_stage as run_hfb_cq, run_fc_stage as run_hfb_fc,
     stage_args_from_store as hfb_from_store, xt3d_barriers as hfb_xt3d_barriers,
 };
+use crate::model::ground_water_flow::gwf_lak::ffi::{
+    LakArgs, LakStageArrays, run_cf_stage as run_lak_cf, run_cq_solve as run_lak_cq_solve,
+    run_cq_terms as run_lak_cq_terms, run_fc_stage as run_lak_fc, run_fn_stage as run_lak_fn,
+};
 use crate::model::ground_water_flow::gwf_maw::ffi::{
     MawArgs, MawMover, run_cf_stage as run_maw_cf, run_cq_terms as run_maw_cq_terms,
     run_fc_stage as run_maw_fc, run_fn_stage as run_maw_fn,
@@ -84,6 +88,7 @@ const CF_RCH: i32 = 5;
 const CF_EVT: i32 = 6;
 const CF_CHD: i32 = 7;
 const CF_MAW: i32 = 8;
+const CF_LAK: i32 = 9;
 
 /// The arguments of a boundary package's calculate-coefficients stage run
 /// from Rust: the package kind (`CF_FORTRAN` when the Fortran runs the
@@ -110,6 +115,7 @@ pub struct BndCfArgs {
     area: *const f64,
     evt: *const EvtArgs,
     maw: *const MawArgs,
+    lak: *const LakArgs,
 }
 
 /// Run a boundary package's calculate-coefficients stage; false when the
@@ -431,6 +437,10 @@ pub struct GwfModel {
     /// points to, and the mover arrays of each MAW package with a mover
     maw: Vec<(usize, MawArgs)>,
     maw_mover: Vec<Option<MawMover>>,
+    /// the LAK arguments, as for MAW, and the arrays of each LAK package
+    /// that Rust runs
+    lak: Vec<(usize, LakArgs)>,
+    lak_arrays: Vec<Option<LakStageArrays>>,
     /// the budget text and the name of each boundary package
     bnd_names: Vec<(String, String)>,
     buy_bnd: Vec<BuyBndCfArgs>,
@@ -734,6 +744,8 @@ pub unsafe extern "C" fn gwf_rs_create(
         bnd_chd: Vec::new(),
         maw: Vec::new(),
         maw_mover: Vec::new(),
+        lak: Vec::new(),
+        lak_arrays: Vec::new(),
         bnd_mover: Vec::new(),
         bnd_names: Vec::new(),
         buy_bnd: Vec::new(),
@@ -782,6 +794,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.bnd_chd = (0..nbnd).map(|_| None).collect();
         h.maw.clear();
         h.maw_mover = (0..nbnd).map(|_| None).collect();
+        h.lak.clear();
+        h.lak_arrays = (0..nbnd).map(|_| None).collect();
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         h.bnd_names = bnd_paths(a.bnd_text, a.lentext, nbnd);
         h.mvr = a.mvr;
@@ -798,7 +812,25 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
                 bnd_from_store(store, model, pkg, input, cf, fc);
                 bnd_arrays_from_store(store, model, pkg, input, cf);
                 h.bnd_simvals[i] = store.data_of(pkg, "SIMVALS") as *mut f64;
-                if cf.kind == CF_MAW {
+                if cf.kind == CF_LAK {
+                    let mover = store.scalar::<i32>(pkg, "IMOVER") != 0;
+                    let mut ptr = |name: &str| store.data_of(pkg, name);
+                    h.lak_arrays[i] = Some(LakStageArrays {
+                        nodesontop: ptr("NODESONTOP") as *const i32,
+                        nodelist: ptr("NODELIST") as *mut i32,
+                        gwfconn: ptr("GWFCONN") as *mut i32,
+                        s0: ptr("S0") as *mut f64,
+                        qgwf0: ptr("QGWF0") as *mut f64,
+                        chterm: ptr("CHTERM") as *mut f64,
+                        qsto: ptr("QSTO") as *mut f64,
+                        qleak: ptr("QLEAK") as *mut f64,
+                        nproviders: if mover {
+                            store.scalar::<i32>(pkg, "NPROVIDERS").max(0) as usize
+                        } else {
+                            0
+                        },
+                    });
+                } else if cf.kind == CF_MAW {
                     if store.scalar::<i32>(pkg, "IMOVER") != 0 {
                         h.maw_mover[i] = Some(MawMover {
                             nproviders: store.scalar::<i32>(pkg, "NPROVIDERS").max(0) as usize,
@@ -827,6 +859,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
                 h.wel.push((i, w));
             } else if cf.kind == CF_MAW {
                 h.maw.push((i, std::ptr::read(cf.maw)));
+            } else if cf.kind == CF_LAK {
+                h.lak.push((i, std::ptr::read(cf.lak)));
             } else if cf.kind == CF_EVT {
                 let e = with_store(|store| evt_from_store(store, model, pkg, input, &*cf.evt));
                 h.evt.push((i, e));
@@ -841,6 +875,9 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         }
         for (i, m) in &h.maw {
             h.bnd_cf[*i].maw = m;
+        }
+        for (i, l) in &h.lak {
+            h.bnd_cf[*i].lak = l;
         }
         h.buy_bnd = copy_all(a.buy_bnd, nbnd);
         h.npf_cf = copy_one(a.npf_cf);
@@ -898,6 +935,12 @@ pub unsafe extern "C" fn gwf_rs_cf_next(
                 };
             }
             if s.code == BND_CF
+                && let Some((l, arrays, b)) = lak_stage(h, s.ip as usize - 1)
+            {
+                run_lak_cf(l, arrays, &b.grid);
+                return None;
+            }
+            if s.code == BND_CF
                 && let Some(b) = h.bnd_cf.get(s.ip as usize - 1)
                 && run_bnd_cf(b)
             {
@@ -920,6 +963,17 @@ pub unsafe extern "C" fn gwf_rs_cf_next(
         *next = k as i32;
         put_stage(found, code, ip)
     }
+}
+
+/// The arguments, arrays, and cf arguments of boundary package `pkg`
+/// (0-based) when it is a LAK package whose stages Rust runs.
+unsafe fn lak_stage(h: &GwfModel, pkg: usize) -> Option<(&LakArgs, &LakStageArrays, &BndCfArgs)> {
+    let b = h.bnd_cf.get(pkg)?;
+    if b.kind != CF_LAK {
+        return None;
+    }
+    let arrays = h.lak_arrays.get(pkg)?.as_ref()?;
+    Some((unsafe { &*b.lak }, arrays, b))
 }
 
 /// Write a stage's code and package number; 1, or 0 when there is none.
@@ -979,6 +1033,17 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
             let pkg = (s.ip as usize).wrapping_sub(1);
+            if (s.code == BND_FC || s.code == BND_FN)
+                && let Some((l, arrays, _)) = lak_stage(h, pkg)
+            {
+                let rhs = &mut rhs_all[..n];
+                if s.code == BND_FC {
+                    run_lak_fc(l, arrays, ia, idxglo, rhs, amat);
+                } else {
+                    run_lak_fn(l, arrays, ia, idxglo, rhs, amat);
+                }
+                return None;
+            }
             // MAW adds terms to the rows of its wells, after the cells
             if (s.code == BND_FC || s.code == BND_FN)
                 && let Some(b) = h.bnd_cf.get(pkg)
@@ -1190,6 +1255,10 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     }
                 }
                 BND_CF => {
+                    if let Some((l, arrays, b)) = lak_stage(h, pkg) {
+                        run_lak_cf(l, arrays, &b.grid);
+                        return None;
+                    }
                     if let Some(b) = h.bnd_cf.get(pkg)
                         && run_bnd_cf(b)
                     {
@@ -1200,6 +1269,18 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     if let Some(b) = h.buy_bnd.get(pkg) {
                         run_buy_bnd_cf(b, hnew.as_ptr());
                         return None;
+                    }
+                }
+                BND_CQ if lak_stage(h, pkg).is_some() => {
+                    let (l, arrays, b) = lak_stage(h, pkg).unwrap();
+                    let simvals = h.bnd_simvals[pkg];
+                    run_lak_cq_solve(l);
+                    if run_bnd_cq(b, simvals, None, ia, hnew, flowja) {
+                        run_lak_cq_terms(l, arrays, simvals);
+                        return Some(Stage {
+                            code: BND_BUDOBJ,
+                            ip: s.ip,
+                        });
                     }
                 }
                 BND_CQ if h.bnd_cf.get(pkg).is_some_and(|b| b.kind == CF_MAW) => {

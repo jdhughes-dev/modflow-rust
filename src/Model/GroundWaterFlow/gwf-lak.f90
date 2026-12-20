@@ -18,7 +18,7 @@ module LakModule
   use SmoothingModule, only: sQuadraticSaturation, sQSaturation, &
                              sQuadraticSaturationDerivative, &
                              sQSaturationDerivative
-  use BndModule, only: BndType
+  use BndModule, only: BndType, BndCfArgsType, BND_CF_LAK, BND_CF_FORTRAN
   use BndExtModule, only: BndExtType
   use BudgetObjectModule, only: BudgetObjectType, budgetobject_cr
   use TableModule, only: TableType, table_cr
@@ -87,7 +87,29 @@ module LakModule
     procedure :: destroy => lak_input_destroy
   end type LakInputType
   !
+  !> @brief The scalars and arrays of a LakType passed to Rust
+  !<
+  type, bind(C) :: LakArgsType
+    integer(c_int) :: nodes, nlakes, noutlets, maxbound, ntab, nhold, &
+               ncolbnd, nbound, imover, ivsc, idense, gwfiss, igwhcopt, inewton, &
+                      maxlakit, iimplicit, iout
+    real(c_double) :: convlength, convtime, outdmax, surfdep, dmaxchg, delh, &
+                      delt
+    type(c_funptr) :: vol2stage_failed
+    type(c_ptr) :: xnew, ibound, icelltype, iboundpak, idxlakeconn, ntabrow, &
+            ialaktab, laketop, lakebot, sareamax, rainfall, evaporation, runoff, &
+          inflow, withdrawal, xnewpak, xoldpak, ncncvr, ilegacy, nstuck, surfin, &
+          surfout, surfout1, precip, precip1, evap, evap1, evapo, withr, withr1, &
+          flwin, flwiter, flwiter1, seep, seep1, seep0, stageiter, iseepc, idhc, &
+             en1, en2, r1, r2, dh0, s0, tabstage, tabvolume, tabsarea, tabwarea, &
+                gwfconn, ictype, belev, telev, sarea, warea, satcond, hcof, rhs, &
+             holdconn, bound, denseterms, viscratios, lakein, lakeout, iouttype, &
+         outrate, outinvert, outwidth, outrough, outslope, simoutrate, qfrommvr, &
+                   qtomvr, qformvr
+  end type LakArgsType
+
   type, extends(BndExtType) :: LakType
+    type(LakArgsType) :: rsargs !< arguments of the stages run from Rust
     ! -- scalars
     ! -- characters
     character(len=16), dimension(:), pointer, contiguous :: clakbudget => NULL()
@@ -406,6 +428,8 @@ module LakModule
     procedure, private :: lak_calculate_residual
     procedure, private :: lak_setup_budobj
     procedure, private :: lak_fill_budobj
+    procedure :: bnd_fill_budobj => lak_fill_budobj
+    procedure :: bnd_cf_args => lak_cf_args
     procedure, private :: laktables_to_vectors
     ! -- table
     procedure, private :: lak_setup_tableobj
@@ -448,27 +472,6 @@ module LakModule
       class(LakType), intent(inout) :: this !< LakType object
     end subroutine
   end interface
-
-  !> @brief The scalars and arrays of a LakType passed to Rust
-  !<
-  type, bind(C) :: LakArgsType
-    integer(c_int) :: nodes, nlakes, noutlets, maxbound, ntab, nhold, &
-               ncolbnd, nbound, imover, ivsc, idense, gwfiss, igwhcopt, inewton, &
-                      maxlakit, iimplicit, iout
-    real(c_double) :: convlength, convtime, outdmax, surfdep, dmaxchg, delh, &
-                      delt
-    type(c_funptr) :: vol2stage_failed
-    type(c_ptr) :: xnew, ibound, icelltype, iboundpak, idxlakeconn, ntabrow, &
-            ialaktab, laketop, lakebot, sareamax, rainfall, evaporation, runoff, &
-          inflow, withdrawal, xnewpak, xoldpak, ncncvr, ilegacy, nstuck, surfin, &
-          surfout, surfout1, precip, precip1, evap, evap1, evapo, withr, withr1, &
-          flwin, flwiter, flwiter1, seep, seep1, seep0, stageiter, iseepc, idhc, &
-             en1, en2, r1, r2, dh0, s0, tabstage, tabvolume, tabsarea, tabwarea, &
-                gwfconn, ictype, belev, telev, sarea, warea, satcond, hcof, rhs, &
-             holdconn, bound, denseterms, viscratios, lakein, lakeout, iouttype, &
-         outrate, outinvert, outwidth, outrough, outslope, simoutrate, qfrommvr, &
-                   qtomvr, qformvr
-  end type LakArgsType
 
   interface
     function lak_rs_calculate_sarea(a, n, stage) result(v) &
@@ -5503,6 +5506,26 @@ contains
     write (this%iout, '(/1x,a)') 'VISCOSITY HAS BEEN ACTIVATED FOR LAK &
       &PACKAGE: '//trim(adjustl(this%packName))
   end subroutine lak_activate_viscosity
+
+  !> @brief Arguments of the stages run from Rust
+  !!
+  !! Without the IMPLICIT option Rust runs the cf, fc, Newton-Raphson, flow,
+  !! and budget stages with these arguments; the Fortran fills the budget
+  !! object after the flow stage.
+  !<
+  function lak_cf_args(this) result(a)
+    class(LakType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_LAK)
+    if (a%kind /= BND_CF_LAK) return
+    if (this%iimplicit /= 0) then
+      a%kind = BND_CF_FORTRAN
+      return
+    end if
+    this%rsargs = this%lak_args()
+    a%lak = c_loc(this%rsargs)
+  end function lak_cf_args
 
   !> @brief The scalars and arrays of the package for Rust
   !<

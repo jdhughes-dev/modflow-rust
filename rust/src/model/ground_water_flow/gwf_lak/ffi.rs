@@ -4,7 +4,11 @@
 use super::{Lak, Vol2StageFailed};
 use crate::model::ground_water_flow::submodules::gwf_lak_implicit::ImplicitPositions;
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
-use crate::model::model_utilities::discretization_base::ffi::size;
+use crate::model::model_utilities::discretization_base::ffi::{
+    GridArgs, dis_rs_highest_active, size,
+};
+use crate::model::model_utilities::package_mover::fc as fc_mover;
+use crate::utilities::constants::{DZERO, IWETLAKE};
 
 /// The scalars and arrays of a LakType; optional arrays are null when
 /// their option is off.
@@ -541,5 +545,259 @@ pub unsafe extern "C" fn lak_rs_fc_implicit(
             values_mut(rhs, size(nrhs)),
             values_mut(amat, size(namat)),
         );
+    }
+}
+
+/// The arrays of a LAK package its stages run from Rust use besides its
+/// arguments, read from the memory store at the package path: the cells on
+/// top of each connection, the node list and connected cells it updates,
+/// the saved stages and exchanges, the constant-stage, storage, and
+/// leakage terms, and, with a mover, the number of outlets that provide
+/// water to it.
+pub struct LakStageArrays {
+    pub nodesontop: *const i32,
+    pub nodelist: *mut i32,
+    pub gwfconn: *mut i32,
+    pub s0: *mut f64,
+    pub qgwf0: *mut f64,
+    pub chterm: *mut f64,
+    pub qsto: *mut f64,
+    pub qleak: *mut f64,
+    pub nproviders: usize,
+}
+
+/// Run the LAK cf stage (lak_cf): save the seepage, stages, and exchanges
+/// for the convergence check, connect each vertical connection to the
+/// highest active cell below the cell on top, mark the cells of wet lakes
+/// in `ibound` (`IWETLAKE`), and store the stages and conductances in the
+/// bound array.
+///
+/// # Safety
+/// `a` and `s` hold the arrays of the package; `grid` is the model's.
+pub unsafe fn run_cf_stage(a: &LakArgs, s: &LakStageArrays, grid: &GridArgs) {
+    let nl = size(a.nlakes);
+    let nc = size(a.maxbound);
+    unsafe {
+        let seep = values(a.seep, nl);
+        let seep0 = values_mut(a.seep0, nl);
+        seep0.copy_from_slice(seep);
+        let xnewpak = values(a.xnewpak, nl);
+        let s0 = values_mut(s.s0, nl);
+        let qgwf0 = values_mut(s.qgwf0, nl);
+        for n in 0..nl {
+            s0[n] = xnewpak[n];
+            qgwf0[n] = lak(a).calculate_exchange(n, s0[n]);
+        }
+        let idxlakeconn = values(a.idxlakeconn, nl + 1);
+        let ictype = values(a.ictype, nc);
+        let nodesontop = values(s.nodesontop, nc);
+        let nodelist = values_mut(s.nodelist, nc);
+        let gwfconn = values_mut(s.gwfconn, nc);
+        let ibound = values_mut(a.ibound as *mut i32, size(a.nodes));
+        for n in 0..nl {
+            for j in idxlakeconn[n] as usize - 1..idxlakeconn[n + 1] as usize - 1 {
+                if ictype[j] != 0 {
+                    continue;
+                }
+                let mut node = nodesontop[j];
+                if ibound[node as usize - 1] == 0 {
+                    node = dis_rs_highest_active(grid, node, ibound.as_ptr());
+                }
+                nodelist[j] = node;
+                gwfconn[j] = node;
+            }
+        }
+        let iboundpak = values(a.iboundpak, nl);
+        let belev = values(a.belev, nc);
+        for n in 0..nl {
+            let hlak = xnewpak[n];
+            for j in idxlakeconn[n] as usize - 1..idxlakeconn[n + 1] as usize - 1 {
+                let node = gwfconn[j] as usize - 1;
+                if ibound[node] < 1 || ictype[j] != 0 {
+                    continue;
+                }
+                // an inactive lake is not there
+                ibound[node] = if hlak > belev[j] && iboundpak[n] != 0 {
+                    IWETLAKE
+                } else {
+                    1
+                };
+            }
+        }
+        lak(a).bound_update();
+    }
+}
+
+/// Run the LAK fill-coefficients stage (lak_fc without IMPLICIT): with a
+/// mover, clear the water the outlets offer it; solve the lake stages by
+/// substitution; and add the lake-aquifer terms of each active connection
+/// to an active cell to the model right-hand side and the matrix values.
+///
+/// # Safety
+/// As for run_cf_stage; `ia`, `idxglo`, `rhs`, and `amat` are the model's.
+pub unsafe fn run_fc_stage(
+    a: &LakArgs,
+    s: &LakStageArrays,
+    ia: &[i32],
+    idxglo: &[i32],
+    rhs: &mut [f64],
+    amat: &mut [f64],
+) {
+    let nl = size(a.nlakes);
+    let nc = size(a.maxbound);
+    unsafe {
+        if a.imover == 1 {
+            fc_mover(values_mut(a.qformvr, s.nproviders));
+        }
+        lak(a).solve(true, false);
+        let iboundpak = values(a.iboundpak, nl);
+        let idxlakeconn = values(a.idxlakeconn, nl + 1);
+        let gwfconn = values(s.gwfconn, nc);
+        let ibound = values(a.ibound, size(a.nodes));
+        let hcof = values(a.hcof, nc);
+        let brhs = values(a.rhs, nc);
+        for n in 0..nl {
+            if iboundpak[n] == 0 {
+                continue;
+            }
+            for j in idxlakeconn[n] as usize - 1..idxlakeconn[n + 1] as usize - 1 {
+                let node = gwfconn[j] as usize - 1;
+                if ibound[node] < 1 {
+                    continue;
+                }
+                let ipossymd = idxglo[ia[node] as usize - 1];
+                amat[ipossymd as usize - 1] += hcof[j];
+                rhs[node] += brhs[j];
+            }
+        }
+    }
+}
+
+/// Run the LAK Newton-Raphson stage (lak_fn without IMPLICIT): replace the
+/// conductance terms of each connection to an active cell with the
+/// derivative of the exchange, estimated with a perturbed head.
+///
+/// # Safety
+/// As for run_fc_stage.
+pub unsafe fn run_fn_stage(
+    a: &LakArgs,
+    s: &LakStageArrays,
+    ia: &[i32],
+    idxglo: &[i32],
+    rhs: &mut [f64],
+    amat: &mut [f64],
+) {
+    let nl = size(a.nlakes);
+    let nc = size(a.maxbound);
+    unsafe {
+        let iboundpak = values(a.iboundpak, nl);
+        let xnewpak = values(a.xnewpak, nl);
+        let idxlakeconn = values(a.idxlakeconn, nl + 1);
+        let gwfconn = values(s.gwfconn, nc);
+        let nodes = size(a.nodes);
+        let ibound = values(a.ibound, nodes);
+        let xnew = values(a.xnew, nodes);
+        let hcof = values(a.hcof, nc);
+        let brhs = values(a.rhs, nc);
+        let delh = a.delh;
+        for n in 0..nl {
+            if iboundpak[n] == 0 {
+                continue;
+            }
+            let hlak = xnewpak[n];
+            let (mut avail, _, _, _, _) = lak(a).calculate_available(n, hlak, Some(delh));
+            for j in idxlakeconn[n] as usize - 1..idxlakeconn[n + 1] as usize - 1 {
+                let node = gwfconn[j] as usize - 1;
+                let ipos = ia[node] as usize - 1;
+                let head = xnew[node];
+                if -hcof[j] > DZERO && ibound[node] > 0 {
+                    // exchange with a perturbed head, relative to the lake
+                    let (q1, _, _, _) =
+                        lak(a).estimate_conn_exchange(2, n, j, hlak, head + delh, &mut avail);
+                    let q1 = -q1;
+                    let q = hcof[j] * head - brhs[j];
+                    let rterm = hcof[j] * head;
+                    let drterm = (q1 - q) / delh;
+                    amat[idxglo[ipos] as usize - 1] += drterm - hcof[j];
+                    rhs[node] = rhs[node] - rterm + drterm * head;
+                }
+            }
+        }
+    }
+}
+
+/// Before the flows to the model of the LAK flow stage (lak_cq without
+/// IMPLICIT): the lake terms for the final heads, without updating the
+/// stages.
+///
+/// # Safety
+/// As for run_cf_stage.
+pub unsafe fn run_cq_solve(a: &LakArgs) {
+    unsafe { lak(a).solve(false, false) }
+}
+
+/// After the flows to the model of the LAK flow stage (lak_cq without
+/// IMPLICIT): the constant-stage term of each lake from its rainfall,
+/// evaporation, runoff, inflow, withdrawal, storage change, external
+/// outlets, mover inflow, and leakage, which `simvals` (the flows to the
+/// model) gives.
+///
+/// # Safety
+/// As for run_cf_stage; `simvals` holds the connections.
+pub unsafe fn run_cq_terms(a: &LakArgs, s: &LakStageArrays, simvals: *const f64) {
+    let nl = size(a.nlakes);
+    let nc = size(a.maxbound);
+    unsafe {
+        let iboundpak = values(a.iboundpak, nl);
+        let xnewpak = values(a.xnewpak, nl);
+        let xoldpak = values(a.xoldpak, nl);
+        let chterm = values_mut(s.chterm, nl);
+        let qsto = values_mut(s.qsto, nl);
+        let qleak = values_mut(s.qleak, nc);
+        let precip = values(a.precip, nl);
+        let evap = values(a.evap, nl);
+        let runoff = values(a.runoff, nl);
+        let inflow = values(a.inflow, nl);
+        let withr = values(a.withr, nl);
+        let qfrommvr = values(a.qfrommvr, if a.imover == 1 { nl } else { 0 });
+        let idxlakeconn = values(a.idxlakeconn, nl + 1);
+        let simvals = values(simvals, nc);
+        // only constant-stage lakes have the term
+        let accumulate = |chterm: &mut [f64], n: usize, rrate: f64| {
+            if iboundpak[n] < 0 {
+                chterm[n] += -rrate;
+            }
+        };
+        for n in 0..nl {
+            chterm[n] = DZERO;
+            if iboundpak[n] == 0 {
+                continue;
+            }
+            let v1 = lak(a).calculate_vol(n, xnewpak[n]);
+            for rrate in [precip[n], evap[n], runoff[n], inflow[n], withr[n]] {
+                accumulate(chterm, n, rrate);
+            }
+            let mut rrate = DZERO;
+            if iboundpak[n] > 0 && a.gwfiss != 1 {
+                let v0 = lak(a).calculate_vol(n, xoldpak[n]);
+                rrate = -(v1 - v0) / a.delt;
+                accumulate(chterm, n, rrate);
+            }
+            qsto[n] = rrate;
+            accumulate(chterm, n, lak(a).get_external_outlet(n));
+            if a.imover == 1 {
+                accumulate(chterm, n, qfrommvr[n]);
+            }
+        }
+        for n in 0..nl {
+            for j in idxlakeconn[n] as usize - 1..idxlakeconn[n + 1] as usize - 1 {
+                // simvals is positive into the aquifer
+                let rrate = -simvals[j];
+                qleak[j] = rrate;
+                if iboundpak[n] != 0 {
+                    accumulate(chterm, n, rrate);
+                }
+            }
+        }
     }
 }

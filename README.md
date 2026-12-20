@@ -432,7 +432,11 @@ errors the update stored (`CSUB_CHECK`); it skips CHD's cf, fc, and
 flow stages, which do nothing; it runs MAW's cf, fc (with the mover),
 Newton-Raphson, and flow stages (`maw_cf_args`; the well rows follow
 the cells in the model's right-hand side), after which the Fortran fills
-MAW's budget object (`BND_BUDOBJ`); and the other boundary packages
+MAW's budget object (`BND_BUDOBJ`); it runs LAK's stages the same way
+without the IMPLICIT option (`lak_cf_args`: the highest active cells and
+wet-lake marks, the substitution solve and its terms, the
+Newton-Raphson terms from a perturbed head, and the constant-stage,
+storage, and leakage terms); and the other boundary packages
 calculate their flows in the Fortran. The budget
 stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`, which passes
 the model's Rust budget): Rust adds the flows of each row to its diagonal
@@ -440,7 +444,7 @@ the model's Rust budget): Rust adds the flows of each row to its diagonal
 extension formulation, CSUB's storage and water compressibility terms,
 and the terms of the GHB, RIV, DRN, WEL, RCH, and
 EVT packages whose flows it calculates, with their `-TO-MVR` terms, MAW's
-flows to the model, and
+and LAK's flows to the model, and
 CHD's flows, which it calculates in this stage from the flows of each
 constant-head cell's connections, once the exchanges have added theirs
 (`calc_chd_rate`); the
@@ -589,9 +593,10 @@ outlet rates, the stage from a volume, the stage solution by substitution
 non-seepage lake budget and the switch of a stalled lake to the
 substitution solver. Evaluating a lake residual stores the outlet rates at
 that stage, which the lakes downstream read, as in the Fortran. The
-Fortran keeps the assembly of the lake terms into the matrix (both
-formulations and the Newton terms), the convergence check, the budget, and
-observations, and calls the Rust kernels through wrappers; the lake
+Fortran keeps the convergence check, the budget object, and
+observations, and, with the IMPLICIT option, the assembly of the lake
+terms, and calls the Rust kernels through wrappers (without IMPLICIT the
+GWF model handle runs the stages); the lake
 arguments guard the arrays that are not yet set while the initial
 attributes are read.
 

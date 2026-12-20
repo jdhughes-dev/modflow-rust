@@ -120,6 +120,7 @@ module BndModule
     type(c_ptr) :: recharge, area !< RCH rates and cell areas
     type(c_ptr) :: evt !< EVT arguments
     type(c_ptr) :: maw !< MAW arguments
+    type(c_ptr) :: lak !< LAK arguments
   end type BndCfArgsType
 
   ! -- boundary package kinds whose cf stage Rust runs
@@ -127,7 +128,7 @@ module BndModule
                                      BND_CF_RIV = 2, BND_CF_DRN = 3, &
                                      BND_CF_WEL = 4, BND_CF_RCH = 5, &
                                      BND_CF_EVT = 6, BND_CF_CHD = 7, &
-                                     BND_CF_MAW = 8
+                                     BND_CF_MAW = 8, BND_CF_LAK = 9
 
   type, extends(NumericalPackageType) :: BndType
     ! -- characters
@@ -650,6 +651,7 @@ contains
     a%area = c_null_ptr
     a%evt = c_null_ptr
     a%maw = c_null_ptr
+    a%lak = c_null_ptr
   end function cf_args_rs
 
   !> @brief Add the nonzero diagonal term of each boundary to the matrix
