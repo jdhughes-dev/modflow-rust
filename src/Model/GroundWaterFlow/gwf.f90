@@ -11,7 +11,7 @@ module GwfModule
                        GetBndFromList
   use GwfIcModule, only: GwfIcType
   use GwfNpfModule, only: GwfNpfType, NpfObjectArgsType, NpfCfArgsType
-  use Xt3dModule, only: Xt3dType
+  use Xt3dModule, only: Xt3dType, Xt3dStageArgsType
   use GwfBuyModule, only: GwfBuyType, BuyObjectArgsType, &
                           BuyBndCfArgsType
   use GwfVscModule, only: GwfVscType
@@ -64,6 +64,7 @@ module GwfModule
     integer(c_int) :: lentext !< length of each boundary package text and name
     type(c_ptr) :: bnd_text !< budget text and name of each boundary package
     type(c_ptr) :: mvr !< the model's own movers in Rust, or null
+    type(c_ptr) :: xt3d !< XT3D stage arguments of NPF, or null
   end type GwfModelArgsType
 
   !> @brief Solution arrays of a GWF model for the fc stages run from Rust
@@ -744,6 +745,7 @@ contains
     type(NpfCfArgsType), target :: npf_cf
     type(StoObjectArgsType), target :: sto
     type(CsubStageArgsType), target :: csub
+    type(Xt3dStageArgsType), target :: xt3d_args
     type(BuyObjectArgsType), target :: buy
     type(NpfObjectArgsType), target :: npf
     type(GncObjectArgsType), target :: gnc
@@ -802,7 +804,12 @@ contains
     ! -- NPF
     a%npf_cf = c_null_ptr
     a%npf = c_null_ptr
+    a%xt3d = c_null_ptr
     if (this%innpf > 0) then
+      if (this%npf%ixt3d /= 0) then
+        xt3d_args = this%npf%xt3d%xt3d_stage_args()
+        a%xt3d = c_loc(xt3d_args)
+      end if
       npf_cf = this%npf%npf_cf_args(this%x)
       a%npf_cf = c_loc(npf_cf)
       npf = this%npf%npf_object_args()

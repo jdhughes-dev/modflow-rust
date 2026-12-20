@@ -302,7 +302,7 @@ pub struct HfbStageArgs {
     condsav: *mut f64,
     inewton: i32,
     ivsc: i32,
-    ixt3d: i32,
+    pub ixt3d: i32,
 }
 
 /// Read the HFB stage arguments of the GWF model at memory path `model`,
@@ -443,4 +443,49 @@ pub unsafe fn run_cq_stage(s: &HfbStageArgs, hnew: &[f64], flowja: &mut [f64]) -
         );
     }
     true
+}
+
+/// The barriers between active cells for the XT3D correction (hfb_fc and,
+/// with `flows`, hfb_cq with XT3D): each barrier's lower and higher
+/// numbered cell (0-based) and its conductance. None when the Fortran must
+/// run the stage: with viscosity, whose ratios the Fortran holds.
+///
+/// # Safety
+/// `hnew` holds the model's cells.
+pub unsafe fn xt3d_barriers(
+    s: &HfbStageArgs,
+    hnew: &[f64],
+    flows: bool,
+) -> Option<Vec<(usize, usize, f64)>> {
+    if s.ivsc != 0 {
+        return None;
+    }
+    unsafe {
+        let b = s.barriers();
+        let nb = b.hydchr.len();
+        let ibound = values(s.ibound, s.nodes);
+        // without viscosity each ratio is one (visc_ratios)
+        let viscratio = vec![1.0; nb];
+        let mut condhfb = vec![0.0; nb];
+        xt3d_conductance(
+            &s.grid(),
+            &b,
+            ibound,
+            s.inewton,
+            flows,
+            hnew,
+            &viscratio,
+            &mut condhfb,
+        );
+        let mut list = Vec::new();
+        for (i, &cond) in condhfb.iter().enumerate() {
+            let (n0, m0) = b.cells(i);
+            let (n, m) = (n0.min(m0), n0.max(m0));
+            if ibound[n] == 0 || ibound[m] == 0 {
+                continue;
+            }
+            list.push((n, m, cond));
+        }
+        Some(list)
+    }
 }

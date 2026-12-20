@@ -413,18 +413,19 @@ Newton-Raphson terms run from Rust as well (`buy_stage_args`), and its
 cf stage (`buy_cf_args`, the cell elevations) and its density terms of
 the GHB, RIV, DRN, LAK, SFR, and MAW boundaries (`buy_bnd_cf_args`, which
 finds the auxiliary columns once for each cf call), and so do NPF's
-fill-coefficients and Newton-Raphson terms without XT3D or an extension
+fill-coefficients and Newton-Raphson terms without an extension
 formulation (`npf_stage_args`, which first sets up the connection
-normals), GNC's terms within one model (`gnc_stage_args`; Rust reads
-the saturated conductances from the matrix values), and HFB's barrier
-conductances without XT3D or VSC (`HfbStageArgs`). The flow stages run
+normals) and with XT3D (`xt3d_stage_args`), GNC's terms within one model
+(`gnc_stage_args`; Rust reads the saturated conductances from the matrix
+values), and HFB's barrier conductances without VSC (`HfbStageArgs`),
+with XT3D as the barrier corrections. The flow stages run
 the same way (`gwf_rs_cq_next`, for `gwf_cq`): Rust zeroes the flows,
-adds NPF's flows without XT3D or an extension formulation and STO's
+adds NPF's flows with XT3D or without an extension formulation and STO's
 change in storage without an extension formulation, and, for the GHB,
 RIV, DRN, WEL, RCH, and EVT packages it runs the cf stage of, calculates
 their terms again for the final heads and adds their flows, less, with
 the mover, what each boundary sent to it (`bnd_cq_simtomvr`). Rust also adds BUY's buoyancy flows,
-HFB's barrier flows without XT3D, GNC's corrections within one
+HFB's barrier flows (with XT3D, without VSC), GNC's corrections within one
 model, and CSUB's storage and compaction rates (`csub_stage_args`), after
 which, when material properties are updated, the Fortran checks the
 errors the update stored (`CSUB_CHECK`); it skips CHD's cf, fc, and
@@ -661,6 +662,9 @@ solution matrix; the kernels stop when the buffer is full and the Fortran
 calls them again from the next cell. The unit vector to each neighbor and
 the face normal come from the grid, so the Fortran fills them for each
 position, the vectors before each call when they depend on the saturation.
+For the GWF stages run from Rust (`xt3d_stage_args`), Rust refills the
+vectors itself with the DIS, DISV, or DISU kernel and adds each buffer to
+the matrix values.
 The library `matmul` gfortran calls in `tranvc` fuses its multiply-adds, so
 those sums use `mul_add`; the other products, including the rotation of the
 conductivity tensor, are not fused. Both were checked against the upstream

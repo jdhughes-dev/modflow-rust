@@ -31,7 +31,7 @@ pub struct Barriers<'a> {
 
 impl Barriers<'_> {
     /// Cells (0-based) of barrier i.
-    fn cells(&self, i: usize) -> (usize, usize) {
+    pub fn cells(&self, i: usize) -> (usize, usize) {
         (self.noden[i] as usize - 1, self.nodem[i] as usize - 1)
     }
 

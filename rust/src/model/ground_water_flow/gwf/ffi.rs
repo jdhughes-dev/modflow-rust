@@ -37,7 +37,7 @@ use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
 use crate::model::ground_water_flow::gwf_hfb::ffi::{
     HfbStageArgs, run_cq_stage as run_hfb_cq, run_fc_stage as run_hfb_fc,
-    stage_args_from_store as hfb_from_store,
+    stage_args_from_store as hfb_from_store, xt3d_barriers as hfb_xt3d_barriers,
 };
 use crate::model::ground_water_flow::gwf_mvr::GwfMvr;
 use crate::model::ground_water_flow::gwf_npf::ffi::{
@@ -59,6 +59,11 @@ use crate::model::model_utilities::boundary_package::{
 };
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
 use crate::model::model_utilities::package_mover;
+use crate::model::model_utilities::xt3d_interface::ffi::{
+    Xt3dStageArgs, run_cq_stage as run_xt3d_cq, run_fc_stage as run_xt3d_fc,
+    run_fhfb_stage as run_xt3d_fhfb, run_flowjahfb_stage as run_xt3d_flowjahfb,
+    run_fn_stage as run_xt3d_fn,
+};
 use crate::utilities::budget::{Budget, LENBUDTXT, rate_accumulator};
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
@@ -432,6 +437,8 @@ pub struct GwfModel {
     evt: Vec<(usize, EvtArgs)>,
     /// the model's own water mover, null without one
     mvr: *mut GwfMvr,
+    /// the XT3D stage arguments of NPF, none without XT3D
+    xt3d: Option<Xt3dStageArgs>,
 }
 
 /// The stage arguments of a GWF model as the Fortran gives them: the
@@ -464,6 +471,8 @@ pub struct GwfModelArgs {
     bnd_text: *const c_char,
     /// the model's own water mover, null without one
     mvr: *mut GwfMvr,
+    /// the XT3D stage arguments of NPF, null without XT3D
+    xt3d: *const Xt3dStageArgs,
 }
 
 /// Two strings for each of `n` boundary packages (the memory path and the
@@ -726,6 +735,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         wel: Vec::new(),
         evt: Vec::new(),
         mvr: std::ptr::null_mut(),
+        xt3d: None,
     }))
 }
 
@@ -810,6 +820,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         let con_path = &h.con_path;
         h.sto = copy_one(a.sto).map(|o| with_store(|store| sto_from_store(store, path, &o)));
         h.csub = copy_one(a.csub);
+        h.xt3d = copy_one(a.xt3d);
         h.buy =
             copy_one(a.buy).map(|o| with_store(|store| buy_from_store(store, path, con_path, &o)));
         h.buy_cf = if h.p.inbuy > 0 {
@@ -957,6 +968,15 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
                 {
                     return None;
                 }
+            } else if (s.code == NPF_FC || s.code == NPF_FN)
+                && let Some(x) = &h.xt3d
+            {
+                if s.code == NPF_FC {
+                    run_xt3d_fc(x, hnew, rhs, idxglo, amat);
+                } else {
+                    run_xt3d_fn(x, hnew, rhs, idxglo, amat);
+                }
+                return None;
             } else if s.code == NPF_FC || s.code == NPF_FN {
                 if let Some(npf) = &h.npf
                     && run_npf(
@@ -983,6 +1003,13 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
                     return None;
                 }
             } else if s.code == HFB_FC {
+                if let (Some(hfb), Some(x)) = (&h.hfb, &h.xt3d)
+                    && hfb.ixt3d != 0
+                    && let Some(barriers) = hfb_xt3d_barriers(hfb, hnew, false)
+                {
+                    run_xt3d_fhfb(x, &barriers, hnew, rhs, idxglo, amat);
+                    return None;
+                }
                 if let Some(hfb) = &h.hfb
                     && run_hfb_fc(hfb, hnew, idxglo, amat)
                 {
@@ -1061,6 +1088,10 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     return None;
                 }
                 NPF_CQ => {
+                    if let Some(x) = &h.xt3d {
+                        run_xt3d_cq(x, hnew, flowja);
+                        return None;
+                    }
                     if let Some(npf) = &h.npf
                         && run_npf_cq(npf, hnew.as_ptr(), flowja.as_mut_ptr())
                     {
@@ -1074,6 +1105,13 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     }
                 }
                 HFB_CQ => {
+                    if let (Some(hfb), Some(x)) = (&h.hfb, &h.xt3d)
+                        && hfb.ixt3d != 0
+                        && let Some(barriers) = hfb_xt3d_barriers(hfb, hnew, true)
+                    {
+                        run_xt3d_flowjahfb(x, &barriers, hnew, flowja);
+                        return None;
+                    }
                     if let Some(hfb) = &h.hfb
                         && run_hfb_cq(hfb, hnew, flowja)
                     {
@@ -1313,6 +1351,7 @@ mod tests {
                 lentext: 0,
                 bnd_text: std::ptr::null(),
                 mvr: std::ptr::null_mut(),
+                xt3d: std::ptr::null(),
             };
             gwf_rs_set(&mut *h, &a);
             assert_eq!(fortran_stages(&*h, true), [(NPF_CF, 0), (BND_CF, 1)]);

@@ -3,13 +3,14 @@ module Xt3dModule
   use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
   use KindModule, only: DP, I4B
   use ConstantsModule, only: DZERO, DHALF, DONE, LENMEMPATH
-  use BaseDisModule, only: DisBaseType
+  use BaseDisModule, only: DisBaseType, GridArgsType
   use MemoryHelperModule, only: create_mem_path
   use MatrixBaseModule
   implicit none
 
   public Xt3dType
   public :: xt3d_cr
+  public :: Xt3dStageArgsType
 
   type Xt3dType
 
@@ -69,6 +70,7 @@ module Xt3dModule
     procedure :: xt3d_fn
     procedure :: xt3d_flowja
     procedure :: xt3d_da
+    procedure :: xt3d_stage_args
     procedure, private :: allocate_scalars
     procedure, private :: allocate_arrays
     procedure, private :: xt3d_iallpc
@@ -88,6 +90,16 @@ module Xt3dModule
                    angle3, sat, top, bot, ia, ja, jas, isym, mask, vc, dltot, &
                    vn, ihc, cl1, cl2, hwva, iax, jax
   end type Xt3dArgsType
+
+  !> @brief Arguments of the XT3D stages of a GWF model run from Rust
+  !<
+  type, bind(C) :: Xt3dStageArgsType
+    type(Xt3dArgsType) :: args
+    type(GridArgsType) :: grid
+    integer(c_int) :: gridkind !< 1 DIS, 2 DISV, 3 DISU
+    integer(c_int) :: njax !< number of extended neighbor positions
+    type(c_ptr) :: idxglox, qsat, amatpc, amatpcx
+  end type Xt3dStageArgsType
 
   interface
     function xt3d_rs_buffer_size(nbrmax) result(n) &
@@ -868,6 +880,35 @@ contains
       end if
     end if
   end subroutine rs_args
+
+  !> @brief Arguments of the NPF stages with XT3D for Rust
+  !!
+  !! Rust refills the vectors to the neighbors from the grid and runs the
+  !! fill-coefficients, Newton-Raphson, and flow stages (xt3d_fc, xt3d_fn,
+  !! and xt3d_flowja).
+  !<
+  function xt3d_stage_args(this) result(a)
+    ! -- dummy
+    class(Xt3dType), target :: this
+    ! -- return
+    type(Xt3dStageArgsType) :: a
+    !
+    call this%rs_args(a%args)
+    a%grid = this%dis%rs_args()
+    a%gridkind = this%dis%get_dis_enum()
+    a%njax = 0
+    a%idxglox = c_null_ptr
+    if (associated(this%idxglox)) then
+      a%njax = size(this%idxglox)
+      if (a%njax > 0) a%idxglox = c_loc(this%idxglox)
+    end if
+    a%qsat = c_null_ptr
+    if (size(this%qsat) > 0) a%qsat = c_loc(this%qsat)
+    a%amatpc = c_null_ptr
+    a%amatpcx = c_null_ptr
+    if (size(this%amatpc) > 0) a%amatpc = c_loc(this%amatpc)
+    if (size(this%amatpcx) > 0) a%amatpcx = c_loc(this%amatpcx)
+  end function xt3d_stage_args
 
   !> @brief Add the matrix terms the Rust kernel returned, in order
   !<
