@@ -69,7 +69,7 @@ module GwfModule
 
   !> @brief Solution arrays of a GWF model for the fc stages run from Rust
   type, bind(C) :: GwfMatrixArgsType
-    integer(c_int) :: nodes, nja, namat
+    integer(c_int) :: nodes, nja, namat, nrhs
     type(c_ptr) :: xold, x, rhs, ia, idxglo, amat
   end type GwfMatrixArgsType
 
@@ -88,7 +88,7 @@ module GwfModule
                              STO_FN = 24, CSUB_FN = 25, BND_FN = 26
   integer(I4B), parameter :: FLOWJA_ZERO = 30, NPF_CQ = 31, BUY_CQ = 32, &
                              HFB_CQ = 33, GNC_CQ = 34, STO_CQ = 35, &
-                             CSUB_CQ = 36, BND_CQ = 37
+                             CSUB_CQ = 36, BND_CQ = 37, BND_BUDOBJ = 38
   integer(I4B), parameter :: FLOWJA_DIAGSUM = 40, BUDGET_RESET = 41, &
                              STO_BD = 42, CSUB_BD = 43, MVR_BD = 44, &
                              BND_BD = 45, NPF_SPDIS = 46
@@ -648,6 +648,7 @@ contains
     a%nodes = this%dis%nodes
     a%nja = size(this%idxglo)
     a%namat = size(amat)
+    a%nrhs = size(this%rhs)
     a%xold = c_loc(this%xold)
     a%x = c_loc(this%x)
     a%rhs = c_loc(this%rhs)
@@ -1115,6 +1116,9 @@ contains
       case (BND_CQ)
         packobj => GetBndFromList(this%bndlist, ipak)
         call packobj%bnd_cq(this%x, this%flowja)
+      case (BND_BUDOBJ)
+        packobj => GetBndFromList(this%bndlist, ipak)
+        call packobj%bnd_fill_budobj()
       end select
     end do
   end subroutine gwf_cq

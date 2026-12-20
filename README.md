@@ -429,14 +429,18 @@ HFB's barrier flows (with XT3D, without VSC), GNC's corrections within one
 model, and CSUB's storage and compaction rates (`csub_stage_args`), after
 which, when material properties are updated, the Fortran checks the
 errors the update stored (`CSUB_CHECK`); it skips CHD's cf, fc, and
-flow stages, which do nothing, and the other boundary packages
+flow stages, which do nothing; it runs MAW's cf, fc (with the mover),
+Newton-Raphson, and flow stages (`maw_cf_args`; the well rows follow
+the cells in the model's right-hand side), after which the Fortran fills
+MAW's budget object (`BND_BUDOBJ`); and the other boundary packages
 calculate their flows in the Fortran. The budget
 stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`, which passes
 the model's Rust budget): Rust adds the flows of each row to its diagonal
 (`csr_diagsum`), resets the budget, and adds STO's terms without an
 extension formulation, CSUB's storage and water compressibility terms,
 and the terms of the GHB, RIV, DRN, WEL, RCH, and
-EVT packages whose flows it calculates, with their `-TO-MVR` terms, and
+EVT packages whose flows it calculates, with their `-TO-MVR` terms, MAW's
+flows to the model, and
 CHD's flows, which it calculates in this stage from the flows of each
 constant-head cell's connections, once the exchanges have added theirs
 (`calc_chd_rate`); the
@@ -703,9 +707,10 @@ density terms, the pumping rate under the shut-off and rate-scaling
 constraints, the well storage and flowing-well terms, the Newton terms,
 the under-relaxation of the well heads, the rate convergence check, and
 the well budget terms. The Fortran reads the input, writes the messages
-and tables, fills the budget object, passes the mover inflows in and the
-pumped and flowing water out, and makes the matrix operations Rust lists,
-in order.
+and tables, and fills the budget object. When the GWF model handle runs
+MAW's stages, Rust also passes the mover inflows in and the pumped and
+flowing water out and makes the matrix operations it lists, in order;
+otherwise the Fortran does.
 
 ## Ghost-node correction
 

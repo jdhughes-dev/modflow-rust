@@ -42,6 +42,9 @@ pub const GNC_CQ: i32 = 34;
 pub const STO_CQ: i32 = 35;
 pub const CSUB_CQ: i32 = 36;
 pub const BND_CQ: i32 = 37;
+/// Fill an advanced package's budget object, which the Fortran holds,
+/// after Rust ran its flow stage.
+pub const BND_BUDOBJ: i32 = 38;
 /// Add the flows between cells to the diagonal of each row, which then
 /// holds the cell's flow residual.
 pub const FLOWJA_DIAGSUM: i32 = 40;

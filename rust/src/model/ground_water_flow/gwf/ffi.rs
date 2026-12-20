@@ -13,11 +13,11 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_BD, BND_CF, BND_CQ, BND_FC, BND_FN, BUDGET_FINALIZE, BUDGET_RESET, BUY_CF, BUY_CF_BND,
-    BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK, CSUB_CQ, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM,
-    FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG,
-    NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ, STO_FC, STO_FN, Stage, TIMES_PRINT, bd_stages,
-    cf_stages, cq_stages, fc_stages, next_stage, ot_stages,
+    BND_BD, BND_BUDOBJ, BND_CF, BND_CQ, BND_FC, BND_FN, BUDGET_FINALIZE, BUDGET_RESET, BUY_CF,
+    BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK, CSUB_CQ, CSUB_FC, CSUB_FN,
+    FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, MVR_FC,
+    NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ, STO_FC, STO_FN, Stage, TIMES_PRINT,
+    bd_stages, cf_stages, cq_stages, fc_stages, next_stage, ot_stages,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -38,6 +38,10 @@ use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
 use crate::model::ground_water_flow::gwf_hfb::ffi::{
     HfbStageArgs, run_cq_stage as run_hfb_cq, run_fc_stage as run_hfb_fc,
     stage_args_from_store as hfb_from_store, xt3d_barriers as hfb_xt3d_barriers,
+};
+use crate::model::ground_water_flow::gwf_maw::ffi::{
+    MawArgs, MawMover, run_cf_stage as run_maw_cf, run_cq_terms as run_maw_cq_terms,
+    run_fc_stage as run_maw_fc, run_fn_stage as run_maw_fn,
 };
 use crate::model::ground_water_flow::gwf_mvr::GwfMvr;
 use crate::model::ground_water_flow::gwf_npf::ffi::{
@@ -79,6 +83,7 @@ const CF_WEL: i32 = 4;
 const CF_RCH: i32 = 5;
 const CF_EVT: i32 = 6;
 const CF_CHD: i32 = 7;
+const CF_MAW: i32 = 8;
 
 /// The arguments of a boundary package's calculate-coefficients stage run
 /// from Rust: the package kind (`CF_FORTRAN` when the Fortran runs the
@@ -104,6 +109,7 @@ pub struct BndCfArgs {
     recharge: *const f64,
     area: *const f64,
     evt: *const EvtArgs,
+    maw: *const MawArgs,
 }
 
 /// Run a boundary package's calculate-coefficients stage; false when the
@@ -133,6 +139,7 @@ unsafe fn run_bnd_cf(b: &BndCfArgs) -> bool {
             }
             // CHD has no cf stage (bnd_cf)
             CF_CHD => {}
+            CF_MAW => run_maw_cf(&*b.maw),
             _ => return false,
         }
     }
@@ -420,6 +427,10 @@ pub struct GwfModel {
     bnd_mover: Vec<Option<BndMover>>,
     /// the arrays of each CHD package that Rust runs
     bnd_chd: Vec<Option<ChdArrays>>,
+    /// the MAW arguments, with the boundary package of each, which `bnd_cf`
+    /// points to, and the mover arrays of each MAW package with a mover
+    maw: Vec<(usize, MawArgs)>,
+    maw_mover: Vec<Option<MawMover>>,
     /// the budget text and the name of each boundary package
     bnd_names: Vec<(String, String)>,
     buy_bnd: Vec<BuyBndCfArgs>,
@@ -721,6 +732,8 @@ pub unsafe extern "C" fn gwf_rs_create(
         bnd_cf: Vec::new(),
         bnd_simvals: Vec::new(),
         bnd_chd: Vec::new(),
+        maw: Vec::new(),
+        maw_mover: Vec::new(),
         bnd_mover: Vec::new(),
         bnd_names: Vec::new(),
         buy_bnd: Vec::new(),
@@ -767,6 +780,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.bnd_simvals = vec![std::ptr::null_mut(); nbnd];
         h.bnd_mover = (0..nbnd).map(|_| None).collect();
         h.bnd_chd = (0..nbnd).map(|_| None).collect();
+        h.maw.clear();
+        h.maw_mover = (0..nbnd).map(|_| None).collect();
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         h.bnd_names = bnd_paths(a.bnd_text, a.lentext, nbnd);
         h.mvr = a.mvr;
@@ -783,7 +798,15 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
                 bnd_from_store(store, model, pkg, input, cf, fc);
                 bnd_arrays_from_store(store, model, pkg, input, cf);
                 h.bnd_simvals[i] = store.data_of(pkg, "SIMVALS") as *mut f64;
-                if store.scalar::<i32>(pkg, "IMOVER") != 0 {
+                if cf.kind == CF_MAW {
+                    if store.scalar::<i32>(pkg, "IMOVER") != 0 {
+                        h.maw_mover[i] = Some(MawMover {
+                            nproviders: store.scalar::<i32>(pkg, "NPROVIDERS").max(0) as usize,
+                            qformvr: store.data_of(pkg, "QFORMVR") as *mut f64,
+                            qfrommvr: store.data_of(pkg, "QFROMMVR") as *const f64,
+                        });
+                    }
+                } else if store.scalar::<i32>(pkg, "IMOVER") != 0 {
                     h.bnd_mover[i] = Some(BndMover {
                         nproviders: store.scalar::<i32>(pkg, "NPROVIDERS").max(0) as usize,
                         qformvr: store.data_of(pkg, "QFORMVR") as *mut f64,
@@ -802,6 +825,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
             if cf.kind == CF_WEL {
                 let w = with_store(|store| wel_from_store(store, model, pkg, input));
                 h.wel.push((i, w));
+            } else if cf.kind == CF_MAW {
+                h.maw.push((i, std::ptr::read(cf.maw)));
             } else if cf.kind == CF_EVT {
                 let e = with_store(|store| evt_from_store(store, model, pkg, input, &*cf.evt));
                 h.evt.push((i, e));
@@ -813,6 +838,9 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         }
         for (i, e) in &h.evt {
             h.bnd_cf[*i].evt = e;
+        }
+        for (i, m) in &h.maw {
+            h.bnd_cf[*i].maw = m;
         }
         h.buy_bnd = copy_all(a.buy_bnd, nbnd);
         h.npf_cf = copy_one(a.npf_cf);
@@ -915,6 +943,9 @@ pub struct GwfMatrixArgs {
     nodes: i32,
     nja: i32,
     namat: i32,
+    /// the model's equations, its cells and then those of its advanced
+    /// packages, such as the MAW wells
+    nrhs: i32,
     xold: *const f64,
     x: *const f64,
     rhs: *mut f64,
@@ -941,13 +972,27 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         let n = a.nodes.max(0) as usize;
         let hold = values(a.xold, n);
         let hnew = values(a.x, n);
-        let rhs = values_mut(a.rhs, n);
+        let rhs_all = values_mut(a.rhs, (a.nrhs.max(0) as usize).max(n));
         let ia = values(a.ia, n + 1);
         let idxglo = values(a.idxglo, a.nja.max(0) as usize);
         let amat = values_mut(a.amat, a.namat.max(0) as usize);
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
             let pkg = (s.ip as usize).wrapping_sub(1);
+            // MAW adds terms to the rows of its wells, after the cells
+            if (s.code == BND_FC || s.code == BND_FN)
+                && let Some(b) = h.bnd_cf.get(pkg)
+                && b.kind == CF_MAW
+            {
+                if s.code == BND_FC {
+                    let mover = h.maw_mover.get(pkg).and_then(|m| m.as_ref());
+                    run_maw_fc(&*b.maw, mover, rhs_all, amat);
+                } else {
+                    run_maw_fn(&*b.maw, rhs_all, amat);
+                }
+                return None;
+            }
+            let rhs = &mut rhs_all[..n];
             if s.code == STO_FC || s.code == STO_FN {
                 if let Some(sto) = &h.sto
                     && run_sto(sto, s.code == STO_FN, hold, hnew, rhs, ia, idxglo, amat)
@@ -1157,6 +1202,18 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                         return None;
                     }
                 }
+                BND_CQ if h.bnd_cf.get(pkg).is_some_and(|b| b.kind == CF_MAW) => {
+                    let b = &h.bnd_cf[pkg];
+                    run_maw_cf(&*b.maw);
+                    let simvals = h.bnd_simvals[pkg];
+                    if run_bnd_cq(b, simvals, None, ia, hnew, flowja) {
+                        run_maw_cq_terms(&*b.maw);
+                        return Some(Stage {
+                            code: BND_BUDOBJ,
+                            ip: s.ip,
+                        });
+                    }
+                }
                 BND_CQ => {
                     let mover = h.bnd_mover.get(pkg).and_then(|m| m.as_ref());
                     if let (Some(b), Some(&simvals)) = (h.bnd_cf.get(pkg), h.bnd_simvals.get(pkg))
@@ -1305,6 +1362,7 @@ mod tests {
             nodes: 0,
             nja: 0,
             namat: 0,
+            nrhs: 0,
             xold: std::ptr::null(),
             x: std::ptr::null(),
             rhs: std::ptr::null_mut(),

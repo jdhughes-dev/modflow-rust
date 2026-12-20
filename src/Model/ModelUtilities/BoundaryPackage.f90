@@ -119,13 +119,15 @@ module BndModule
     type(c_ptr) :: nodesontop !< RCH and EVT cells on top, null for fixed cells
     type(c_ptr) :: recharge, area !< RCH rates and cell areas
     type(c_ptr) :: evt !< EVT arguments
+    type(c_ptr) :: maw !< MAW arguments
   end type BndCfArgsType
 
   ! -- boundary package kinds whose cf stage Rust runs
   integer(I4B), parameter, public :: BND_CF_FORTRAN = 0, BND_CF_GHB = 1, &
                                      BND_CF_RIV = 2, BND_CF_DRN = 3, &
                                      BND_CF_WEL = 4, BND_CF_RCH = 5, &
-                                     BND_CF_EVT = 6, BND_CF_CHD = 7
+                                     BND_CF_EVT = 6, BND_CF_CHD = 7, &
+                                     BND_CF_MAW = 8
 
   type, extends(NumericalPackageType) :: BndType
     ! -- characters
@@ -216,6 +218,7 @@ module BndModule
     procedure :: bnd_nur
     procedure :: bnd_cc
     procedure :: bnd_cq
+    procedure :: bnd_fill_budobj
     procedure :: bnd_bd
     procedure :: bnd_ot_model_flows
     procedure :: bnd_ot_package_flows
@@ -646,6 +649,7 @@ contains
     a%recharge = c_null_ptr
     a%area = c_null_ptr
     a%evt = c_null_ptr
+    a%maw = c_null_ptr
   end function cf_args_rs
 
   !> @brief Add the nonzero diagonal term of each boundary to the matrix
@@ -732,6 +736,15 @@ contains
     !
     ! -- No addition convergence check for boundary conditions
   end subroutine bnd_cc
+
+  !> @brief Fill the budget object of an advanced package
+  !!
+  !! Called after the flow stage that Rust runs; an advanced package whose
+  !! flow stage Rust runs overrides it.
+  !<
+  subroutine bnd_fill_budobj(this)
+    class(BndType) :: this !< BndType object
+  end subroutine bnd_fill_budobj
 
   !> @brief Calculate advanced package flows.
   !!

@@ -10,7 +10,7 @@ module MawModule
                              LENFTYPE, LENPAKLOC, DHNOFLO, DHDRY, DNODATA, &
                              MAXCHARLEN, TABLEFT, TABCENTER, TABRIGHT, &
                              TABSTRING, TABUCSTRING, TABINTEGER, TABREAL, MNORMAL
-  use BndModule, only: BndType
+  use BndModule, only: BndType, BndCfArgsType, BND_CF_MAW
   use BndExtModule, only: BndExtType
   use BudgetObjectModule, only: BudgetObjectType, budgetobject_cr
   use TableModule, only: TableType, table_cr
@@ -355,6 +355,7 @@ module MawModule
     integer(I4B), dimension(:), allocatable :: opspos !< matrix positions of the Rust matrix operations
     real(DP), dimension(:), allocatable :: opsval !< values of the Rust matrix operations
     integer(I4B), dimension(:), allocatable :: opsset !< 1 to set the value, 0 to add it
+    type(MawArgsType) :: rsargs !< arguments of the stages run from Rust
     !
     ! -- type bound procedures
 
@@ -411,6 +412,8 @@ module MawModule
     ! -- budget
     procedure, private :: maw_setup_budobj
     procedure, private :: maw_fill_budobj
+    procedure :: bnd_fill_budobj => maw_fill_budobj
+    procedure :: bnd_cf_args => maw_cf_args
     ! -- table
     procedure, private :: maw_setup_tableobj
     ! -- density
@@ -4331,6 +4334,22 @@ contains
     a%opsval = c_loc(this%opsval)
     a%opsset = c_loc(this%opsset)
   end subroutine maw_args
+
+  !> @brief Arguments of the stages run from Rust
+  !!
+  !! Rust runs the cf, fc, Newton-Raphson, flow, and budget stages with
+  !! these arguments; the Fortran fills the budget object after the flow
+  !! stage.
+  !<
+  function maw_cf_args(this) result(a)
+    class(MawType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_MAW)
+    if (a%kind /= BND_CF_MAW) return
+    call this%maw_args(this%rsargs)
+    a%maw = c_loc(this%rsargs)
+  end function maw_cf_args
 
   !> @brief Make the matrix operations computed in Rust, in order
   !<

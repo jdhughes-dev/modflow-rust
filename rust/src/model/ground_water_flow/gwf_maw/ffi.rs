@@ -14,6 +14,9 @@
 use super::{MatrixOps, Maw, MawGwf, damp_weight, nur, screen_length};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
+use crate::model::model_utilities::package_mover::fc as fc_mover;
+use crate::utilities::constants::DZERO;
+use crate::utilities::matrix::matrix_base::apply_ops;
 
 #[repr(C)]
 pub struct MawArgs {
@@ -381,4 +384,89 @@ pub extern "C" fn maw_rs_damp_weight(
 #[unsafe(no_mangle)]
 pub extern "C" fn maw_rs_screen_length(dz: f64, radius: f64, omega: f64) -> f64 {
     screen_length(dz, radius, omega)
+}
+
+/// The mover arrays of a MAW package that sends water to the mover and
+/// receives it (its PackageMoverType, at the package's memory path).
+pub struct MawMover {
+    pub nproviders: usize,
+    pub qformvr: *mut f64,
+    pub qfrommvr: *const f64,
+}
+
+/// Run the MAW cf stage (maw_cf): the well and connection terms.
+///
+/// # Safety
+/// `a` holds the arrays of the module's safety contract.
+pub unsafe fn run_cf_stage(a: &MawArgs) {
+    unsafe { maw(a).cfupdate() }
+}
+
+/// Run the MAW fill-coefficients stage (maw_fc): with a mover, clear the
+/// water offered to it and use the water each active well receives; add
+/// the well and connection terms to the model right-hand side and the
+/// matrix values `amat`; then offer the mover the pumped and flowing
+/// water of each active well.
+///
+/// # Safety
+/// As for run_cf_stage; `rhs` holds the solution right-hand side.
+pub unsafe fn run_fc_stage(
+    a: &MawArgs,
+    mover: Option<&MawMover>,
+    rhs: &mut [f64],
+    amat: &mut [f64],
+) {
+    let nw = size(a.nmawwells);
+    unsafe {
+        let iboundpak = values(a.iboundpak, nw);
+        let mut qfrommvr = vec![0.0; nw];
+        if let Some(m) = mover {
+            fc_mover(values_mut(m.qformvr, m.nproviders));
+            let q = values(m.qfrommvr, nw);
+            for n in 0..nw {
+                if iboundpak[n] != 0 {
+                    qfrommvr[n] = q[n];
+                }
+            }
+        }
+        let mut ratefw = vec![0.0; nw];
+        let mut o = ops(a);
+        maw(a).fc(rhs, &qfrommvr, &mut ratefw, &mut o);
+        apply_ops(&o.ipos[..o.n], &o.value[..o.n], &o.set[..o.n], amat);
+        if let Some(m) = mover {
+            let qformvr = values_mut(m.qformvr, nw);
+            let ratesim = values(a.ratesim, nw);
+            for n in 0..nw {
+                if iboundpak[n] == 0 {
+                    continue;
+                }
+                // pumped water, then flowing water
+                if ratesim[n] < DZERO {
+                    qformvr[n] += -ratesim[n];
+                }
+                qformvr[n] += -ratefw[n];
+            }
+        }
+    }
+}
+
+/// Run the MAW Newton-Raphson stage (maw_fn).
+///
+/// # Safety
+/// As for run_fc_stage.
+pub unsafe fn run_fn_stage(a: &MawArgs, rhs: &mut [f64], amat: &mut [f64]) {
+    unsafe {
+        let mut o = ops(a);
+        maw(a).newton(rhs, &mut o);
+        apply_ops(&o.ipos[..o.n], &o.value[..o.n], &o.set[..o.n], amat);
+    }
+}
+
+/// Run the MAW flow terms after the flows to the model (maw_cq): the well
+/// flow, storage, and constant-head terms.
+///
+/// # Safety
+/// As for run_cf_stage.
+pub unsafe fn run_cq_terms(a: &MawArgs) {
+    unsafe { maw(a).cq() }
 }
