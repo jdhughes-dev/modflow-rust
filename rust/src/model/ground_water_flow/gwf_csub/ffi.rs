@@ -14,6 +14,7 @@
 
 use std::ffi::c_void;
 
+use crate::utilities::budget::{Budget, rate_accumulator};
 use crate::utilities::constants::DONE;
 
 use super::{Csub, CsubError};
@@ -505,6 +506,36 @@ pub unsafe extern "C" fn csub_rs_cq(
     nja: i32,
 ) {
     unsafe {
+        run_cq(
+            a,
+            g,
+            bud,
+            values(hnew, size(a.nodes)),
+            values(hold, size(a.nodes)),
+            gwfiss,
+            isuppress_output != 0,
+            values_mut(flowja, size(nja)),
+        );
+    }
+}
+
+/// Storage and compaction rates (see `Csub::csub_cq`) into the budget
+/// arrays `bud`.
+///
+/// # Safety
+/// The budget arrays hold the sizes `CsubBudgetArgs` gives.
+#[allow(clippy::too_many_arguments)]
+unsafe fn run_cq(
+    a: &CsubArgs,
+    g: &GridArgs,
+    bud: &CsubBudgetArgs,
+    hnew: &[f64],
+    hold: &[f64],
+    gwfiss: i32,
+    suppress: bool,
+    flowja: &mut [f64],
+) {
+    unsafe {
         let nodes = size(a.nodes);
         let nib = size(a.ninterbeds);
         let ndb = size(a.ndelaybeds);
@@ -520,14 +551,7 @@ pub unsafe extern "C" fn csub_rs_cq(
             dbflowtop: values_mut(bud.dbflowtop, ndb),
             dbflowbot: values_mut(bud.dbflowbot, ndb),
         };
-        c.csub_cq(
-            &mut b,
-            values(hnew, nodes),
-            values(hold, nodes),
-            gwfiss,
-            isuppress_output != 0,
-            values_mut(flowja, size(nja)),
-        );
+        c.csub_cq(&mut b, hnew, hold, gwfiss, suppress, flowja);
     }
 }
 
@@ -618,12 +642,13 @@ pub unsafe extern "C" fn csub_rs_interbed_assemble(
     }
 }
 
-/// The arguments of the CSUB stage of a GWF model run from Rust: the CSUB
-/// and grid arguments and the model's steady-state flag.
+/// The arguments of the CSUB stages of a GWF model run from Rust: the CSUB,
+/// grid, and budget arguments and the model's steady-state flag.
 #[repr(C)]
 pub struct CsubStageArgs {
     pub args: CsubArgs,
     pub grid: GridArgs,
+    pub budget: CsubBudgetArgs,
     pub gwfiss: i32,
 }
 
@@ -660,4 +685,56 @@ pub unsafe fn run_stage(
             }
         }
     }
+}
+
+/// Run the CSUB flow stage (csub_cq): the storage and compaction rates,
+/// added to the diagonal of `flowja`, and, unless `suppress`, the
+/// compaction totals and material properties. Returns true when the
+/// material properties are updated, so the Fortran checks the errors the
+/// update stored.
+///
+/// # Safety
+/// `hold` and `hnew` hold the model's nodes and `flowja` its connections.
+pub unsafe fn run_cq_stage(
+    s: &CsubStageArgs,
+    hold: &[f64],
+    hnew: &[f64],
+    suppress: bool,
+    flowja: &mut [f64],
+) -> bool {
+    unsafe {
+        run_cq(
+            &s.args, &s.grid, &s.budget, hnew, hold, s.gwfiss, suppress, flowja,
+        );
+    }
+    s.args.iupdatematprop != 0
+}
+
+/// Run the CSUB budget stage (csub_bd): add the coarse-grained storage,
+/// the elastic and inelastic interbed storage when there are interbeds,
+/// and the water compressibility rates to the model budget. Returns false
+/// when the names do not match the budget's, which the Fortran reports.
+///
+/// # Safety
+/// The rates hold the sizes `CsubBudgetArgs` gives.
+pub unsafe fn run_bd_stage(s: &CsubStageArgs, budget: &mut Budget) -> bool {
+    const ROWLABEL: &str = "            CSUB";
+    let nodes = size(s.args.nodes);
+    let nib = size(s.args.ninterbeds);
+    let b = &s.budget;
+    let mut terms: Vec<(&str, *mut f64, usize)> = vec![(" CSUB-CGELASTIC", b.cg_stor, nodes)];
+    if nib > 0 {
+        terms.push(("   CSUB-ELASTIC", b.storagee, nib));
+        terms.push((" CSUB-INELASTIC", b.storagei, nib));
+    }
+    terms.push((" CSUB-WATERCOMP", b.cell_wcstor, nodes));
+    let names: Vec<&str> = terms.iter().map(|t| t.0).collect();
+    if !budget.names_match(&names) {
+        return false;
+    }
+    for (text, rates, n) in terms {
+        let (rin, rout) = rate_accumulator(unsafe { values(rates, n) });
+        budget.add_entry(rin, rout, text, Some(ROWLABEL));
+    }
+    true
 }

@@ -14,10 +14,10 @@
 
 use super::{
     BND_BD, BND_CF, BND_CQ, BND_FC, BND_FN, BUDGET_FINALIZE, BUDGET_RESET, BUY_CF, BUY_CF_BND,
-    BUY_CQ, BUY_FC, BUY_FN, CSUB_CHECK, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ,
-    GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC,
-    NPF_FN, STO_BD, STO_CQ, STO_FC, STO_FN, Stage, TIMES_PRINT, bd_stages, cf_stages, cq_stages,
-    fc_stages, next_stage, ot_stages,
+    BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK, CSUB_CQ, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM,
+    FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG,
+    NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ, STO_FC, STO_FN, Stage, TIMES_PRINT, bd_stages,
+    cf_stages, cq_stages, fc_stages, next_stage, ot_stages,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -28,7 +28,9 @@ use crate::model::ground_water_flow::gwf_buy::ffi::{
     run_bnd_cf_stage as run_buy_bnd_cf, run_cf_stage as run_buy_cf, run_cq_stage as run_buy_cq,
     run_stage as run_buy, stage_args_from_store as buy_from_store,
 };
-use crate::model::ground_water_flow::gwf_csub::ffi::{CsubStageArgs, run_stage as run_csub};
+use crate::model::ground_water_flow::gwf_csub::ffi::{
+    CsubStageArgs, run_bd_stage as run_csub_bd, run_cq_stage as run_csub_cq, run_stage as run_csub,
+};
 use crate::model::ground_water_flow::gwf_drn::ffi::{drn_qformvr, gwf_drn_cf, gwf_drn_fn};
 use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
@@ -946,6 +948,7 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
 pub struct GwfFlowArgs {
     nodes: i32,
     nja: i32,
+    isuppress_output: i32,
     xold: *const f64,
     x: *const f64,
     ia: *const i32,
@@ -1011,6 +1014,18 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     if let Some(sto) = &h.sto
                         && run_sto_cq(sto, hold, hnew, ia, flowja)
                     {
+                        return None;
+                    }
+                }
+                CSUB_CQ => {
+                    if let Some(csub) = &h.csub {
+                        let suppress = a.isuppress_output != 0;
+                        if run_csub_cq(csub, hold, hnew, suppress, flowja) {
+                            return Some(Stage {
+                                code: CSUB_CHECK,
+                                ip: 0,
+                            });
+                        }
                         return None;
                     }
                 }
@@ -1080,6 +1095,13 @@ pub unsafe extern "C" fn gwf_rs_bd_next(
                 STO_BD => {
                     if let Some(sto) = &h.sto
                         && run_sto_bd(sto, budget)
+                    {
+                        return None;
+                    }
+                }
+                CSUB_BD => {
+                    if let Some(csub) = &h.csub
+                        && run_csub_bd(csub, budget)
                     {
                         return None;
                     }

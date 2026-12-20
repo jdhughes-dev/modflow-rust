@@ -125,13 +125,6 @@ module GwfCsubModule
   end type CsubArgsType
 
   !> @brief Budget arrays of a GwfCsubType passed to Rust
-  !> @brief Arguments of the CSUB stage of a GWF model run from Rust
-  type, bind(C) :: CsubStageArgsType
-    type(CsubArgsType) :: args
-    type(GridArgsType) :: grid
-    integer(c_int) :: gwfiss !< steady-state flag of the model
-  end type CsubStageArgsType
-
   type, bind(C) :: CsubBudgetArgsType
     type(c_ptr) :: cg_stor = c_null_ptr, cell_wcstor = c_null_ptr, &
                    cell_thick = c_null_ptr, storagee = c_null_ptr, &
@@ -139,6 +132,14 @@ module GwfCsubModule
                    tcompi = c_null_ptr, dbflowtop = c_null_ptr, &
                    dbflowbot = c_null_ptr
   end type CsubBudgetArgsType
+
+  !> @brief Arguments of the CSUB stages of a GWF model run from Rust
+  type, bind(C) :: CsubStageArgsType
+    type(CsubArgsType) :: args
+    type(GridArgsType) :: grid
+    type(CsubBudgetArgsType) :: budget
+    integer(c_int) :: gwfiss !< steady-state flag of the model
+  end type CsubStageArgsType
 
   ! CSUB type
   type, extends(NumericalPackageType) :: GwfCsubType
@@ -1751,10 +1752,11 @@ contains
     !
     a%args = this%csub_args()
     a%grid = this%dis%rs_args()
+    a%budget = this%csub_budget_args()
     a%gwfiss = this%gwfiss
   end function csub_stage_args
 
-  !> @brief Stop for the errors the CSUB terms stored (csub_fc)
+  !> @brief Stop for the errors the CSUB terms stored (csub_fc, csub_cq)
   !<
   subroutine csub_check(this)
     class(GwfCsubType) :: this

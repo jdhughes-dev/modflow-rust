@@ -73,7 +73,7 @@ module GwfModule
   end type GwfMatrixArgsType
 
   type, bind(C) :: GwfFlowArgsType
-    integer(c_int) :: nodes, nja
+    integer(c_int) :: nodes, nja, isuppress_output
     type(c_ptr) :: xold, x, ia, flowja
   end type GwfFlowArgsType
 
@@ -1063,6 +1063,7 @@ contains
       call this%gwf_rs_refresh()
     a%nodes = this%dis%nodes
     a%nja = this%nja
+    a%isuppress_output = isuppress_output
     a%xold = c_loc(this%xold)
     a%x = c_loc(this%x)
     a%ia = c_loc(this%ia)
@@ -1096,6 +1097,8 @@ contains
       case (CSUB_CQ)
         call this%csub%csub_cq(this%dis%nodes, this%x, this%xold, &
                                isuppress_output, this%flowja)
+      case (CSUB_CHECK)
+        call this%csub%csub_check()
       case (BND_CF)
         packobj => GetBndFromList(this%bndlist, ipak)
         call packobj%bnd_cf()

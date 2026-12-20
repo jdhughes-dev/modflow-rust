@@ -424,15 +424,18 @@ change in storage without an extension formulation, and, for the GHB,
 RIV, DRN, WEL, RCH, and EVT packages it runs the cf stage of, calculates
 their terms again for the final heads and adds their flows, less, with
 the mover, what each boundary sent to it (`bnd_cq_simtomvr`). Rust also adds BUY's buoyancy flows,
-HFB's barrier flows without XT3D, and GNC's corrections within one
-model; CSUB and the other boundary packages calculate their flows in the
-Fortran. The budget
+HFB's barrier flows without XT3D, GNC's corrections within one
+model, and CSUB's storage and compaction rates (`csub_stage_args`), after
+which, when material properties are updated, the Fortran checks the
+errors the update stored (`CSUB_CHECK`); the other boundary packages
+calculate their flows in the Fortran. The budget
 stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`, which passes
 the model's Rust budget): Rust adds the flows of each row to its diagonal
 (`csr_diagsum`), resets the budget, and adds STO's terms without an
-extension formulation and the terms of the GHB, RIV, DRN, WEL, RCH, and
+extension formulation, CSUB's storage and water compressibility terms,
+and the terms of the GHB, RIV, DRN, WEL, RCH, and
 EVT packages whose flows it calculates, with their `-TO-MVR` terms; the
-Fortran adds the CSUB, mover, and other boundary package terms, and any term whose name does
+Fortran adds the mover and other boundary package terms, and any term whose name does
 not match the budget's, which it reports, and calculates the NPF
 specific discharge when it is asked for. The output stages run the same way
 (`gwf_rs_ot_next`, for `gwf_ot`): Rust orders the observations, the saved
@@ -593,8 +596,8 @@ holds the storage and compaction rates of each step, with the compaction
 totals and the flows across the top and bottom of each delay interbed, and
 the delay interbed changes the convergence check compares. The compaction
 relations are in `compaction_util.rs`. The Fortran keeps input, the
-assembly of the terms into the matrix, the convergence check tolerances and
-report, the budget tables, output, and observations, and replaces the
+convergence check tolerances and
+report, output, and observations, and replaces the
 stress, coarse, nodelay, delay, and budget submodules with wrappers. Thickness and porosity arrays that are not
 updated alias their initial arrays in Fortran and are passed to Rust as
 null. Errors found in Rust (a compacted thickness or porosity at or below
