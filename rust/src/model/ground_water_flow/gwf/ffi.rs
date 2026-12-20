@@ -28,6 +28,7 @@ use crate::model::ground_water_flow::gwf_buy::ffi::{
     run_bnd_cf_stage as run_buy_bnd_cf, run_cf_stage as run_buy_cf, run_cq_stage as run_buy_cq,
     run_stage as run_buy, stage_args_from_store as buy_from_store,
 };
+use crate::model::ground_water_flow::gwf_chd::{ChdRates, calc_rate as calc_chd_rate};
 use crate::model::ground_water_flow::gwf_csub::ffi::{
     CsubStageArgs, run_bd_stage as run_csub_bd, run_cq_stage as run_csub_cq, run_stage as run_csub,
 };
@@ -72,6 +73,7 @@ const CF_DRN: i32 = 3;
 const CF_WEL: i32 = 4;
 const CF_RCH: i32 = 5;
 const CF_EVT: i32 = 6;
+const CF_CHD: i32 = 7;
 
 /// The arguments of a boundary package's calculate-coefficients stage run
 /// from Rust: the package kind (`CF_FORTRAN` when the Fortran runs the
@@ -124,6 +126,8 @@ unsafe fn run_bnd_cf(b: &BndCfArgs) -> bool {
                 move_to_highest_active(b);
                 gwf_evt_cf(&b.args, b.evt, b.nodesontop, b.hcof, b.rhs);
             }
+            // CHD has no cf stage (bnd_cf)
+            CF_CHD => {}
             _ => return false,
         }
     }
@@ -169,7 +173,7 @@ unsafe fn run_bnd_fn(
     let mut terms = vec![0.0; nb];
     unsafe {
         match b.kind {
-            CF_GHB | CF_RIV => return true,
+            CF_GHB | CF_RIV | CF_CHD => return true,
             CF_DRN => {
                 if b.iauxddrncol == 0 {
                     return true;
@@ -214,6 +218,10 @@ unsafe fn run_bnd_fc(
     rhs: &mut [f64],
     amat: &mut [f64],
 ) -> bool {
+    // CHD adds no terms (chd_fc)
+    if cf.is_some_and(|b| b.kind == CF_CHD) {
+        return true;
+    }
     let (Some(m), Some(b)) = (mover, cf) else {
         return unsafe { run_fc_stage(fc, ia, idxglo, rhs, amat) };
     };
@@ -264,6 +272,10 @@ unsafe fn run_bnd_cq(
 ) -> bool {
     if b.kind == CF_FORTRAN || simvals.is_null() {
         return false;
+    }
+    // CHD calculates its flows in the budget stage (chd_cq)
+    if b.kind == CF_CHD {
+        return true;
     }
     let nb = b.args.nbound.max(0) as usize;
     unsafe {
@@ -330,6 +342,59 @@ unsafe fn run_bnd_bd(
     true
 }
 
+/// The arrays of a CHD package that Rust runs the budget stage of: the
+/// flows into and out of each constant-head cell from active cells, and the
+/// model's connections.
+struct ChdArrays {
+    ratein: *mut f64,
+    rateout: *mut f64,
+    ja: *const i32,
+}
+
+/// Calculate the flow into each constant-head cell from the flows of its
+/// connections, store it in `simvals` and the CHD terms, and add it to the
+/// diagonal of `flowja`, then add the flows in from and out to active cells
+/// to the model budget (chd_bd, calc_chd_rate); false when the text does
+/// not match the budget's, which the Fortran reports.
+#[allow(clippy::too_many_arguments)]
+unsafe fn run_chd_bd(
+    b: &BndCfArgs,
+    simvals: *mut f64,
+    c: &ChdArrays,
+    text: &str,
+    name: &str,
+    ia: &[i32],
+    flowja: &mut [f64],
+    budget: &mut Budget,
+) -> bool {
+    if !budget.names_match(&[text]) {
+        return false;
+    }
+    let nb = b.args.nbound.max(0) as usize;
+    unsafe {
+        let ratein = values_mut(c.ratein, nb);
+        let rateout = values_mut(c.rateout, nb);
+        calc_chd_rate(
+            values(b.args.nodelist, nb),
+            values(b.args.ibound, b.args.nodes.max(0) as usize),
+            ia,
+            values(c.ja, flowja.len()),
+            flowja,
+            ChdRates {
+                rhs: values_mut(b.rhs, nb),
+                hcof: values_mut(b.hcof, nb),
+                simvals: values_mut(simvals, nb),
+                ratein,
+                rateout,
+            },
+        );
+        let (rin, _) = rate_accumulator(values(c.ratein, nb));
+        let (rout, _) = rate_accumulator(values(c.rateout, nb));
+        budget.add_entry(rin, rout, text, Some(name));
+    }
+    true
+}
+
 /// The stage arguments of a GWF model: the packages in use and, for each
 /// stage Rust runs, its arguments (empty or none when the Fortran runs it).
 pub struct GwfModel {
@@ -348,6 +413,8 @@ pub struct GwfModel {
     /// the mover arrays of each boundary package that Rust runs and that
     /// sends water to the mover
     bnd_mover: Vec<Option<BndMover>>,
+    /// the arrays of each CHD package that Rust runs
+    bnd_chd: Vec<Option<ChdArrays>>,
     /// the budget text and the name of each boundary package
     bnd_names: Vec<(String, String)>,
     buy_bnd: Vec<BuyBndCfArgs>,
@@ -644,6 +711,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         bnd_fc: Vec::new(),
         bnd_cf: Vec::new(),
         bnd_simvals: Vec::new(),
+        bnd_chd: Vec::new(),
         bnd_mover: Vec::new(),
         bnd_names: Vec::new(),
         buy_bnd: Vec::new(),
@@ -688,6 +756,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.evt.clear();
         h.bnd_simvals = vec![std::ptr::null_mut(); nbnd];
         h.bnd_mover = (0..nbnd).map(|_| None).collect();
+        h.bnd_chd = (0..nbnd).map(|_| None).collect();
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         h.bnd_names = bnd_paths(a.bnd_text, a.lentext, nbnd);
         h.mvr = a.mvr;
@@ -699,6 +768,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
                 continue;
             }
             let model = &h.path;
+            let con_path = &h.con_path;
             with_store(|store| {
                 bnd_from_store(store, model, pkg, input, cf, fc);
                 bnd_arrays_from_store(store, model, pkg, input, cf);
@@ -709,6 +779,13 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
                         qformvr: store.data_of(pkg, "QFORMVR") as *mut f64,
                         qtomvr: store.data_of(pkg, "QTOMVR") as *const f64,
                         simtomvr: store.data_of(pkg, "SIMTOMVR") as *mut f64,
+                    });
+                }
+                if cf.kind == CF_CHD {
+                    h.bnd_chd[i] = Some(ChdArrays {
+                        ratein: store.data_of(pkg, "RATECHDIN") as *mut f64,
+                        rateout: store.data_of(pkg, "RATECHDOUT") as *mut f64,
+                        ja: store.data_of(con_path, "JA") as *const i32,
                     });
                 }
             });
@@ -1107,6 +1184,17 @@ pub unsafe extern "C" fn gwf_rs_bd_next(
                     }
                 }
                 BND_BD => {
+                    if let (Some(b), Some(&simvals), Some((text, name)), Some(Some(c))) = (
+                        h.bnd_cf.get(pkg),
+                        h.bnd_simvals.get(pkg),
+                        h.bnd_names.get(pkg),
+                        h.bnd_chd.get(pkg),
+                    ) {
+                        if run_chd_bd(b, simvals, c, text, name, ia, flowja, budget) {
+                            return None;
+                        }
+                        return Some(s);
+                    }
                     if let (Some(b), Some(&simvals), Some((text, name))) = (
                         h.bnd_cf.get(pkg),
                         h.bnd_simvals.get(pkg),

@@ -125,7 +125,7 @@ module BndModule
   integer(I4B), parameter, public :: BND_CF_FORTRAN = 0, BND_CF_GHB = 1, &
                                      BND_CF_RIV = 2, BND_CF_DRN = 3, &
                                      BND_CF_WEL = 4, BND_CF_RCH = 5, &
-                                     BND_CF_EVT = 6
+                                     BND_CF_EVT = 6, BND_CF_CHD = 7
 
   type, extends(NumericalPackageType) :: BndType
     ! -- characters

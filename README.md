@@ -427,14 +427,18 @@ the mover, what each boundary sent to it (`bnd_cq_simtomvr`). Rust also adds BUY
 HFB's barrier flows without XT3D, GNC's corrections within one
 model, and CSUB's storage and compaction rates (`csub_stage_args`), after
 which, when material properties are updated, the Fortran checks the
-errors the update stored (`CSUB_CHECK`); the other boundary packages
+errors the update stored (`CSUB_CHECK`); it skips CHD's cf, fc, and
+flow stages, which do nothing, and the other boundary packages
 calculate their flows in the Fortran. The budget
 stages run the same way (`gwf_rs_bd_next`, for `gwf_bd`, which passes
 the model's Rust budget): Rust adds the flows of each row to its diagonal
 (`csr_diagsum`), resets the budget, and adds STO's terms without an
 extension formulation, CSUB's storage and water compressibility terms,
 and the terms of the GHB, RIV, DRN, WEL, RCH, and
-EVT packages whose flows it calculates, with their `-TO-MVR` terms; the
+EVT packages whose flows it calculates, with their `-TO-MVR` terms, and
+CHD's flows, which it calculates in this stage from the flows of each
+constant-head cell's connections, once the exchanges have added theirs
+(`calc_chd_rate`); the
 Fortran adds the mover and other boundary package terms, and any term whose name does
 not match the budget's, which it reports, and calculates the NPF
 specific discharge when it is asked for. The output stages run the same way

@@ -7,7 +7,7 @@ module ChdModule
   use SimModule, only: count_errors, store_error, store_error_filename
   use MemoryHelperModule, only: create_mem_path
   use ObsModule, only: DefaultObsIdProcessor
-  use BndModule, only: BndType, BndArgsType
+  use BndModule, only: BndType, BndArgsType, BndCfArgsType, BND_CF_CHD
   use BndExtModule, only: BndExtType
   use ObserveModule, only: ObserveType
   use TimeSeriesLinkModule, only: TimeSeriesLinkType, &
@@ -52,6 +52,7 @@ module ChdModule
     procedure :: bnd_fc => chd_fc
     procedure :: bnd_cq => chd_cq
     procedure :: bnd_bd => chd_bd
+    procedure :: bnd_cf_args => chd_cf_args
     procedure :: bnd_da => chd_da
     procedure :: allocate_arrays => chd_allocate_arrays
     procedure :: define_listlabel
@@ -310,6 +311,19 @@ contains
     call model_budget%addentry(ratin, ratout, delt, this%text, &
                                isuppress_output, this%packName)
   end subroutine chd_bd
+
+  !> @brief Arguments of the stages run from Rust
+  !!
+  !! Rust skips the cf, fc, and flow stages, which do nothing, and runs the
+  !! budget stage: the rates of calc_chd_rate and the budget entry. It reads
+  !! the node list, terms, and rates from the memory store.
+  !<
+  function chd_cf_args(this) result(a)
+    class(ChdType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_CHD)
+  end function chd_cf_args
 
   !> @brief Deallocate memory
   !<
