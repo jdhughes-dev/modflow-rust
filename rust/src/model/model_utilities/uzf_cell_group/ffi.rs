@@ -7,7 +7,7 @@ use crate::model::model_utilities::discretization_base::ffi::size;
 /// The arrays of a UzfCellGroupType.
 #[repr(C)]
 pub struct UzfCellArgs {
-    ncells: i32,
+    pub ncells: i32,
     nwaves_max: i32,
     itmuni: i32,
     ntrailwaves: *mut i32,

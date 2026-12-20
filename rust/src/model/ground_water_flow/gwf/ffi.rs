@@ -62,6 +62,11 @@ use crate::model::ground_water_flow::gwf_sto::ffi::{
     StoObjectArgs, StoStageArgs, run_bd_stage as run_sto_bd, run_cq_stage as run_sto_cq,
     run_stage as run_sto, stage_args_from_store as sto_from_store,
 };
+use crate::model::ground_water_flow::gwf_uzf::ffi::{
+    UzfStageArgs, run_bd_stage as run_uzf_bd, run_cf_stage as run_uzf_cf,
+    run_cq_solve as run_uzf_cq_solve, run_cq_terms as run_uzf_cq_terms, run_fc_stage as run_uzf_fc,
+    run_fn_stage as run_uzf_fn,
+};
 use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
 use crate::model::model_utilities::boundary_package::ffi::{
     BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
@@ -94,6 +99,7 @@ const CF_CHD: i32 = 7;
 const CF_MAW: i32 = 8;
 const CF_LAK: i32 = 9;
 const CF_SFR: i32 = 10;
+const CF_UZF: i32 = 11;
 
 /// The arguments of a boundary package's calculate-coefficients stage run
 /// from Rust: the package kind (`CF_FORTRAN` when the Fortran runs the
@@ -122,6 +128,7 @@ pub struct BndCfArgs {
     maw: *const MawArgs,
     lak: *const LakArgs,
     sfr: *const SfrArgs,
+    uzf: *const UzfStageArgs,
 }
 
 /// Run a boundary package's calculate-coefficients stage; false when the
@@ -450,6 +457,8 @@ pub struct GwfModel {
     /// the SFR arguments and arrays, as for LAK
     sfr: Vec<(usize, SfrArgs)>,
     sfr_arrays: Vec<Option<SfrStageArrays>>,
+    /// the UZF stage arguments, as for MAW
+    uzf: Vec<(usize, UzfStageArgs)>,
     /// the budget text and the name of each boundary package
     bnd_names: Vec<(String, String)>,
     buy_bnd: Vec<BuyBndCfArgs>,
@@ -757,6 +766,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         lak_arrays: Vec::new(),
         sfr: Vec::new(),
         sfr_arrays: Vec::new(),
+        uzf: Vec::new(),
         bnd_mover: Vec::new(),
         bnd_names: Vec::new(),
         buy_bnd: Vec::new(),
@@ -808,6 +818,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.lak.clear();
         h.lak_arrays = (0..nbnd).map(|_| None).collect();
         h.sfr.clear();
+        h.uzf.clear();
         h.sfr_arrays = (0..nbnd).map(|_| None).collect();
         let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
         h.bnd_names = bnd_paths(a.bnd_text, a.lentext, nbnd);
@@ -864,6 +875,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
                             0
                         },
                     });
+                } else if cf.kind == CF_UZF {
+                    // UZF's mover arguments come with its stage arguments
                 } else if cf.kind == CF_MAW {
                     if store.scalar::<i32>(pkg, "IMOVER") != 0 {
                         h.maw_mover[i] = Some(MawMover {
@@ -897,6 +910,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
                 h.lak.push((i, std::ptr::read(cf.lak)));
             } else if cf.kind == CF_SFR {
                 h.sfr.push((i, std::ptr::read(cf.sfr)));
+            } else if cf.kind == CF_UZF {
+                h.uzf.push((i, std::ptr::read(cf.uzf)));
             } else if cf.kind == CF_EVT {
                 let e = with_store(|store| evt_from_store(store, model, pkg, input, &*cf.evt));
                 h.evt.push((i, e));
@@ -917,6 +932,9 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         }
         for (i, f) in &h.sfr {
             h.bnd_cf[*i].sfr = f;
+        }
+        for (i, u) in &h.uzf {
+            h.bnd_cf[*i].uzf = u;
         }
         h.buy_bnd = copy_all(a.buy_bnd, nbnd);
         h.npf_cf = copy_one(a.npf_cf);
@@ -974,6 +992,12 @@ pub unsafe extern "C" fn gwf_rs_cf_next(
                 };
             }
             if s.code == BND_CF
+                && let Some(u) = uzf_stage(h, s.ip as usize - 1)
+            {
+                run_uzf_cf(u);
+                return None;
+            }
+            if s.code == BND_CF
                 && let Some((_, arrays, b, _)) = sfr_stage(h, s.ip as usize - 1)
             {
                 run_sfr_cf(b.args.nbound.max(0) as usize, arrays, &b.grid, ibound_of(b));
@@ -1019,6 +1043,16 @@ unsafe fn lak_stage(h: &GwfModel, pkg: usize) -> Option<(&LakArgs, &LakStageArra
     }
     let arrays = h.lak_arrays.get(pkg)?.as_ref()?;
     Some((unsafe { &*b.lak }, arrays, b))
+}
+
+/// The stage arguments of boundary package `pkg` (0-based) when it is a
+/// UZF package whose stages Rust runs.
+unsafe fn uzf_stage(h: &GwfModel, pkg: usize) -> Option<&UzfStageArgs> {
+    let b = h.bnd_cf.get(pkg)?;
+    if b.kind != CF_UZF {
+        return None;
+    }
+    Some(unsafe { &*b.uzf })
 }
 
 /// The model's `ibound`, as a boundary package's arguments point to it.
@@ -1097,6 +1131,21 @@ pub unsafe extern "C" fn gwf_rs_fc_next(
         let mut k = (*next).max(0) as usize;
         let found = next_stage(&stages, &mut k, |s| {
             let pkg = (s.ip as usize).wrapping_sub(1);
+            if (s.code == BND_FC || s.code == BND_FN)
+                && let Some(u) = uzf_stage(h, pkg)
+            {
+                let rhs = &mut rhs_all[..n];
+                if s.code == BND_FN {
+                    run_uzf_fn(u, ia, idxglo, rhs, amat);
+                    return None;
+                }
+                // the Fortran reports a failed solve
+                return if run_uzf_fc(u, ia, idxglo, rhs, amat) {
+                    None
+                } else {
+                    Some(s)
+                };
+            }
             if (s.code == BND_FC || s.code == BND_FN)
                 && let Some((f, arrays, b, fc)) = sfr_stage(h, pkg)
             {
@@ -1334,6 +1383,10 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     }
                 }
                 BND_CF => {
+                    if let Some(u) = uzf_stage(h, pkg) {
+                        run_uzf_cf(u);
+                        return None;
+                    }
                     if let Some((_, arrays, b, _)) = sfr_stage(h, pkg) {
                         run_sfr_cf(b.args.nbound.max(0) as usize, arrays, &b.grid, ibound_of(b));
                         return None;
@@ -1352,6 +1405,20 @@ pub unsafe extern "C" fn gwf_rs_cq_next(
                     if let Some(b) = h.buy_bnd.get(pkg) {
                         run_buy_bnd_cf(b, hnew.as_ptr());
                         return None;
+                    }
+                }
+                BND_CQ if uzf_stage(h, pkg).is_some() && !h.bnd_simvals[pkg].is_null() => {
+                    let u = uzf_stage(h, pkg).unwrap();
+                    let simvals = h.bnd_simvals[pkg];
+                    // the Fortran reports a failed solve
+                    if run_uzf_cq_solve(u)
+                        && run_bnd_cq(&h.bnd_cf[pkg], simvals, None, ia, hnew, flowja)
+                    {
+                        run_uzf_cq_terms(u);
+                        return Some(Stage {
+                            code: BND_BUDOBJ,
+                            ip: s.ip,
+                        });
                     }
                 }
                 BND_CQ if sfr_stage(h, pkg).is_some() => {
@@ -1454,6 +1521,12 @@ pub unsafe extern "C" fn gwf_rs_bd_next(
                     }
                 }
                 BND_BD => {
+                    if let (Some(u), Some((_, name))) = (uzf_stage(h, pkg), h.bnd_names.get(pkg)) {
+                        if run_uzf_bd(u, name, budget) {
+                            return None;
+                        }
+                        return Some(s);
+                    }
                     if let (Some(b), Some(&simvals), Some((text, name)), Some(Some(c))) = (
                         h.bnd_cf.get(pkg),
                         h.bnd_simvals.get(pkg),

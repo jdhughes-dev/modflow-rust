@@ -16,7 +16,7 @@ module UzfModule
   use MemoryManagerExtModule, only: mem_set_value, memorystore_release
   use MemoryHelperModule, only: create_mem_path
   use SparseModule, only: sparsematrix
-  use BndModule, only: BndType
+  use BndModule, only: BndType, BndCfArgsType, BND_CF_UZF
   use BndExtModule, only: BndExtType
   use CharacterStringModule, only: CharacterStringType
   use UzfCellGroupModule, only: UzfCellGroupType, UzfCellArgsType
@@ -53,6 +53,16 @@ module UzfModule
     integer(c_int) :: imover
   end type UzfArgsType
 
+  !> @brief Arguments of the package's stages run from Rust
+  type, bind(C) :: UzfStageArgsType
+    type(UzfCellArgsType) :: cells !< cell group arguments
+    type(UzfArgsType) :: pkg !< package arguments
+    type(c_ptr) :: gwet !< groundwater evapotranspiration of the cells
+    type(c_ptr) :: totfluxtot !< total flux of the last solve
+    real(c_double) :: delt !< time step length
+    integer(c_int) :: nproviders !< cells that provide water to the mover
+  end type UzfStageArgsType
+
   interface
     function uzf_rs_solve(c, a, reset_state, delt, totfluxtot) result(ierr) &
       bind(C, name='uzf_rs_solve')
@@ -83,6 +93,7 @@ module UzfModule
   end interface
 
   type, extends(BndExtType) :: UzfType
+    type(UzfStageArgsType) :: rsargs !< arguments of the stages run from Rust
     ! output integers
     integer(I4B), pointer :: iprwcont => null()
     integer(I4B), pointer :: iwcontout => null()
@@ -213,6 +224,8 @@ module UzfModule
     ! -- budget
     procedure, private :: uzf_setup_budobj
     procedure, private :: uzf_fill_budobj
+    procedure :: bnd_fill_budobj => uzf_fill_budobj
+    procedure :: bnd_cf_args => uzf_cf_args
 
   end type UzfType
 
@@ -1504,6 +1517,34 @@ contains
       call store_error(errmsg, terminate=.TRUE.)
     end if
   end subroutine uzf_solve
+
+  !> @brief Arguments of the stages run from Rust
+  !!
+  !! Rust runs the cf, fc, Newton-Raphson, flow, and budget stages with
+  !! these arguments; the Fortran fills the budget object after the flow
+  !! stage and reports a failed solve.
+  !<
+  function uzf_cf_args(this) result(a)
+    ! -- modules
+    use TdisModule, only: delt
+    ! -- dummy
+    class(UzfType), target :: this
+    ! -- return
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_UZF)
+    if (a%kind /= BND_CF_UZF) return
+    this%rsargs%cells = this%uzfobj%rs_args()
+    this%rsargs%pkg = this%uzf_args()
+    this%rsargs%gwet = c_loc(this%uzfobj%gwet)
+    this%rsargs%totfluxtot = c_loc(this%totfluxtot)
+    this%rsargs%delt = delt
+    this%rsargs%nproviders = 0
+    if (this%imover == 1) then
+      this%rsargs%nproviders = this%pakmvrobj%nproviders
+    end if
+    a%uzf = c_loc(this%rsargs)
+  end function uzf_cf_args
 
   !> @brief Package arrays and flags for Rust
   !<
