@@ -1,0 +1,153 @@
+//! One outer iteration of a numerical solution run from Rust (solve and
+//! sln_buildsystem of NumericalSolution.f90), for a solution of one GWF
+//! model with no exchanges whose stages the GWF model handle runs.
+//!
+//! The driver walks the stages of the outer iteration (`solve_stage`). It
+//! runs the solution's own array stages, resets the system, and runs the
+//! GWF model's cf and fc stages through its handle, and hands the Fortran
+//! each stage it must run itself: the stages of other packages, the
+//! resets and synchronization of the models, the linear solve, the
+//! convergence checks, and the tables. Without a GWF handle it hands the
+//! Fortran every stage, as `solve_stage` gives them.
+
+use super::stages::{
+    BUILD, CALCDX, DV_SCALE, DV_UNSCALE, EXG_CC, MODEL_NR, SolveSettings, solve_stage,
+};
+use super::{calcdx, dvscale, dvunscale, maxval};
+use crate::model::ground_water_flow::gwf::ffi::{
+    GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
+};
+use std::slice::{from_raw_parts, from_raw_parts_mut};
+
+// The stages of building the system the Fortran runs, shared with
+// NumericalSolution.f90 (STAGE_ and the same name there)
+pub const MODEL_RESET: i32 = 61;
+pub const SYNC_BFR_EXG_CF: i32 = 62;
+pub const SYNC_BFR_EXG_FC: i32 = 63;
+pub const MODEL_CF: i32 = 64;
+pub const MODEL_FC: i32 = 65;
+
+/// The solution arrays of an outer iteration and the GWF model handle and
+/// matrix arguments of its model, null when the Fortran runs the stages.
+/// `x`, `xtemp`, `rhs`, `active`, and `dxold` hold `neq` values and
+/// `amat` holds `namat`.
+#[repr(C)]
+pub struct SlnStageArgs {
+    neq: i32,
+    namat: i32,
+    x: *mut f64,
+    xtemp: *const f64,
+    rhs: *mut f64,
+    amat: *mut f64,
+    active: *const i32,
+    dxold: *mut f64,
+    dscale: *mut f64,
+    gwf: *const GwfModel,
+    gwf_matrix: *const GwfMatrixArgs,
+}
+
+// Where the driver is in an outer iteration (the Fortran keeps it): the
+// position in the order of its stages, the step of building the system
+// (0 outside it), and the position in the GWF model's stages
+const SOLVE: usize = 0;
+const BUILD_STEP: usize = 1;
+const MODEL_NEXT: usize = 2;
+
+// The steps of building the system (sln_buildsystem)
+const RESET_SYSTEM: i32 = 1;
+const RESET_MODEL: i32 = 2;
+const SYNC_CF: i32 = 3;
+const RUN_CF: i32 = 4;
+const SYNC_FC: i32 = 5;
+const RUN_FC: i32 = 6;
+
+/// The next stage of outer iteration `kiter` for the Fortran to run, after
+/// running those Rust runs: the stage code, with, for a GWF cf or fc
+/// stage, the GWF stage code in `sub` and its package in `ipak`; 0 when
+/// the iteration is done. `icnvg` is the iteration's closure flag, as the
+/// earlier stages left it.
+///
+/// # Safety
+/// The arrays and handles of `a` are those of the solution and its model.
+#[allow(clippy::too_many_arguments)]
+pub unsafe fn next(
+    a: &SlnStageArgs,
+    s: &SolveSettings,
+    icnvg: i32,
+    kiter: i32,
+    cursor: &mut [i32; 3],
+    sub: &mut i32,
+    ipak: &mut i32,
+) -> i32 {
+    let neq = a.neq.max(0) as usize;
+    loop {
+        if cursor[BUILD_STEP] > 0 {
+            let step = cursor[BUILD_STEP];
+            cursor[BUILD_STEP] += 1;
+            match step {
+                RESET_SYSTEM => unsafe {
+                    from_raw_parts_mut(a.amat, a.namat.max(0) as usize).fill(0.0);
+                    from_raw_parts_mut(a.rhs, neq).fill(0.0);
+                },
+                RESET_MODEL => return MODEL_RESET,
+                SYNC_CF => return SYNC_BFR_EXG_CF,
+                SYNC_FC => return SYNC_BFR_EXG_FC,
+                RUN_CF | RUN_FC => {
+                    let (h, m) = unsafe { (&*a.gwf, &*a.gwf_matrix) };
+                    let found = unsafe {
+                        if step == RUN_CF {
+                            gwf_rs_cf_next(h, kiter, m.x(), &mut cursor[MODEL_NEXT], sub, ipak)
+                        } else {
+                            // the solution builds with Newton-Raphson terms
+                            gwf_rs_fc_next(h, 1, m, &mut cursor[MODEL_NEXT], sub, ipak)
+                        }
+                    };
+                    if found != 0 {
+                        // the step goes on after the Fortran stage
+                        cursor[BUILD_STEP] = step;
+                        return if step == RUN_CF { MODEL_CF } else { MODEL_FC };
+                    }
+                    cursor[MODEL_NEXT] = 0;
+                    if step == RUN_FC {
+                        cursor[BUILD_STEP] = 0;
+                    }
+                }
+                _ => cursor[BUILD_STEP] = 0,
+            }
+            continue;
+        }
+        let mut k = cursor[SOLVE].max(0) as usize;
+        let stage = solve_stage(s, icnvg, &mut k);
+        cursor[SOLVE] = k as i32;
+        if stage == 0 || a.gwf.is_null() {
+            return stage;
+        }
+        unsafe {
+            match stage {
+                BUILD => cursor[BUILD_STEP] = RESET_SYSTEM,
+                // no exchanges, and the GWF model adds no terms here
+                EXG_CC | MODEL_NR => {}
+                DV_SCALE => {
+                    let x = from_raw_parts_mut(a.x, neq);
+                    let rhs = from_raw_parts_mut(a.rhs, neq);
+                    *a.dscale = maxval(x);
+                    dvscale(&mut *a.dscale, x, rhs);
+                }
+                DV_UNSCALE => {
+                    dvunscale(
+                        *a.dscale,
+                        from_raw_parts_mut(a.x, neq),
+                        from_raw_parts_mut(a.rhs, neq),
+                    );
+                }
+                CALCDX => calcdx(
+                    from_raw_parts(a.active, neq),
+                    from_raw_parts(a.x, neq),
+                    from_raw_parts(a.xtemp, neq),
+                    from_raw_parts_mut(a.dxold, neq),
+                ),
+                _ => return stage,
+            }
+        }
+    }
+}

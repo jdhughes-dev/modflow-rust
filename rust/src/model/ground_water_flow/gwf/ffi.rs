@@ -1106,6 +1106,13 @@ pub struct GwfMatrixArgs {
     amat: *mut f64,
 }
 
+impl GwfMatrixArgs {
+    /// The model's dependent variable.
+    pub fn x(&self) -> *const f64 {
+        self.x
+    }
+}
+
 /// Run the fill-coefficients stages of a GWF model from position `next`
 /// (0-based) that Rust runs, with the solution's Newton-Raphson flag
 /// `inwtflag`, and write the next one the Fortran runs to `code` and `ip`;

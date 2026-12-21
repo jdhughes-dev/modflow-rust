@@ -10,6 +10,7 @@
 //! Cells with `active` below 1 are skipped, and node numbers returned are
 //! 1-based.
 
+pub mod driver;
 pub mod ffi;
 pub mod stages;
 

@@ -32,11 +32,13 @@ module NumericalSolutionModule
                                 idm_context
   use SimStagesModule
   use IMSLinearModule
+  use GwfModule, only: GwfModelType
   use MatrixBaseModule
   use VectorBaseModule
   use LinearSolverBaseModule
   use ImsLinearSettingsModule
-  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr, &
+                           c_associated
   use LinearSolverFactory, only: create_linear_solver
   use MatrixBaseModule
   use ConvergenceSummaryModule
@@ -112,6 +114,23 @@ module NumericalSolutionModule
     type(c_ptr) :: l2norm0
   end type SystemArgsType
 
+  !> The arrays of a solution and the GWF model handle of its model, passed
+  !! to Rust to run an outer iteration (driver.rs in
+  !! rust/src/solution/numerical_solution)
+  type, bind(C) :: SlnStageArgsType
+    integer(c_int) :: neq
+    integer(c_int) :: namat
+    type(c_ptr) :: x
+    type(c_ptr) :: xtemp
+    type(c_ptr) :: rhs
+    type(c_ptr) :: amat
+    type(c_ptr) :: active
+    type(c_ptr) :: dxold
+    type(c_ptr) :: dscale
+    type(c_ptr) :: gwf
+    type(c_ptr) :: gwf_matrix
+  end type SlnStageArgsType
+
   !> Backtracking of one outer iteration, decided in Rust
   !! (Backtracking in rust/src/solution/numerical_solution.rs)
   type, bind(C) :: BacktrackingType
@@ -169,6 +188,12 @@ module NumericalSolutionModule
   integer(I4B), parameter :: STAGE_CSV_OUTER = 36
   integer(I4B), parameter :: STAGE_CSV_INNER = 37
   integer(I4B), parameter :: STAGE_DV_UNSCALE = 38
+  ! -- build the system of an outer iteration run from Rust
+  integer(I4B), parameter :: STAGE_MODEL_RESET = 61
+  integer(I4B), parameter :: STAGE_SYNC_BFR_EXG_CF = 62
+  integer(I4B), parameter :: STAGE_SYNC_BFR_EXG_FC = 63
+  integer(I4B), parameter :: STAGE_MODEL_CF = 64
+  integer(I4B), parameter :: STAGE_MODEL_FC = 65
   ! -- finalize the solution (finalizeSolve)
   integer(I4B), parameter :: STAGE_OUTER_TABLE_FINALIZE = 41
   integer(I4B), parameter :: STAGE_CONVERGENCE_MESSAGE = 42
@@ -333,6 +358,16 @@ module NumericalSolutionModule
       real(c_double), dimension(5), intent(inout) :: line
       integer(c_int) :: code
     end function sln_rs_prepare_system
+    function sln_rs_iteration_next(a, s, icnvg, kiter, cursor, sub, ipak) &
+      result(code) bind(C, name='sln_rs_iteration_next')
+      import :: SlnStageArgsType, SolveSettingsType, c_int
+      type(SlnStageArgsType), intent(in) :: a
+      type(SolveSettingsType), intent(in) :: s
+      integer(c_int), value :: icnvg, kiter
+      integer(c_int), dimension(3), intent(inout) :: cursor
+      integer(c_int), intent(inout) :: sub, ipak
+      integer(c_int) :: code
+    end function sln_rs_iteration_next
   end interface
 
   type, extends(BaseSolutionType) :: NumericalSolutionType
@@ -1532,9 +1567,13 @@ contains
     real(DP) :: ttsoln
     real(DP) :: dpak
     real(DP) :: outer_hncg
-    integer(I4B) :: next
     integer(I4B) :: code
+    integer(I4B), dimension(3) :: cursor
+    integer(I4B) :: isub
+    integer(I4B) :: isubpak
     type(SolveSettingsType) :: settings
+    type(SlnStageArgsType) :: rsargs
+    class(GwfModelType), pointer :: gwf
 
     ! start timer
     call g_prof%start("Solve"//this%id_postfix, this%tmr_solve)
@@ -1590,6 +1629,7 @@ contains
     ! -- run the stages of this outer iteration Rust gives, in order; it
     !    reads the closure flag as the earlier stages leave it
     settings = solve_settings(this)
+    rsargs = sln_stage_args(this, gwf)
     cmsg = ' '
     iend = 0
     icnvgmod = 0
@@ -1597,12 +1637,28 @@ contains
     cpakout = ' '
     ipak = 0
     dpak = DZERO
-    next = 0
+    cursor = 0
+    isub = 0
+    isubpak = 0
     do
-      code = sln_rs_solve_stage(settings, this%icnvg, next)
+      code = sln_rs_iteration_next(rsargs, settings, this%icnvg, kiter, &
+                                   cursor, isub, isubpak)
       select case (code)
       case (0)
         exit
+      case (STAGE_MODEL_RESET)
+        do im = 1, this%modellist%Count()
+          mp => GetNumericalModelFromList(this%modellist, im)
+          call mp%model_reset()
+        end do
+      case (STAGE_SYNC_BFR_EXG_CF)
+        call this%synchronize(STG_BFR_EXG_CF, this%synchronize_ctx)
+      case (STAGE_SYNC_BFR_EXG_FC)
+        call this%synchronize(STG_BFR_EXG_FC, this%synchronize_ctx)
+      case (STAGE_MODEL_CF)
+        call gwf%gwf_cf_stage(kiter, isub, isubpak)
+      case (STAGE_MODEL_FC)
+        call gwf%gwf_fc_stage(kiter, this%system_matrix, isub, isubpak)
       case (STAGE_BACKTRACK)
         call this%sln_backtracking(mp, cp, kiter)
       case (STAGE_FORMULATE_START)
@@ -1949,6 +2005,63 @@ contains
     call g_prof%stop(this%tmr_final_solve)
 
   end subroutine finalizeSolve
+
+  !> @brief The arguments of an outer iteration run from Rust
+  !!
+  !! The GWF model handle is set, and gwf points to the model, only for a
+  !! serial solution of one GWF model with no exchanges, a local sparse
+  !! matrix, and a handle set for the time step; otherwise Rust hands the
+  !! Fortran every stage.
+  !<
+  function sln_stage_args(this, gwf) result(a)
+    use SparseMatrixModule, only: SparseMatrixType
+    class(NumericalSolutionType), target :: this !< NumericalSolutionType instance
+    class(GwfModelType), pointer, intent(out) :: gwf !< the GWF model, or null
+    type(SlnStageArgsType) :: a
+    class(NumericalModelType), pointer :: mp
+    integer(I4B), dimension(:), pointer, contiguous :: ia, ja
+    real(DP), dimension(:), pointer, contiguous :: amat
+    !
+    gwf => null()
+    a%neq = this%neq
+    a%namat = 0
+    a%x = c_null_ptr
+    a%xtemp = c_null_ptr
+    a%rhs = c_null_ptr
+    a%amat = c_null_ptr
+    a%active = c_null_ptr
+    a%dxold = c_null_ptr
+    a%dscale = c_null_ptr
+    a%gwf = c_null_ptr
+    a%gwf_matrix = c_null_ptr
+    if (this%neq < 1 .or. this%matrix_offset /= 0) return
+    if (simulation_mode /= 'SEQUENTIAL') return
+    if (this%linsolver /= IMS_SOLVER) return
+    if (this%modellist%Count() /= 1 .or. this%exchangelist%Count() /= 0) return
+    select type (m => this%system_matrix)
+    type is (SparseMatrixType)
+      call m%get_aij(ia, ja, amat)
+    class default
+      return
+    end select
+    mp => GetNumericalModelFromList(this%modellist, 1)
+    select type (mp)
+    type is (GwfModelType)
+      call mp%gwf_rs_solve_args(this%system_matrix, a%gwf, a%gwf_matrix)
+      if (.not. c_associated(a%gwf)) return
+      gwf => mp
+    class default
+      return
+    end select
+    a%namat = size(amat)
+    a%x = c_loc(this%x)
+    a%xtemp = c_loc(this%xtemp)
+    a%rhs = c_loc(this%rhs)
+    a%amat = c_loc(amat)
+    a%active = c_loc(this%active)
+    a%dxold = c_loc(this%dxold)
+    a%dscale = c_loc(this%dscale)
+  end function sln_stage_args
 
   !> @brief The settings of the solution that decide its stages
   !<

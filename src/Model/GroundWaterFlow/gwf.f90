@@ -204,6 +204,7 @@ module GwfModule
 
     type(c_ptr) :: rs = c_null_ptr !< stage arguments in Rust
     logical :: rs_each_cf = .true. !< set them for each cf, until gwf_ad is used
+    type(GwfMatrixArgsType) :: rsmatrix !< matrix arguments of a solution run from Rust
   contains
 
     procedure :: model_df => gwf_df
@@ -216,6 +217,9 @@ module GwfModule
     procedure :: model_fc => gwf_fc
     procedure, private :: gwf_packages
     procedure :: gwf_rs_refresh
+    procedure :: gwf_cf_stage
+    procedure :: gwf_fc_stage
+    procedure :: gwf_rs_solve_args
     procedure :: gwf_rs_da
     procedure :: model_cc => gwf_cc
     procedure :: model_ptcchk => gwf_ptcchk
@@ -600,7 +604,6 @@ contains
     class(GwfModelType) :: this
     integer(I4B), intent(in) :: kiter
     ! -- local
-    class(BndType), pointer :: packobj
     integer(I4B) :: next, code, ipak
     !
     ! -- a model that does not advance in time (an interface model) sets the
@@ -612,22 +615,34 @@ contains
     !    stages it can itself
     next = 0
     do while (gwf_rs_cf_next(this%rs, kiter, this%x, next, code, ipak) /= 0)
-      select case (code)
-      case (NPF_CF)
-        call this%npf%npf_cf(kiter, this%dis%nodes, this%x)
-      case (NPF_CF_MSG)
-        call this%npf%npf_cf_msg(kiter)
-      case (BUY_CF)
-        call this%buy%buy_cf(kiter)
-      case (BND_CF)
-        packobj => GetBndFromList(this%bndlist, ipak)
-        call packobj%bnd_cf()
-      case (BUY_CF_BND)
-        packobj => GetBndFromList(this%bndlist, ipak)
-        call this%buy%buy_cf_bnd(packobj, this%x)
-      end select
+      call this%gwf_cf_stage(kiter, code, ipak)
     end do
   end subroutine gwf_cf
+
+  !> @brief Run a calculate-coefficients stage Rust hands the Fortran
+  !<
+  subroutine gwf_cf_stage(this, kiter, code, ipak)
+    class(GwfModelType) :: this
+    integer(I4B), intent(in) :: kiter !< outer iteration number
+    integer(I4B), intent(in) :: code !< stage code
+    integer(I4B), intent(in) :: ipak !< boundary package number
+    class(BndType), pointer :: packobj
+    !
+    select case (code)
+    case (NPF_CF)
+      call this%npf%npf_cf(kiter, this%dis%nodes, this%x)
+    case (NPF_CF_MSG)
+      call this%npf%npf_cf_msg(kiter)
+    case (BUY_CF)
+      call this%buy%buy_cf(kiter)
+    case (BND_CF)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call packobj%bnd_cf()
+    case (BUY_CF_BND)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call this%buy%buy_cf_bnd(packobj, this%x)
+    end select
+  end subroutine gwf_cf_stage
 
   !> @brief GroundWater Flow Model fill coefficients
   !<
@@ -638,7 +653,6 @@ contains
     class(MatrixBaseType), pointer :: matrix_sln
     integer(I4B), intent(in) :: inwtflag
     ! -- local
-    class(BndType), pointer :: packobj
     type(GwfMatrixArgsType) :: a
     real(DP), dimension(:), pointer, contiguous :: amat
     integer(I4B) :: next, code, ipak
@@ -660,49 +674,93 @@ contains
     !    stages it can itself
     next = 0
     do while (gwf_rs_fc_next(this%rs, inwtflag, a, next, code, ipak) /= 0)
-      select case (code)
-      case (NPF_FC)
-        call this%npf%npf_fc(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
-      case (BUY_FC)
-        call this%buy%buy_fc(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
-      case (HFB_FC)
-        call this%hfb%hfb_fc(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
-      case (GNC_FC)
-        call this%gnc%gnc_fc(kiter, matrix_sln)
-      case (STO_FC)
-        call this%sto%sto_fc(kiter, this%xold, this%x, matrix_sln, &
-                             this%idxglo, this%rhs)
-      case (CSUB_FC)
-        call this%csub%csub_fc(kiter, this%xold, this%x, matrix_sln, &
-                               this%idxglo, this%rhs)
-      case (CSUB_CHECK)
-        call this%csub%csub_check()
-      case (MVR_FC)
-        call this%mvr%mvr_fc()
-      case (BND_FC)
-        packobj => GetBndFromList(this%bndlist, ipak)
-        call packobj%bnd_fc(this%rhs, this%ia, this%idxglo, matrix_sln)
-      case (NPF_FN)
-        call this%npf%npf_fn(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
-      case (BUY_FN)
-        call this%buy%buy_fn(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
-      case (GNC_FN)
-        call this%gnc%gnc_fn(kiter, matrix_sln, this%npf%condsat, &
-                             ivarcv_opt=this%npf%ivarcv, &
-                             ictm1_opt=this%npf%icelltype, &
-                             ictm2_opt=this%npf%icelltype)
-      case (STO_FN)
-        call this%sto%sto_fn(kiter, this%xold, this%x, matrix_sln, &
-                             this%idxglo, this%rhs)
-      case (CSUB_FN)
-        call this%csub%csub_fn(kiter, this%xold, this%x, matrix_sln, &
-                               this%idxglo, this%rhs)
-      case (BND_FN)
-        packobj => GetBndFromList(this%bndlist, ipak)
-        call packobj%bnd_fn(this%rhs, this%ia, this%idxglo, matrix_sln)
-      end select
+      call this%gwf_fc_stage(kiter, matrix_sln, code, ipak)
     end do
   end subroutine gwf_fc
+
+  !> @brief Run a fill-coefficients stage Rust hands the Fortran
+  !<
+  subroutine gwf_fc_stage(this, kiter, matrix_sln, code, ipak)
+    class(GwfModelType) :: this
+    integer(I4B), intent(in) :: kiter !< outer iteration number
+    class(MatrixBaseType), pointer :: matrix_sln !< solution matrix
+    integer(I4B), intent(in) :: code !< stage code
+    integer(I4B), intent(in) :: ipak !< boundary package number
+    class(BndType), pointer :: packobj
+    !
+    select case (code)
+    case (NPF_FC)
+      call this%npf%npf_fc(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
+    case (BUY_FC)
+      call this%buy%buy_fc(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
+    case (HFB_FC)
+      call this%hfb%hfb_fc(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
+    case (GNC_FC)
+      call this%gnc%gnc_fc(kiter, matrix_sln)
+    case (STO_FC)
+      call this%sto%sto_fc(kiter, this%xold, this%x, matrix_sln, &
+                           this%idxglo, this%rhs)
+    case (CSUB_FC)
+      call this%csub%csub_fc(kiter, this%xold, this%x, matrix_sln, &
+                             this%idxglo, this%rhs)
+    case (CSUB_CHECK)
+      call this%csub%csub_check()
+    case (MVR_FC)
+      call this%mvr%mvr_fc()
+    case (BND_FC)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call packobj%bnd_fc(this%rhs, this%ia, this%idxglo, matrix_sln)
+    case (NPF_FN)
+      call this%npf%npf_fn(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
+    case (BUY_FN)
+      call this%buy%buy_fn(kiter, matrix_sln, this%idxglo, this%rhs, this%x)
+    case (GNC_FN)
+      call this%gnc%gnc_fn(kiter, matrix_sln, this%npf%condsat, &
+                           ivarcv_opt=this%npf%ivarcv, &
+                           ictm1_opt=this%npf%icelltype, &
+                           ictm2_opt=this%npf%icelltype)
+    case (STO_FN)
+      call this%sto%sto_fn(kiter, this%xold, this%x, matrix_sln, &
+                           this%idxglo, this%rhs)
+    case (CSUB_FN)
+      call this%csub%csub_fn(kiter, this%xold, this%x, matrix_sln, &
+                             this%idxglo, this%rhs)
+    case (BND_FN)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call packobj%bnd_fn(this%rhs, this%ia, this%idxglo, matrix_sln)
+    end select
+  end subroutine gwf_fc_stage
+
+  !> @brief The stage handle and matrix arguments for a solution run from
+  !! Rust
+  !!
+  !! Both are null when the handle is not set for the time step (gwf_ad
+  !! was not used), so the solution runs the model's stages from Fortran.
+  !<
+  subroutine gwf_rs_solve_args(this, matrix_sln, h, margs)
+    class(GwfModelType), target :: this
+    class(MatrixBaseType), pointer :: matrix_sln !< solution matrix
+    type(c_ptr), intent(out) :: h !< stage handle
+    type(c_ptr), intent(out) :: margs !< matrix arguments
+    real(DP), dimension(:), pointer, contiguous :: amat
+    !
+    h = c_null_ptr
+    margs = c_null_ptr
+    if (this%rs_each_cf .or. .not. c_associated(this%rs)) return
+    amat => matrix_sln%get_values()
+    this%rsmatrix%nodes = this%dis%nodes
+    this%rsmatrix%nja = size(this%idxglo)
+    this%rsmatrix%namat = size(amat)
+    this%rsmatrix%nrhs = size(this%rhs)
+    this%rsmatrix%xold = c_loc(this%xold)
+    this%rsmatrix%x = c_loc(this%x)
+    this%rsmatrix%rhs = c_loc(this%rhs)
+    this%rsmatrix%ia = c_loc(this%ia)
+    this%rsmatrix%idxglo = c_loc(this%idxglo)
+    this%rsmatrix%amat = c_loc(amat)
+    h = this%rs
+    margs = c_loc(this%rsmatrix)
+  end subroutine gwf_rs_solve_args
 
   !> @brief Packages of the model, for the order of its stages
   !<
