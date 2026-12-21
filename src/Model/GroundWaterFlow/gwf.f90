@@ -73,6 +73,14 @@ module GwfModule
     type(c_ptr) :: xold, x, rhs, ia, idxglo, amat
   end type GwfMatrixArgsType
 
+  !> Newton under-relaxation of the model for a solution run from Rust:
+  !! kind 0 for none, 1 for NPF's alone, 2 when packages with their own
+  !! equations take part, so the Fortran runs it
+  type, bind(C) :: GwfNurArgsType
+    integer(c_int) :: kind, nodes
+    type(c_ptr) :: ibound, icelltype, ibotnode, bot
+  end type GwfNurArgsType
+
   type, bind(C) :: GwfFlowArgsType
     integer(c_int) :: nodes, nja, isuppress_output
     type(c_ptr) :: xold, x, ia, flowja
@@ -205,6 +213,7 @@ module GwfModule
     type(c_ptr) :: rs = c_null_ptr !< stage arguments in Rust
     logical :: rs_each_cf = .true. !< set them for each cf, until gwf_ad is used
     type(GwfMatrixArgsType) :: rsmatrix !< matrix arguments of a solution run from Rust
+    type(GwfNurArgsType) :: rsnur !< Newton under-relaxation of a solution run from Rust
   contains
 
     procedure :: model_df => gwf_df
@@ -737,15 +746,19 @@ contains
   !! Both are null when the handle is not set for the time step (gwf_ad
   !! was not used), so the solution runs the model's stages from Fortran.
   !<
-  subroutine gwf_rs_solve_args(this, matrix_sln, h, margs)
+  subroutine gwf_rs_solve_args(this, matrix_sln, h, margs, nargs)
     class(GwfModelType), target :: this
     class(MatrixBaseType), pointer :: matrix_sln !< solution matrix
     type(c_ptr), intent(out) :: h !< stage handle
     type(c_ptr), intent(out) :: margs !< matrix arguments
+    type(c_ptr), intent(out) :: nargs !< Newton under-relaxation arguments
     real(DP), dimension(:), pointer, contiguous :: amat
+    class(BndType), pointer :: packobj
+    integer(I4B) :: ip
     !
     h = c_null_ptr
     margs = c_null_ptr
+    nargs = c_null_ptr
     if (this%rs_each_cf .or. .not. c_associated(this%rs)) return
     amat => matrix_sln%get_values()
     this%rsmatrix%nodes = this%dis%nodes
@@ -758,8 +771,29 @@ contains
     this%rsmatrix%ia = c_loc(this%ia)
     this%rsmatrix%idxglo = c_loc(this%idxglo)
     this%rsmatrix%amat = c_loc(amat)
+    this%rsnur%kind = 0
+    this%rsnur%nodes = this%dis%nodes
+    this%rsnur%ibound = c_null_ptr
+    this%rsnur%icelltype = c_null_ptr
+    this%rsnur%ibotnode = c_null_ptr
+    this%rsnur%bot = c_null_ptr
+    if (this%inewton /= 0 .and. this%inewtonur /= 0) then
+      this%rsnur%kind = 2
+      if (this%innpf > 0) then
+        this%rsnur%kind = 1
+        this%rsnur%ibound = c_loc(this%ibound)
+        this%rsnur%icelltype = c_loc(this%npf%icelltype)
+        this%rsnur%ibotnode = c_loc(this%npf%ibotnode)
+        this%rsnur%bot = c_loc(this%dis%bot)
+      end if
+      do ip = 1, this%bndlist%Count()
+        packobj => GetBndFromList(this%bndlist, ip)
+        if (packobj%npakeq > 0) this%rsnur%kind = 2
+      end do
+    end if
     h = this%rs
     margs = c_loc(this%rsmatrix)
+    nargs = c_loc(this%rsnur)
   end subroutine gwf_rs_solve_args
 
   !> @brief Packages of the model, for the order of its stages

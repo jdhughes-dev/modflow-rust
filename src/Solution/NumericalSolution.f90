@@ -141,6 +141,7 @@ module NumericalSolutionModule
     type(c_ptr) :: ptcline
     integer(c_int) :: kstp
     integer(c_int) :: kper
+    type(c_ptr) :: gwf_nur
   end type SlnStageArgsType
 
   !> Backtracking of one outer iteration, decided in Rust
@@ -208,6 +209,7 @@ module NumericalSolutionModule
   integer(I4B), parameter :: STAGE_MODEL_FC = 65
   integer(I4B), parameter :: STAGE_CONVERGENCE_REPORT = 66
   integer(I4B), parameter :: STAGE_LINEAR_APPLY = 67
+  integer(I4B), parameter :: STAGE_NUR_REPORT = 68
   ! -- finalize the solution (finalizeSolve)
   integer(I4B), parameter :: STAGE_OUTER_TABLE_FINALIZE = 41
   integer(I4B), parameter :: STAGE_CONVERGENCE_MESSAGE = 42
@@ -1880,30 +1882,12 @@ contains
             ! -- reset outer dependent-variable change and location for
             !    output
             call this%sln_get_dxmax(this%hncg(kiter), this%lrch(1, kiter))
-            !
-            ! -- write revised dependent-variable change data after
-            !    newton under-relaxation
-            if (this%iprims /= PRINT_NONE) then
-              cval = 'Newton under-relaxation'
-              cmsg = '*'
-              call this%sln_get_loc(this%lrch(1, kiter), strh)
-              !
-              ! -- add data to outertab
-              call this%outertab%add_term(cval)
-              call this%outertab%add_term(kiter)
-              call this%outertab%add_term(iter)
-              if (this%numtrack > 0) then
-                call this%outertab%add_term(' ')
-                call this%outertab%add_term(' ')
-                call this%outertab%add_term(' ')
-                call this%outertab%add_term(' ')
-              end if
-              call this%outertab%add_term(this%hncg(kiter))
-              call this%outertab%add_term(cmsg)
-              call this%outertab%add_term(trim(strh))
-            end if
+            call nur_report(this, kiter, iter)
           end if
         end if
+      case (STAGE_NUR_REPORT)
+        ! -- Rust closed the iteration after Newton under-relaxation
+        call nur_report(this, kiter, iter)
       case (STAGE_CSV_OUTER)
         ! -- set outer dependent-variable change variable
         outer_hncg = this%hncg(kiter)
@@ -2054,6 +2038,31 @@ contains
 
   end subroutine finalizeSolve
 
+  !> @brief Write the outer iteration table row of an iteration closed
+  !! after Newton under-relaxation
+  !<
+  subroutine nur_report(this, kiter, iter)
+    class(NumericalSolutionType) :: this !< NumericalSolutionType instance
+    integer(I4B), intent(in) :: kiter !< outer iteration number
+    integer(I4B), intent(in) :: iter !< inner iterations of the linear solve
+    character(len=LENPAKLOC) :: strh
+    !
+    if (this%iprims == PRINT_NONE) return
+    call this%sln_get_loc(this%lrch(1, kiter), strh)
+    call this%outertab%add_term('Newton under-relaxation')
+    call this%outertab%add_term(kiter)
+    call this%outertab%add_term(iter)
+    if (this%numtrack > 0) then
+      call this%outertab%add_term(' ')
+      call this%outertab%add_term(' ')
+      call this%outertab%add_term(' ')
+      call this%outertab%add_term(' ')
+    end if
+    call this%outertab%add_term(this%hncg(kiter))
+    call this%outertab%add_term('*')
+    call this%outertab%add_term(trim(strh))
+  end subroutine nur_report
+
   !> @brief The arguments of an outer iteration run from Rust
   !!
   !! The GWF model handle is set, and gwf points to the model, only for a
@@ -2089,6 +2098,7 @@ contains
     a%ptcline = c_null_ptr
     a%kstp = 0
     a%kper = 0
+    a%gwf_nur = c_null_ptr
     a%ur = c_null_ptr
     a%hncg = c_null_ptr
     a%lrch = c_null_ptr
@@ -2107,7 +2117,8 @@ contains
     mp => GetNumericalModelFromList(this%modellist, 1)
     select type (mp)
     type is (GwfModelType)
-      call mp%gwf_rs_solve_args(this%system_matrix, a%gwf, a%gwf_matrix)
+      call mp%gwf_rs_solve_args(this%system_matrix, a%gwf, a%gwf_matrix, &
+                                a%gwf_nur)
       if (.not. c_associated(a%gwf)) return
       gwf => mp
     class default

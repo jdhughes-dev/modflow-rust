@@ -13,12 +13,13 @@
 use super::ffi::{SystemArgs, UnderRelaxArgs, sln_rs_prepare_system, sln_rs_underrelax};
 use super::stages::{
     BUILD, CALCDX, CHECK_CONVERGENCE, DV_SCALE, DV_UNSCALE, EXG_CC, LINEAR_SOLVE, MODEL_NR,
-    SolveSettings, UNDERRELAX, solve_stage,
+    NEWTON_UR, SolveSettings, UNDERRELAX, solve_stage,
 };
-use super::{calcdx, dvscale, dvunscale, dxmax, has_converged, maxval};
+use super::{calcdx, dvscale, dvunscale, dxmax, has_converged, maxval, nur_has_converged};
 use crate::model::ground_water_flow::gwf::ffi::{
     GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
 };
+use crate::model::ground_water_flow::gwf_npf::ffi::gwf_npf_nur;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 // The stages of building the system the Fortran runs, shared with
@@ -32,6 +33,26 @@ pub const MODEL_FC: i32 = 65;
 pub const CONVERGENCE_REPORT: i32 = 66;
 // The linear solve of a system Rust prepared, with the PTC file line
 pub const LINEAR_APPLY: i32 = 67;
+// The outer iteration table row of an iteration closed after Newton
+// under-relaxation
+pub const NUR_REPORT: i32 = 68;
+
+/// The Newton under-relaxation of the GWF model (GwfNurArgsType of
+/// gwf.f90): `kind` 0 for none, 1 for NPF's alone, 2 when packages with
+/// their own equations take part, so the Fortran runs it.
+#[repr(C)]
+pub struct GwfNurArgs {
+    kind: i32,
+    nodes: i32,
+    ibound: *const i32,
+    icelltype: *const i32,
+    ibotnode: *const i32,
+    bot: *const f64,
+}
+
+// kinds of GwfNurArgs
+const NUR_NONE: i32 = 0;
+const NUR_NPF: i32 = 1;
 
 /// The solution arrays of an outer iteration and the GWF model handle and
 /// matrix arguments of its model, null when the Fortran runs the stages.
@@ -68,6 +89,7 @@ pub struct SlnStageArgs {
     ptcline: *mut f64,
     kstp: i32,
     kper: i32,
+    gwf_nur: *const GwfNurArgs,
 }
 
 // Where the driver is in an outer iteration (the Fortran keeps it): the
@@ -202,6 +224,38 @@ pub unsafe fn next(
                         a.ptcline,
                     );
                     return LINEAR_APPLY;
+                }
+                NEWTON_UR if (*a.gwf_nur).kind == NUR_NONE => {}
+                NEWTON_UR if (*a.gwf_nur).kind == NUR_NPF => {
+                    let g = &*a.gwf_nur;
+                    let (mut inewtonur, mut dxmax_nur, mut locmax) = (0, 0.0, 0);
+                    gwf_npf_nur(
+                        g.nodes,
+                        g.ibound,
+                        g.icelltype,
+                        g.ibotnode,
+                        g.bot,
+                        a.x,
+                        a.xtemp,
+                        a.dxold,
+                        &mut inewtonur,
+                        &mut dxmax_nur,
+                        &mut locmax,
+                    );
+                    if inewtonur != 0 {
+                        // the change in the cells not under-relaxed
+                        let dxold_max = maxval(from_raw_parts(a.dxold, neq));
+                        let k = (kiter - 1).max(0) as usize;
+                        if nur_has_converged(dxold_max, *a.hncg.add(k), a.dvclose) {
+                            *a.icnvg = 1;
+                            (*a.hncg.add(k), *a.lrch.add(3 * k)) = dxmax(
+                                from_raw_parts(a.active, neq),
+                                from_raw_parts(a.x, neq),
+                                from_raw_parts(a.xtemp, neq),
+                            );
+                            return NUR_REPORT;
+                        }
+                    }
                 }
                 UNDERRELAX => {
                     let k = (kiter - 1).max(0) as usize;
