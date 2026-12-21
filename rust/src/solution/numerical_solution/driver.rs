@@ -10,10 +10,10 @@
 //! convergence checks, and the tables. Without a GWF handle it hands the
 //! Fortran every stage, as `solve_stage` gives them.
 
-use super::ffi::{UnderRelaxArgs, sln_rs_underrelax};
+use super::ffi::{SystemArgs, UnderRelaxArgs, sln_rs_prepare_system, sln_rs_underrelax};
 use super::stages::{
-    BUILD, CALCDX, CHECK_CONVERGENCE, DV_SCALE, DV_UNSCALE, EXG_CC, MODEL_NR, SolveSettings,
-    UNDERRELAX, solve_stage,
+    BUILD, CALCDX, CHECK_CONVERGENCE, DV_SCALE, DV_UNSCALE, EXG_CC, LINEAR_SOLVE, MODEL_NR,
+    SolveSettings, UNDERRELAX, solve_stage,
 };
 use super::{calcdx, dvscale, dvunscale, dxmax, has_converged, maxval};
 use crate::model::ground_water_flow::gwf::ffi::{
@@ -30,13 +30,19 @@ pub const MODEL_CF: i32 = 64;
 pub const MODEL_FC: i32 = 65;
 // The outer iteration table row of the convergence check
 pub const CONVERGENCE_REPORT: i32 = 66;
+// The linear solve of a system Rust prepared, with the PTC file line
+pub const LINEAR_APPLY: i32 = 67;
 
 /// The solution arrays of an outer iteration and the GWF model handle and
 /// matrix arguments of its model, null when the Fortran runs the stages.
 /// `x`, `xtemp`, `rhs`, `active`, and `dxold` hold `neq` values and
 /// `amat` holds `namat`; `hncg` holds the largest change of each outer
 /// iteration and `lrch` its location, 3 values for each, and `icnvg` is
-/// the solution's closure flag.
+/// the solution's closure flag. `system` holds the arguments that prepare
+/// the system for the linear solve, null when the Fortran prepares it,
+/// with the PTC flag and factor of the iteration (`iptc`, `ptcf`) and
+/// the PTC file line it leaves for the Fortran (`ptccode`, 5 values in
+/// `ptcline`).
 #[repr(C)]
 pub struct SlnStageArgs {
     neq: i32,
@@ -55,6 +61,13 @@ pub struct SlnStageArgs {
     lrch: *mut i32,
     icnvg: *mut i32,
     dvclose: f64,
+    system: *const SystemArgs,
+    iptc: *mut i32,
+    ptcf: *const f64,
+    ptccode: *mut i32,
+    ptcline: *mut f64,
+    kstp: i32,
+    kper: i32,
 }
 
 // Where the driver is in an outer iteration (the Fortran keeps it): the
@@ -177,6 +190,18 @@ pub unsafe fn next(
                         *a.icnvg = i32::from(has_converged(*hncg, a.dvclose));
                     }
                     return CONVERGENCE_REPORT;
+                }
+                LINEAR_SOLVE if !a.system.is_null() => {
+                    *a.ptccode = sln_rs_prepare_system(
+                        &*a.system,
+                        &mut *a.iptc,
+                        *a.ptcf,
+                        kiter,
+                        a.kstp,
+                        a.kper,
+                        a.ptcline,
+                    );
+                    return LINEAR_APPLY;
                 }
                 UNDERRELAX => {
                     let k = (kiter - 1).max(0) as usize;

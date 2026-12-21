@@ -983,11 +983,12 @@ system keeps the Fortran preparation. For a serial solution of one GWF
 model with no exchanges, `driver.rs` walks each outer iteration: it
 resets the system, runs the GWF model's cf and fc stages through the
 model's handle, and runs the scaling, the under-relaxation, the
-dependent-variable change, and the largest change and closure of the
-convergence check, handing the Fortran the stages it must run itself (the
-model reset and synchronization, the stages of packages the handle does
-not run, the linear solve, the package convergence checks, and the
-tables); other solutions
+dependent-variable change, the largest change and closure of the
+convergence check, and the preparation of the system for the linear
+solve, handing the Fortran the stages it must run itself (the model reset
+and synchronization, the stages of packages the handle does not run, the
+linear solver call and the PTC file line, the package convergence checks,
+and the tables); other solutions
 get every stage from it, as before. The Fortran otherwise rebuilds the
 system,
 computes the other residual norms (with the matrix and vector classes

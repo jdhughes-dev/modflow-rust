@@ -134,6 +134,13 @@ module NumericalSolutionModule
     type(c_ptr) :: lrch
     type(c_ptr) :: icnvg
     real(c_double) :: dvclose
+    type(c_ptr) :: system
+    type(c_ptr) :: iptc
+    type(c_ptr) :: ptcf
+    type(c_ptr) :: ptccode
+    type(c_ptr) :: ptcline
+    integer(c_int) :: kstp
+    integer(c_int) :: kper
   end type SlnStageArgsType
 
   !> Backtracking of one outer iteration, decided in Rust
@@ -200,6 +207,7 @@ module NumericalSolutionModule
   integer(I4B), parameter :: STAGE_MODEL_CF = 64
   integer(I4B), parameter :: STAGE_MODEL_FC = 65
   integer(I4B), parameter :: STAGE_CONVERGENCE_REPORT = 66
+  integer(I4B), parameter :: STAGE_LINEAR_APPLY = 67
   ! -- finalize the solution (finalizeSolve)
   integer(I4B), parameter :: STAGE_OUTER_TABLE_FINALIZE = 41
   integer(I4B), parameter :: STAGE_CONVERGENCE_MESSAGE = 42
@@ -1561,14 +1569,14 @@ contains
     integer(I4B) :: locmax_nur
     integer(I4B) :: iend
     integer(I4B) :: icnvgmod
-    integer(I4B) :: iptc
+    integer(I4B), target :: iptc
     integer(I4B) :: node_user
     integer(I4B) :: ipak
     integer(I4B) :: ipos0
     integer(I4B) :: ipos1
     real(DP) :: dxmax_nur
     real(DP) :: dxold_max
-    real(DP) :: ptcf
+    real(DP), target :: ptcf
     real(DP) :: ttform
     real(DP) :: ttsoln
     real(DP) :: dpak
@@ -1580,6 +1588,9 @@ contains
     type(SolveSettingsType) :: settings
     type(SlnStageArgsType) :: rsargs
     type(UnderRelaxArgsType), target :: urargs
+    type(SystemArgsType), target :: sysargs
+    integer(I4B), target :: ptccode
+    real(DP), dimension(5), target :: ptcline
     class(GwfModelType), pointer :: gwf
 
     ! start timer
@@ -1637,9 +1648,22 @@ contains
     !    reads the closure flag as the earlier stages leave it
     settings = solve_settings(this)
     rsargs = sln_stage_args(this, gwf)
+    iptc = 0
+    ptcf = DZERO
+    ptccode = 0
+    ptcline = DZERO
     if (associated(gwf)) then
       urargs = underrelax_args(this)
       rsargs%ur = c_loc(urargs)
+      if (system_args(this, sysargs)) then
+        rsargs%system = c_loc(sysargs)
+        rsargs%iptc = c_loc(iptc)
+        rsargs%ptcf = c_loc(ptcf)
+        rsargs%ptccode = c_loc(ptccode)
+        rsargs%ptcline = c_loc(ptcline)
+        rsargs%kstp = kstp
+        rsargs%kper = kper
+      end if
     end if
     cmsg = ' '
     iend = 0
@@ -1704,6 +1728,17 @@ contains
         ! -- increment counters storing the total number of linear and
         !    non-linear iterations for this timestep and the total
         !    number of linear iterations for all timesteps
+        this%itertot_timestep = this%itertot_timestep + iter
+        this%iouttot_timestep = this%iouttot_timestep + 1
+        this%itertot_sim = this%itertot_sim + iter
+      case (STAGE_LINEAR_APPLY)
+        ! -- Rust prepared the system; write the PTC file and solve
+        call write_ptc_line(this, kiter, ptccode, ptcline)
+        call code_timer(0, ttsoln, this%ttsoln)
+        call g_prof%start("Linear solve", this%tmr_linsolve)
+        call sln_solve_linear(this, kiter, kstp, iter)
+        call g_prof%stop(this%tmr_linsolve)
+        call code_timer(1, ttsoln, this%ttsoln)
         this%itertot_timestep = this%itertot_timestep + iter
         this%iouttot_timestep = this%iouttot_timestep + 1
         this%itertot_sim = this%itertot_sim + iter
@@ -2047,6 +2082,13 @@ contains
     a%dscale = c_null_ptr
     a%gwf = c_null_ptr
     a%gwf_matrix = c_null_ptr
+    a%system = c_null_ptr
+    a%iptc = c_null_ptr
+    a%ptcf = c_null_ptr
+    a%ptccode = c_null_ptr
+    a%ptcline = c_null_ptr
+    a%kstp = 0
+    a%kper = 0
     a%ur = c_null_ptr
     a%hncg = c_null_ptr
     a%lrch = c_null_ptr
@@ -2809,7 +2851,6 @@ contains
   !<
   function prepare_system_rs(this, kiter, kstp, kper, iptc, ptcf) &
     result(done)
-    use SparseMatrixModule, only: SparseMatrixType
     class(NumericalSolutionType), intent(inout) :: this !< NumericalSolutionType instance
     integer(I4B), intent(in) :: kiter !< outer iteration number
     integer(I4B), intent(in) :: kstp !< time step number
@@ -2818,12 +2859,29 @@ contains
     real(DP), intent(in) :: ptcf !< reciprocal of the pseudo-time step
     logical(LGP) :: done
     type(SystemArgsType) :: a
-    integer(I4B), dimension(:), pointer, contiguous :: ia, ja
-    real(DP), dimension(:), pointer, contiguous :: amat
     real(DP), dimension(5) :: line
     integer(I4B) :: code
     !
-    done = .false.
+    done = system_args(this, a)
+    if (.not. done) return
+    line = DZERO
+    code = sln_rs_prepare_system(a, iptc, ptcf, kiter, kstp, kper, line)
+    call write_ptc_line(this, kiter, code, line)
+  end function prepare_system_rs
+
+  !> @brief The system and PTC arguments for Rust
+  !!
+  !! False when the system is not a local sparse matrix.
+  !<
+  function system_args(this, a) result(ok)
+    use SparseMatrixModule, only: SparseMatrixType
+    class(NumericalSolutionType), intent(inout) :: this !< NumericalSolutionType instance
+    type(SystemArgsType), intent(inout) :: a !< system arguments
+    logical(LGP) :: ok
+    integer(I4B), dimension(:), pointer, contiguous :: ia, ja
+    real(DP), dimension(:), pointer, contiguous :: amat
+    !
+    ok = .false.
     if (this%matrix_offset /= 0 .or. this%neq < 1) return
     select type (m => this%system_matrix)
     type is (SparseMatrixType)
@@ -2850,22 +2908,32 @@ contains
     a%ptcexp = this%ptcexp
     a%ptcdel = c_loc(this%ptcdel)
     a%l2norm0 = c_loc(this%l2norm0)
-    line = DZERO
-    code = sln_rs_prepare_system(a, iptc, ptcf, kiter, kstp, kper, line)
-    if (this%iptcout > 0) then
-      if (code == 2) then
-        write (this%iptcout, '(A10,6(1x,A15))') 'OUTER ITER', &
-          '         PTCDEL', '        L2NORM0', '         L2NORM', &
-          '        RHSNORM', '       1/PTCDEL', ' RHSNORM/L2NORM'
-      end if
-      if (code > 0) then
-        write (this%iptcout, '(i10,5(1x,e15.7),1(1x,f15.6))') &
-          kiter, line(1), line(2), line(3), line(4), line(5), &
-          line(4) / line(3)
-      end if
+    ok = .true.
+  end function system_args
+
+  !> @brief Write the PTC file line Rust returned
+  !!
+  !! code is 0 for no line, 1 for the values, and 2 for the header and
+  !! the values.
+  !<
+  subroutine write_ptc_line(this, kiter, code, line)
+    class(NumericalSolutionType), intent(inout) :: this !< NumericalSolutionType instance
+    integer(I4B), intent(in) :: kiter !< outer iteration number
+    integer(I4B), intent(in) :: code !< what to write
+    real(DP), dimension(5), intent(in) :: line !< PTC values
+    !
+    if (this%iptcout <= 0) return
+    if (code == 2) then
+      write (this%iptcout, '(A10,6(1x,A15))') 'OUTER ITER', &
+        '         PTCDEL', '        L2NORM0', '         L2NORM', &
+        '        RHSNORM', '       1/PTCDEL', ' RHSNORM/L2NORM'
     end if
-    done = .true.
-  end function prepare_system_rs
+    if (code > 0) then
+      write (this%iptcout, '(i10,5(1x,e15.7),1(1x,f15.6))') &
+        kiter, line(1), line(2), line(3), line(4), line(5), &
+        line(4) / line(3)
+    end if
+  end subroutine write_ptc_line
 
   !
   !> @brief Source IMS options
