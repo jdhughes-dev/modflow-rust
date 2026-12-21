@@ -13,13 +13,15 @@
 use super::ffi::{SystemArgs, UnderRelaxArgs, sln_rs_prepare_system, sln_rs_underrelax};
 use super::stages::{
     BUILD, CALCDX, CHECK_CONVERGENCE, DV_SCALE, DV_UNSCALE, EXG_CC, LINEAR_SOLVE, MODEL_NR,
-    NEWTON_UR, SolveSettings, UNDERRELAX, solve_stage,
+    NEWTON_UR, PTC, SolveSettings, UNDERRELAX, solve_stage,
 };
 use super::{calcdx, dvscale, dvunscale, dxmax, has_converged, maxval, nur_has_converged};
 use crate::model::ground_water_flow::gwf::ffi::{
     GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
 };
 use crate::model::ground_water_flow::gwf_npf::ffi::gwf_npf_nur;
+use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_cell_volume};
+use crate::utilities::constants::{DONE, DTEN, DZERO};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 // The stages of building the system the Fortran runs, shared with
@@ -48,6 +50,17 @@ pub struct GwfNurArgs {
     icelltype: *const i32,
     ibotnode: *const i32,
     bot: *const f64,
+}
+
+/// The pseudo-transient continuation of the GWF model (GwfPtcArgsType of
+/// gwf.f90): `iptct` above 0 when the model uses it in this time step.
+#[repr(C)]
+pub struct GwfPtcArgs {
+    iptct: i32,
+    nodes: i32,
+    delt: f64,
+    ibound: *const i32,
+    grid: GridArgs,
 }
 
 // kinds of GwfNurArgs
@@ -90,6 +103,7 @@ pub struct SlnStageArgs {
     kstp: i32,
     kper: i32,
     gwf_nur: *const GwfNurArgs,
+    gwf_ptc: *const GwfPtcArgs,
 }
 
 // Where the driver is in an outer iteration (the Fortran keeps it): the
@@ -224,6 +238,33 @@ pub unsafe fn next(
                         a.ptcline,
                     );
                     return LINEAR_APPLY;
+                }
+                PTC if !a.system.is_null() => {
+                    // sln_calc_ptc and gwf_ptc: the largest residual per
+                    // unit volume of the active cells
+                    let g = &*a.gwf_ptc;
+                    let sys = &*a.system;
+                    let mut ptcf = DZERO;
+                    let mut r = vec![DZERO; neq];
+                    sys.residual(&mut r);
+                    if g.iptct > 0 {
+                        let ibound = from_raw_parts(g.ibound, g.nodes.max(0) as usize);
+                        for n in 0..g.nodes.max(0) as usize {
+                            if ibound[n] < 1 {
+                                continue;
+                            }
+                            let v = dis_rs_cell_volume(&g.grid, n as i32 + 1, DZERO, 0);
+                            let ptcdelem1 = r[n].abs() / v;
+                            if ptcdelem1 > ptcf {
+                                ptcf = ptcdelem1;
+                            }
+                        }
+                        if ptcf == DZERO {
+                            ptcf = DONE / (g.delt * DTEN);
+                        }
+                    }
+                    *a.iptc = i32::from(g.iptct > 0);
+                    *(a.ptcf as *mut f64) = ptcf;
                 }
                 NEWTON_UR if (*a.gwf_nur).kind == NUR_NONE => {}
                 NEWTON_UR if (*a.gwf_nur).kind == NUR_NPF => {

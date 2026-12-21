@@ -9,6 +9,7 @@ module GwfModule
   use NumericalModelModule, only: NumericalModelType
   use BndModule, only: BndType, BndFcArgsType, BndCfArgsType, AddBndToList, &
                        GetBndFromList
+  use BaseDisModule, only: GridArgsType
   use GwfIcModule, only: GwfIcType
   use GwfNpfModule, only: GwfNpfType, NpfObjectArgsType, NpfCfArgsType
   use Xt3dModule, only: Xt3dType, Xt3dStageArgsType
@@ -80,6 +81,15 @@ module GwfModule
     integer(c_int) :: kind, nodes
     type(c_ptr) :: ibound, icelltype, ibotnode, bot
   end type GwfNurArgsType
+
+  !> Pseudo-transient continuation of the model for a solution run from
+  !! Rust: iptct above 0 when the model uses it in this time step
+  type, bind(C) :: GwfPtcArgsType
+    integer(c_int) :: iptct, nodes
+    real(c_double) :: delt
+    type(c_ptr) :: ibound
+    type(GridArgsType) :: grid
+  end type GwfPtcArgsType
 
   type, bind(C) :: GwfFlowArgsType
     integer(c_int) :: nodes, nja, isuppress_output
@@ -214,6 +224,7 @@ module GwfModule
     logical :: rs_each_cf = .true. !< set them for each cf, until gwf_ad is used
     type(GwfMatrixArgsType) :: rsmatrix !< matrix arguments of a solution run from Rust
     type(GwfNurArgsType) :: rsnur !< Newton under-relaxation of a solution run from Rust
+    type(GwfPtcArgsType) :: rsptc !< PTC of a solution run from Rust
   contains
 
     procedure :: model_df => gwf_df
@@ -746,12 +757,14 @@ contains
   !! Both are null when the handle is not set for the time step (gwf_ad
   !! was not used), so the solution runs the model's stages from Fortran.
   !<
-  subroutine gwf_rs_solve_args(this, matrix_sln, h, margs, nargs)
+  subroutine gwf_rs_solve_args(this, matrix_sln, h, margs, nargs, pargs)
+    use TdisModule, only: delt
     class(GwfModelType), target :: this
     class(MatrixBaseType), pointer :: matrix_sln !< solution matrix
     type(c_ptr), intent(out) :: h !< stage handle
     type(c_ptr), intent(out) :: margs !< matrix arguments
     type(c_ptr), intent(out) :: nargs !< Newton under-relaxation arguments
+    type(c_ptr), intent(out) :: pargs !< PTC arguments
     real(DP), dimension(:), pointer, contiguous :: amat
     class(BndType), pointer :: packobj
     integer(I4B) :: ip
@@ -759,6 +772,7 @@ contains
     h = c_null_ptr
     margs = c_null_ptr
     nargs = c_null_ptr
+    pargs = c_null_ptr
     if (this%rs_each_cf .or. .not. c_associated(this%rs)) return
     amat => matrix_sln%get_values()
     this%rsmatrix%nodes = this%dis%nodes
@@ -791,9 +805,23 @@ contains
         if (packobj%npakeq > 0) this%rsnur%kind = 2
       end do
     end if
+    ! -- PTC as gwf_ptc decides it
+    this%rsptc%iptct = 0
+    if (this%iss > 0) then
+      if (this%inewton > 0) then
+        this%rsptc%iptct = this%inewton
+      else
+        this%rsptc%iptct = this%npf%inewton
+      end if
+    end if
+    this%rsptc%nodes = this%dis%nodes
+    this%rsptc%delt = delt
+    this%rsptc%ibound = c_loc(this%npf%ibound)
+    this%rsptc%grid = this%dis%rs_args()
     h = this%rs
     margs = c_loc(this%rsmatrix)
     nargs = c_loc(this%rsnur)
+    pargs = c_loc(this%rsptc)
   end subroutine gwf_rs_solve_args
 
   !> @brief Packages of the model, for the order of its stages

@@ -985,8 +985,10 @@ resets the system, runs the GWF model's cf and fc stages through the
 model's handle, and runs the scaling, the under-relaxation, the
 dependent-variable change, the largest change and closure of the
 convergence check, the preparation of the system for the linear solve,
-and the Newton under-relaxation of a model whose packages add no
-equations of their own (NPF's, with the closure it may give), handing the Fortran the stages it must run itself (the model reset
+the Newton under-relaxation of a model whose packages add no equations
+of their own (NPF's, with the closure it may give), and the
+pseudo-transient continuation factor (the largest residual per unit
+volume of the active cells of a steady-state Newton model), handing the Fortran the stages it must run itself (the model reset
 and synchronization, the stages of packages the handle does not run, the
 linear solver call and the PTC file line, the package convergence checks,
 and the tables); other solutions

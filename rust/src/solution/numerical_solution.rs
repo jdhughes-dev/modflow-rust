@@ -513,6 +513,30 @@ pub struct PtcLine {
 // PTC is not used in the first stress period (PTC_FIRST_OFF)
 const PTC_FIRST_OFF: i32 = -1;
 
+/// The residual of the system (sln_calc_residual): A x - b in `r`, zero
+/// in the inactive rows, with each row summed in column order.
+pub fn residual(
+    ia: &[i32],
+    ja: &[i32],
+    amat: &[f64],
+    x: &[f64],
+    rhs: &[f64],
+    active: &[i32],
+    r: &mut [f64],
+) {
+    for irow in 0..rhs.len() {
+        let mut y = DZERO;
+        for ipos in ia[irow] as usize - 1..ia[irow + 1] as usize - 1 {
+            y += amat[ipos] * x[ja[ipos] as usize - 1];
+        }
+        r[irow] = if active[irow] < 1 {
+            DZERO
+        } else {
+            -rhs[irow] + y
+        };
+    }
+}
+
 /// The residual norm of the system (sln_l2norm): the 2-norm of A x - b
 /// over the active rows, summed in row order.
 pub fn l2norm(ia: &[i32], ja: &[i32], amat: &[f64], x: &[f64], rhs: &[f64], active: &[i32]) -> f64 {

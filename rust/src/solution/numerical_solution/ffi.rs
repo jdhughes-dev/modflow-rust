@@ -318,6 +318,28 @@ pub struct SystemArgs {
     l2norm0: *mut f64,
 }
 
+impl SystemArgs {
+    /// The residual of the system in `r` (see `residual`).
+    ///
+    /// # Safety
+    /// The arrays are those of the solution.
+    pub unsafe fn residual(&self, r: &mut [f64]) {
+        let neq = self.neq.max(0) as usize;
+        let nja = self.nja.max(0) as usize;
+        unsafe {
+            super::residual(
+                from_raw_parts(self.ia, neq + 1),
+                from_raw_parts(self.ja, nja),
+                from_raw_parts(self.amat, nja),
+                from_raw_parts(self.x, neq),
+                from_raw_parts(self.rhs, neq),
+                from_raw_parts(self.active, neq),
+                r,
+            );
+        }
+    }
+}
+
 /// Prepare the system for the linear solve (see `prepare_system`). Returns
 /// 0 when no PTC terms were added, 1 when they were, and 2 when the PTC
 /// file also gets its header; `line` then holds the pseudo-time step, the
