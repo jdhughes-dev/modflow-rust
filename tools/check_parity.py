@@ -17,7 +17,9 @@ The reference results are cached as hashes in .parity-cache/, one file per
 reference build. A workspace whose input files hash as they did when it was
 cached (ignoring the date flopy writes at the top of each) is compared with
 the cached output hashes without running the reference; any other workspace
-is rerun and cached. Workspaces are checked in parallel.
+is rerun and cached. With --no-cache every workspace is rerun; the entries
+of workspaces not checked stay in the cache. Workspaces are checked in
+parallel.
 
 Usage: python tools/check_parity.py KEEP_DIR [REFERENCE_MF6] [--jobs N]
        [--no-cache]
@@ -242,14 +244,21 @@ def main() -> int:
 
     # one cache per reference build
     cache_file = CACHE_DIR / f"{sha256(ref)[:16]}.json"
+    # entries of workspaces not checked here are kept
     cache = {}
-    if cache_file.exists() and not args.no_cache:
+    if cache_file.exists():
         cache = json.loads(cache_file.read_text())
 
     wss, napi = workspaces(keep)
     keys = [ws.relative_to(keep).as_posix() for ws in wss]
     with ThreadPoolExecutor(max_workers=max(1, args.jobs)) as pool:
-        results = list(pool.map(lambda ws, k: check(ws, ref, cache.get(k)), wss, keys))
+        results = list(
+            pool.map(
+                lambda ws, k: check(ws, ref, None if args.no_cache else cache.get(k)),
+                wss,
+                keys,
+            )
+        )
 
     nbad = 0
     ncached = 0
