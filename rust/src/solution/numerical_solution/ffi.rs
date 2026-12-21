@@ -398,7 +398,7 @@ pub unsafe extern "C" fn sln_rs_prepare_system(
 }
 
 /// The next stage of an outer iteration for the Fortran to run (see
-/// `driver::next`); 0 when the iteration is done. `cursor` holds 3 values.
+/// `driver::next`); 0 when the iteration is done. `cursor` holds 4 values.
 #[unsafe(no_mangle)]
 #[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn sln_rs_iteration_next(
@@ -411,7 +411,7 @@ pub unsafe extern "C" fn sln_rs_iteration_next(
     ipak: &mut i32,
 ) -> i32 {
     unsafe {
-        let cursor = &mut *(cursor as *mut [i32; 3]);
+        let cursor = &mut *(cursor as *mut [i32; 4]);
         super::driver::next(a, s, icnvg, kiter, cursor, sub, ipak)
     }
 }

@@ -1,14 +1,15 @@
 //! One outer iteration of a numerical solution run from Rust (solve and
-//! sln_buildsystem of NumericalSolution.f90), for a solution of one GWF
-//! model with no exchanges whose stages the GWF model handle runs.
+//! sln_buildsystem of NumericalSolution.f90), for a solution of GWF
+//! models whose stages their model handles run, with any exchanges.
 //!
 //! The driver walks the stages of the outer iteration (`solve_stage`). It
-//! runs the solution's own array stages, resets the system, and runs the
-//! GWF model's cf and fc stages through its handle, and hands the Fortran
-//! each stage it must run itself: the stages of other packages, the
-//! resets and synchronization of the models, the linear solve, the
-//! convergence checks, and the tables. Without a GWF handle it hands the
-//! Fortran every stage, as `solve_stage` gives them.
+//! runs the solution's own array stages, resets the system and the
+//! models, and runs each GWF model's cf and fc stages through its handle,
+//! and hands the Fortran each stage it must run itself: the stages of
+//! other packages, the exchanges, the synchronization of the models, the
+//! linear solver, the package convergence checks, and the tables. Without
+//! model handles it hands the Fortran every stage, as `solve_stage` gives
+//! them.
 
 use super::ffi::{SystemArgs, UnderRelaxArgs, sln_rs_prepare_system, sln_rs_underrelax};
 use super::stages::{
@@ -39,6 +40,9 @@ pub const LINEAR_APPLY: i32 = 67;
 // The outer iteration table row of an iteration closed after Newton
 // under-relaxation
 pub const NUR_REPORT: i32 = 68;
+// The cf and fc stages of the exchanges of the solution
+pub const EXG_CF: i32 = 69;
+pub const EXG_FC: i32 = 70;
 
 /// The Newton under-relaxation of the GWF model (GwfNurArgsType of
 /// gwf.f90): `kind` 0 for none, 1 for NPF's alone, 2 when packages with
@@ -85,12 +89,24 @@ pub struct GwfResetArgs {
     movers: *const MvrResetArgs,
 }
 
-// kinds of GwfNurArgs
-const NUR_NONE: i32 = 0;
+/// A GWF model of the solution: the offset of its first equation in the
+/// solution, its handle, and the arguments of its stages.
+#[repr(C)]
+pub struct SlnModelArgs {
+    moffset: i32,
+    gwf: *const GwfModel,
+    matrix: *const GwfMatrixArgs,
+    nur: *const GwfNurArgs,
+    ptc: *const GwfPtcArgs,
+    reset: *const GwfResetArgs,
+}
+
+// the kind of GwfNurArgs of NPF's under-relaxation alone
 const NUR_NPF: i32 = 1;
 
-/// The solution arrays of an outer iteration and the GWF model handle and
-/// matrix arguments of its model, null when the Fortran runs the stages.
+/// The solution arrays of an outer iteration and its `nmodels` GWF models
+/// (`models`, null when the Fortran runs the stages), with the number of
+/// its exchanges.
 /// `x`, `xtemp`, `rhs`, `active`, and `dxold` hold `neq` values and
 /// `amat` holds `namat`; `hncg` holds the largest change of each outer
 /// iteration and `lrch` its location, 3 values for each, and `icnvg` is
@@ -110,8 +126,7 @@ pub struct SlnStageArgs {
     active: *const i32,
     dxold: *mut f64,
     dscale: *mut f64,
-    gwf: *const GwfModel,
-    gwf_matrix: *const GwfMatrixArgs,
+    models: *const SlnModelArgs,
     ur: *const UnderRelaxArgs,
     hncg: *mut f64,
     lrch: *mut i32,
@@ -124,32 +139,49 @@ pub struct SlnStageArgs {
     ptcline: *mut f64,
     kstp: i32,
     kper: i32,
-    gwf_nur: *const GwfNurArgs,
-    gwf_ptc: *const GwfPtcArgs,
-    gwf_reset: *const GwfResetArgs,
+    nmodels: i32,
+    nexchanges: i32,
+}
+
+impl SlnStageArgs {
+    /// The models of the solution.
+    ///
+    /// # Safety
+    /// `models` is null or holds `nmodels` values.
+    unsafe fn models(&self) -> &[SlnModelArgs] {
+        if self.models.is_null() {
+            return &[];
+        }
+        unsafe { from_raw_parts(self.models, self.nmodels.max(0) as usize) }
+    }
 }
 
 // Where the driver is in an outer iteration (the Fortran keeps it): the
 // position in the order of its stages, the step of building the system
-// (0 outside it), and the position in the GWF model's stages
+// (0 outside it), the position in the stages of a GWF model, and that
+// model's number (1-based, which the Fortran reads)
 const SOLVE: usize = 0;
 const BUILD_STEP: usize = 1;
 const MODEL_NEXT: usize = 2;
+const MODEL: usize = 3;
 
 // The steps of building the system (sln_buildsystem)
 const RESET_SYSTEM: i32 = 1;
 const RESET_MODEL: i32 = 2;
 const SYNC_CF: i32 = 3;
-const RUN_CF: i32 = 4;
-const SYNC_FC: i32 = 5;
-const RUN_FC: i32 = 6;
+const RUN_EXG_CF: i32 = 4;
+const RUN_CF: i32 = 5;
+const SYNC_FC: i32 = 6;
+const RUN_EXG_FC: i32 = 7;
+const RUN_FC: i32 = 8;
 
 /// The next stage of outer iteration `kiter` for the Fortran to run, after
 /// running those Rust runs: the stage code, with, for a GWF cf or fc
-/// stage, the GWF stage code in `sub` and its package in `ipak`; 0 when
-/// the iteration is done. `icnvg` is the iteration's closure flag, as the
-/// earlier stages left it; with a GWF handle the driver reads it, and
-/// sets it in the convergence check, through `a.icnvg`.
+/// stage, the GWF stage code in `sub`, its package in `ipak`, and the
+/// model's number in the cursor; 0 when the iteration is done. `icnvg` is
+/// the iteration's closure flag, as the earlier stages left it; with
+/// model handles the driver reads it, and sets it in the convergence
+/// check, through `a.icnvg`.
 ///
 /// # Safety
 /// The arrays and handles of `a` are those of the solution and its model.
@@ -159,7 +191,7 @@ pub unsafe fn next(
     s: &SolveSettings,
     icnvg: i32,
     kiter: i32,
-    cursor: &mut [i32; 3],
+    cursor: &mut [i32; 4],
     sub: &mut i32,
     ipak: &mut i32,
 ) -> i32 {
@@ -175,39 +207,54 @@ pub unsafe fn next(
                 },
                 // bnd_reset of each package: its mover keeps the last
                 // flows and clears the others
-                RESET_MODEL if !a.gwf_reset.is_null() => unsafe {
-                    let r = &*a.gwf_reset;
-                    for m in from_raw_parts(r.movers, r.n.max(0) as usize) {
-                        pakmvr_rs_reset(
-                            m.nproviders,
-                            m.nreceivers,
-                            m.qfrommvr0,
-                            m.qfrommvr,
-                            m.qtomvr,
-                            m.qtformvr,
-                            m.qformvr,
-                        );
+                RESET_MODEL if !a.models.is_null() => unsafe {
+                    for model in a.models() {
+                        let r = &*model.reset;
+                        for m in from_raw_parts(r.movers, r.n.max(0) as usize) {
+                            pakmvr_rs_reset(
+                                m.nproviders,
+                                m.nreceivers,
+                                m.qfrommvr0,
+                                m.qfrommvr,
+                                m.qtomvr,
+                                m.qtformvr,
+                                m.qformvr,
+                            );
+                        }
                     }
                 },
                 RESET_MODEL => return MODEL_RESET,
                 SYNC_CF => return SYNC_BFR_EXG_CF,
                 SYNC_FC => return SYNC_BFR_EXG_FC,
+                RUN_EXG_CF if a.nexchanges > 0 => return EXG_CF,
+                RUN_EXG_FC if a.nexchanges > 0 => return EXG_FC,
+                RUN_EXG_CF | RUN_EXG_FC => {}
                 RUN_CF | RUN_FC => {
-                    let (h, m) = unsafe { (&*a.gwf, &*a.gwf_matrix) };
-                    let found = unsafe {
-                        if step == RUN_CF {
-                            gwf_rs_cf_next(h, kiter, m.x(), &mut cursor[MODEL_NEXT], sub, ipak)
-                        } else {
-                            // the solution builds with Newton-Raphson terms
-                            gwf_rs_fc_next(h, 1, m, &mut cursor[MODEL_NEXT], sub, ipak)
+                    // each model in turn, from the one the cursor holds
+                    let models = unsafe { a.models() };
+                    let mut im = cursor[MODEL].max(1) as usize;
+                    while im <= models.len() {
+                        let model = &models[im - 1];
+                        let (h, m) = unsafe { (&*model.gwf, &*model.matrix) };
+                        let next = &mut cursor[MODEL_NEXT];
+                        let found = unsafe {
+                            if step == RUN_CF {
+                                gwf_rs_cf_next(h, kiter, m.x(), next, sub, ipak)
+                            } else {
+                                // the solution builds with Newton-Raphson terms
+                                gwf_rs_fc_next(h, 1, m, next, sub, ipak)
+                            }
+                        };
+                        if found != 0 {
+                            // the step goes on after the Fortran stage
+                            cursor[MODEL] = im as i32;
+                            cursor[BUILD_STEP] = step;
+                            return if step == RUN_CF { MODEL_CF } else { MODEL_FC };
                         }
-                    };
-                    if found != 0 {
-                        // the step goes on after the Fortran stage
-                        cursor[BUILD_STEP] = step;
-                        return if step == RUN_CF { MODEL_CF } else { MODEL_FC };
+                        cursor[MODEL_NEXT] = 0;
+                        im += 1;
                     }
-                    cursor[MODEL_NEXT] = 0;
+                    cursor[MODEL] = 0;
                     if step == RUN_FC {
                         cursor[BUILD_STEP] = 0;
                     }
@@ -216,7 +263,7 @@ pub unsafe fn next(
             }
             continue;
         }
-        let icnvg = if a.gwf.is_null() {
+        let icnvg = if a.models.is_null() {
             icnvg
         } else {
             unsafe { *a.icnvg }
@@ -224,14 +271,15 @@ pub unsafe fn next(
         let mut k = cursor[SOLVE].max(0) as usize;
         let stage = solve_stage(s, icnvg, &mut k);
         cursor[SOLVE] = k as i32;
-        if stage == 0 || a.gwf.is_null() {
+        if stage == 0 || a.models.is_null() {
             return stage;
         }
         unsafe {
             match stage {
                 BUILD => cursor[BUILD_STEP] = RESET_SYSTEM,
-                // no exchanges, and the GWF model adds no terms here
-                EXG_CC | MODEL_NR => {}
+                EXG_CC if a.nexchanges == 0 => {}
+                // GWF models add no terms here
+                MODEL_NR => {}
                 DV_SCALE => {
                     let x = from_raw_parts_mut(a.x, neq);
                     let rhs = from_raw_parts_mut(a.rhs, neq);
@@ -279,49 +327,63 @@ pub unsafe fn next(
                     return LINEAR_APPLY;
                 }
                 PTC if !a.system.is_null() => {
-                    // sln_calc_ptc and gwf_ptc: the largest residual per
-                    // unit volume of the active cells
-                    let g = &*a.gwf_ptc;
+                    // sln_calc_ptc and gwf_ptc of each model: the largest
+                    // residual per unit volume of the active cells
                     let sys = &*a.system;
-                    let mut ptcf = DZERO;
+                    let (mut iptc, mut ptcf) = (0, DZERO);
                     let mut r = vec![DZERO; neq];
                     sys.residual(&mut r);
-                    if g.iptct > 0 {
-                        let ibound = from_raw_parts(g.ibound, g.nodes.max(0) as usize);
-                        for n in 0..g.nodes.max(0) as usize {
-                            if ibound[n] < 1 {
-                                continue;
+                    for model in a.models() {
+                        let g = &*model.ptc;
+                        if g.iptct > 0 {
+                            let ibound = from_raw_parts(g.ibound, g.nodes.max(0) as usize);
+                            let r = &r[model.moffset.max(0) as usize..];
+                            for n in 0..g.nodes.max(0) as usize {
+                                if ibound[n] < 1 {
+                                    continue;
+                                }
+                                let v = dis_rs_cell_volume(&g.grid, n as i32 + 1, DZERO, 0);
+                                let ptcdelem1 = r[n].abs() / v;
+                                if ptcdelem1 > ptcf {
+                                    ptcf = ptcdelem1;
+                                }
                             }
-                            let v = dis_rs_cell_volume(&g.grid, n as i32 + 1, DZERO, 0);
-                            let ptcdelem1 = r[n].abs() / v;
-                            if ptcdelem1 > ptcf {
-                                ptcf = ptcdelem1;
+                            if ptcf == DZERO {
+                                ptcf = DONE / (g.delt * DTEN);
                             }
-                        }
-                        if ptcf == DZERO {
-                            ptcf = DONE / (g.delt * DTEN);
+                            iptc = 1;
                         }
                     }
-                    *a.iptc = i32::from(g.iptct > 0);
+                    *a.iptc = iptc;
                     *(a.ptcf as *mut f64) = ptcf;
                 }
-                NEWTON_UR if (*a.gwf_nur).kind == NUR_NONE => {}
-                NEWTON_UR if (*a.gwf_nur).kind == NUR_NPF => {
-                    let g = &*a.gwf_nur;
+                // a model whose packages add equations of their own keeps
+                // the Fortran stage
+                NEWTON_UR if a.models().iter().any(|m| (*m.nur).kind > NUR_NPF) => {
+                    return stage;
+                }
+                NEWTON_UR => {
                     let (mut inewtonur, mut dxmax_nur, mut locmax) = (0, 0.0, 0);
-                    gwf_npf_nur(
-                        g.nodes,
-                        g.ibound,
-                        g.icelltype,
-                        g.ibotnode,
-                        g.bot,
-                        a.x,
-                        a.xtemp,
-                        a.dxold,
-                        &mut inewtonur,
-                        &mut dxmax_nur,
-                        &mut locmax,
-                    );
+                    for model in a.models() {
+                        let g = &*model.nur;
+                        if g.kind != NUR_NPF {
+                            continue;
+                        }
+                        let i0 = model.moffset.max(0) as usize;
+                        gwf_npf_nur(
+                            g.nodes,
+                            g.ibound,
+                            g.icelltype,
+                            g.ibotnode,
+                            g.bot,
+                            a.x.add(i0),
+                            a.xtemp.add(i0),
+                            a.dxold.add(i0),
+                            &mut inewtonur,
+                            &mut dxmax_nur,
+                            &mut locmax,
+                        );
+                    }
                     if inewtonur != 0 {
                         // the change in the cells not under-relaxed
                         let dxold_max = maxval(from_raw_parts(a.dxold, neq));
