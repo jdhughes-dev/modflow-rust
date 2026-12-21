@@ -91,6 +91,20 @@ module GwfModule
     type(GridArgsType) :: grid
   end type GwfPtcArgsType
 
+  !> The mover arrays of a package for the model reset of a solution run
+  !! from Rust
+  type, bind(C) :: MvrResetArgsType
+    integer(c_int) :: nproviders, nreceivers
+    type(c_ptr) :: qfrommvr0, qfrommvr, qtomvr, qtformvr, qformvr
+  end type MvrResetArgsType
+
+  !> The model reset of a solution run from Rust: the movers of its
+  !! packages
+  type, bind(C) :: GwfResetArgsType
+    integer(c_int) :: n
+    type(c_ptr) :: movers
+  end type GwfResetArgsType
+
   type, bind(C) :: GwfFlowArgsType
     integer(c_int) :: nodes, nja, isuppress_output
     type(c_ptr) :: xold, x, ia, flowja
@@ -225,6 +239,8 @@ module GwfModule
     type(GwfMatrixArgsType) :: rsmatrix !< matrix arguments of a solution run from Rust
     type(GwfNurArgsType) :: rsnur !< Newton under-relaxation of a solution run from Rust
     type(GwfPtcArgsType) :: rsptc !< PTC of a solution run from Rust
+    type(MvrResetArgsType), dimension(:), allocatable :: rsmvr !< package movers to reset
+    type(GwfResetArgsType) :: rsreset !< model reset of a solution run from Rust
   contains
 
     procedure :: model_df => gwf_df
@@ -757,7 +773,8 @@ contains
   !! Both are null when the handle is not set for the time step (gwf_ad
   !! was not used), so the solution runs the model's stages from Fortran.
   !<
-  subroutine gwf_rs_solve_args(this, matrix_sln, h, margs, nargs, pargs)
+  subroutine gwf_rs_solve_args(this, matrix_sln, h, margs, nargs, pargs, &
+                               rargs)
     use TdisModule, only: delt
     class(GwfModelType), target :: this
     class(MatrixBaseType), pointer :: matrix_sln !< solution matrix
@@ -765,6 +782,8 @@ contains
     type(c_ptr), intent(out) :: margs !< matrix arguments
     type(c_ptr), intent(out) :: nargs !< Newton under-relaxation arguments
     type(c_ptr), intent(out) :: pargs !< PTC arguments
+    type(c_ptr), intent(out) :: rargs !< model reset arguments
+    integer(I4B) :: nmvr
     real(DP), dimension(:), pointer, contiguous :: amat
     class(BndType), pointer :: packobj
     integer(I4B) :: ip
@@ -773,6 +792,7 @@ contains
     margs = c_null_ptr
     nargs = c_null_ptr
     pargs = c_null_ptr
+    rargs = c_null_ptr
     if (this%rs_each_cf .or. .not. c_associated(this%rs)) return
     amat => matrix_sln%get_values()
     this%rsmatrix%nodes = this%dis%nodes
@@ -818,10 +838,37 @@ contains
     this%rsptc%delt = delt
     this%rsptc%ibound = c_loc(this%npf%ibound)
     this%rsptc%grid = this%dis%rs_args()
+    ! -- the movers the model reset (bnd_reset) clears
+    nmvr = 0
+    do ip = 1, this%bndlist%Count()
+      packobj => GetBndFromList(this%bndlist, ip)
+      if (packobj%imover == 1) nmvr = nmvr + 1
+    end do
+    if (allocated(this%rsmvr)) then
+      if (size(this%rsmvr) /= nmvr) deallocate (this%rsmvr)
+    end if
+    if (.not. allocated(this%rsmvr)) allocate (this%rsmvr(nmvr))
+    nmvr = 0
+    do ip = 1, this%bndlist%Count()
+      packobj => GetBndFromList(this%bndlist, ip)
+      if (packobj%imover /= 1) cycle
+      nmvr = nmvr + 1
+      this%rsmvr(nmvr)%nproviders = packobj%pakmvrobj%nproviders
+      this%rsmvr(nmvr)%nreceivers = packobj%pakmvrobj%nreceivers
+      this%rsmvr(nmvr)%qfrommvr0 = c_loc(packobj%pakmvrobj%qfrommvr0)
+      this%rsmvr(nmvr)%qfrommvr = c_loc(packobj%pakmvrobj%qfrommvr)
+      this%rsmvr(nmvr)%qtomvr = c_loc(packobj%pakmvrobj%qtomvr)
+      this%rsmvr(nmvr)%qtformvr = c_loc(packobj%pakmvrobj%qtformvr)
+      this%rsmvr(nmvr)%qformvr = c_loc(packobj%pakmvrobj%qformvr)
+    end do
+    this%rsreset%n = nmvr
+    this%rsreset%movers = c_null_ptr
+    if (nmvr > 0) this%rsreset%movers = c_loc(this%rsmvr)
     h = this%rs
     margs = c_loc(this%rsmatrix)
     nargs = c_loc(this%rsnur)
     pargs = c_loc(this%rsptc)
+    rargs = c_loc(this%rsreset)
   end subroutine gwf_rs_solve_args
 
   !> @brief Packages of the model, for the order of its stages

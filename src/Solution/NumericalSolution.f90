@@ -143,6 +143,7 @@ module NumericalSolutionModule
     integer(c_int) :: kper
     type(c_ptr) :: gwf_nur
     type(c_ptr) :: gwf_ptc
+    type(c_ptr) :: gwf_reset
   end type SlnStageArgsType
 
   !> Backtracking of one outer iteration, decided in Rust
@@ -2101,6 +2102,7 @@ contains
     a%kper = 0
     a%gwf_nur = c_null_ptr
     a%gwf_ptc = c_null_ptr
+    a%gwf_reset = c_null_ptr
     a%ur = c_null_ptr
     a%hncg = c_null_ptr
     a%lrch = c_null_ptr
@@ -2120,7 +2122,7 @@ contains
     select type (mp)
     type is (GwfModelType)
       call mp%gwf_rs_solve_args(this%system_matrix, a%gwf, a%gwf_matrix, &
-                                a%gwf_nur, a%gwf_ptc)
+                                a%gwf_nur, a%gwf_ptc, a%gwf_reset)
       if (.not. c_associated(a%gwf)) return
       gwf => mp
     class default

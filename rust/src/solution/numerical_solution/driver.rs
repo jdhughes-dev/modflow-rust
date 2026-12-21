@@ -21,6 +21,7 @@ use crate::model::ground_water_flow::gwf::ffi::{
 };
 use crate::model::ground_water_flow::gwf_npf::ffi::gwf_npf_nur;
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_cell_volume};
+use crate::model::model_utilities::package_mover::ffi::pakmvr_rs_reset;
 use crate::utilities::constants::{DONE, DTEN, DZERO};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -61,6 +62,27 @@ pub struct GwfPtcArgs {
     delt: f64,
     ibound: *const i32,
     grid: GridArgs,
+}
+
+/// The mover arrays of a package the model reset clears
+/// (MvrResetArgsType of gwf.f90).
+#[repr(C)]
+pub struct MvrResetArgs {
+    nproviders: i32,
+    nreceivers: i32,
+    qfrommvr0: *mut f64,
+    qfrommvr: *mut f64,
+    qtomvr: *mut f64,
+    qtformvr: *mut f64,
+    qformvr: *const f64,
+}
+
+/// The model reset of the GWF model: the movers of its packages
+/// (GwfResetArgsType of gwf.f90).
+#[repr(C)]
+pub struct GwfResetArgs {
+    n: i32,
+    movers: *const MvrResetArgs,
 }
 
 // kinds of GwfNurArgs
@@ -104,6 +126,7 @@ pub struct SlnStageArgs {
     kper: i32,
     gwf_nur: *const GwfNurArgs,
     gwf_ptc: *const GwfPtcArgs,
+    gwf_reset: *const GwfResetArgs,
 }
 
 // Where the driver is in an outer iteration (the Fortran keeps it): the
@@ -149,6 +172,22 @@ pub unsafe fn next(
                 RESET_SYSTEM => unsafe {
                     from_raw_parts_mut(a.amat, a.namat.max(0) as usize).fill(0.0);
                     from_raw_parts_mut(a.rhs, neq).fill(0.0);
+                },
+                // bnd_reset of each package: its mover keeps the last
+                // flows and clears the others
+                RESET_MODEL if !a.gwf_reset.is_null() => unsafe {
+                    let r = &*a.gwf_reset;
+                    for m in from_raw_parts(r.movers, r.n.max(0) as usize) {
+                        pakmvr_rs_reset(
+                            m.nproviders,
+                            m.nreceivers,
+                            m.qfrommvr0,
+                            m.qfrommvr,
+                            m.qtomvr,
+                            m.qtformvr,
+                            m.qformvr,
+                        );
+                    }
                 },
                 RESET_MODEL => return MODEL_RESET,
                 SYNC_CF => return SYNC_BFR_EXG_CF,
