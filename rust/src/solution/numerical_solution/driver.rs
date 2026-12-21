@@ -10,10 +10,12 @@
 //! convergence checks, and the tables. Without a GWF handle it hands the
 //! Fortran every stage, as `solve_stage` gives them.
 
+use super::ffi::{UnderRelaxArgs, sln_rs_underrelax};
 use super::stages::{
-    BUILD, CALCDX, DV_SCALE, DV_UNSCALE, EXG_CC, MODEL_NR, SolveSettings, solve_stage,
+    BUILD, CALCDX, CHECK_CONVERGENCE, DV_SCALE, DV_UNSCALE, EXG_CC, MODEL_NR, SolveSettings,
+    UNDERRELAX, solve_stage,
 };
-use super::{calcdx, dvscale, dvunscale, maxval};
+use super::{calcdx, dvscale, dvunscale, dxmax, has_converged, maxval};
 use crate::model::ground_water_flow::gwf::ffi::{
     GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
 };
@@ -26,11 +28,15 @@ pub const SYNC_BFR_EXG_CF: i32 = 62;
 pub const SYNC_BFR_EXG_FC: i32 = 63;
 pub const MODEL_CF: i32 = 64;
 pub const MODEL_FC: i32 = 65;
+// The outer iteration table row of the convergence check
+pub const CONVERGENCE_REPORT: i32 = 66;
 
 /// The solution arrays of an outer iteration and the GWF model handle and
 /// matrix arguments of its model, null when the Fortran runs the stages.
 /// `x`, `xtemp`, `rhs`, `active`, and `dxold` hold `neq` values and
-/// `amat` holds `namat`.
+/// `amat` holds `namat`; `hncg` holds the largest change of each outer
+/// iteration and `lrch` its location, 3 values for each, and `icnvg` is
+/// the solution's closure flag.
 #[repr(C)]
 pub struct SlnStageArgs {
     neq: i32,
@@ -44,6 +50,11 @@ pub struct SlnStageArgs {
     dscale: *mut f64,
     gwf: *const GwfModel,
     gwf_matrix: *const GwfMatrixArgs,
+    ur: *const UnderRelaxArgs,
+    hncg: *mut f64,
+    lrch: *mut i32,
+    icnvg: *mut i32,
+    dvclose: f64,
 }
 
 // Where the driver is in an outer iteration (the Fortran keeps it): the
@@ -65,7 +76,8 @@ const RUN_FC: i32 = 6;
 /// running those Rust runs: the stage code, with, for a GWF cf or fc
 /// stage, the GWF stage code in `sub` and its package in `ipak`; 0 when
 /// the iteration is done. `icnvg` is the iteration's closure flag, as the
-/// earlier stages left it.
+/// earlier stages left it; with a GWF handle the driver reads it, and
+/// sets it in the convergence check, through `a.icnvg`.
 ///
 /// # Safety
 /// The arrays and handles of `a` are those of the solution and its model.
@@ -116,6 +128,11 @@ pub unsafe fn next(
             }
             continue;
         }
+        let icnvg = if a.gwf.is_null() {
+            icnvg
+        } else {
+            unsafe { *a.icnvg }
+        };
         let mut k = cursor[SOLVE].max(0) as usize;
         let stage = solve_stage(s, icnvg, &mut k);
         cursor[SOLVE] = k as i32;
@@ -146,6 +163,25 @@ pub unsafe fn next(
                     from_raw_parts(a.xtemp, neq),
                     from_raw_parts_mut(a.dxold, neq),
                 ),
+                CHECK_CONVERGENCE => {
+                    // the largest change closes an iteration whose linear
+                    // solve did not fail
+                    let k = (kiter - 1).max(0) as usize;
+                    let hncg = &mut *a.hncg.add(k);
+                    (*hncg, *a.lrch.add(3 * k)) = dxmax(
+                        from_raw_parts(a.active, neq),
+                        from_raw_parts(a.x, neq),
+                        from_raw_parts(a.xtemp, neq),
+                    );
+                    if *a.icnvg != 0 {
+                        *a.icnvg = i32::from(has_converged(*hncg, a.dvclose));
+                    }
+                    return CONVERGENCE_REPORT;
+                }
+                UNDERRELAX => {
+                    let k = (kiter - 1).max(0) as usize;
+                    sln_rs_underrelax(a.ur, kiter, *a.hncg.add(k), a.neq, a.active, a.x, a.xtemp);
+                }
                 _ => return stage,
             }
         }

@@ -129,6 +129,11 @@ module NumericalSolutionModule
     type(c_ptr) :: dscale
     type(c_ptr) :: gwf
     type(c_ptr) :: gwf_matrix
+    type(c_ptr) :: ur
+    type(c_ptr) :: hncg
+    type(c_ptr) :: lrch
+    type(c_ptr) :: icnvg
+    real(c_double) :: dvclose
   end type SlnStageArgsType
 
   !> Backtracking of one outer iteration, decided in Rust
@@ -194,6 +199,7 @@ module NumericalSolutionModule
   integer(I4B), parameter :: STAGE_SYNC_BFR_EXG_FC = 63
   integer(I4B), parameter :: STAGE_MODEL_CF = 64
   integer(I4B), parameter :: STAGE_MODEL_FC = 65
+  integer(I4B), parameter :: STAGE_CONVERGENCE_REPORT = 66
   ! -- finalize the solution (finalizeSolve)
   integer(I4B), parameter :: STAGE_OUTER_TABLE_FINALIZE = 41
   integer(I4B), parameter :: STAGE_CONVERGENCE_MESSAGE = 42
@@ -1573,6 +1579,7 @@ contains
     integer(I4B) :: isubpak
     type(SolveSettingsType) :: settings
     type(SlnStageArgsType) :: rsargs
+    type(UnderRelaxArgsType), target :: urargs
     class(GwfModelType), pointer :: gwf
 
     ! start timer
@@ -1630,6 +1637,10 @@ contains
     !    reads the closure flag as the earlier stages leave it
     settings = solve_settings(this)
     rsargs = sln_stage_args(this, gwf)
+    if (associated(gwf)) then
+      urargs = underrelax_args(this)
+      rsargs%ur = c_loc(urargs)
+    end if
     cmsg = ' '
     iend = 0
     icnvgmod = 0
@@ -1696,13 +1707,15 @@ contains
         this%itertot_timestep = this%itertot_timestep + iter
         this%iouttot_timestep = this%iouttot_timestep + 1
         this%itertot_sim = this%itertot_sim + iter
-      case (STAGE_CHECK_CONVERGENCE)
-        ! -- check convergence of solution
-        call this%sln_get_dxmax(this%hncg(kiter), this%lrch(1, kiter))
-        if (this%icnvg /= INNER_NOT_CONVERGED) then
-          this%icnvg = 0
-          if (this%sln_has_converged(this%hncg(kiter))) then
-            this%icnvg = 1
+      case (STAGE_CHECK_CONVERGENCE, STAGE_CONVERGENCE_REPORT)
+        ! -- check convergence of solution, unless Rust did
+        if (code == STAGE_CHECK_CONVERGENCE) then
+          call this%sln_get_dxmax(this%hncg(kiter), this%lrch(1, kiter))
+          if (this%icnvg /= INNER_NOT_CONVERGED) then
+            this%icnvg = 0
+            if (this%sln_has_converged(this%hncg(kiter))) then
+              this%icnvg = 1
+            end if
           end if
         end if
         !
@@ -2034,6 +2047,11 @@ contains
     a%dscale = c_null_ptr
     a%gwf = c_null_ptr
     a%gwf_matrix = c_null_ptr
+    a%ur = c_null_ptr
+    a%hncg = c_null_ptr
+    a%lrch = c_null_ptr
+    a%icnvg = c_null_ptr
+    a%dvclose = this%dvclose
     if (this%neq < 1 .or. this%matrix_offset /= 0) return
     if (simulation_mode /= 'SEQUENTIAL') return
     if (this%linsolver /= IMS_SOLVER) return
@@ -2061,6 +2079,9 @@ contains
     a%active = c_loc(this%active)
     a%dxold = c_loc(this%dxold)
     a%dscale = c_loc(this%dscale)
+    a%hncg = c_loc(this%hncg)
+    a%lrch = c_loc(this%lrch)
+    a%icnvg = c_loc(this%icnvg)
   end function sln_stage_args
 
   !> @brief The settings of the solution that decide its stages
@@ -3435,6 +3456,16 @@ contains
     ! -- local variables
     type(UnderRelaxArgsType) :: args
     !
+    args = underrelax_args(this)
+    call sln_rs_underrelax(args, kiter, bigch, neq, active, x, xtemp)
+  end subroutine sln_underrelax
+
+  !> @brief The under-relaxation settings and state for Rust
+  !<
+  function underrelax_args(this) result(args)
+    class(NumericalSolutionType) :: this !< NumericalSolutionType instance
+    type(UnderRelaxArgsType) :: args
+    !
     args%nonmeth = this%nonmeth
     args%gamma = this%gamma
     args%theta = this%theta
@@ -3452,8 +3483,7 @@ contains
       args%hchold = c_loc(this%hchold)
       args%deold = c_loc(this%deold)
     end if
-    call sln_rs_underrelax(args, kiter, bigch, neq, active, x, xtemp)
-  end subroutine sln_underrelax
+  end function underrelax_args
 
   !> @brief Determine maximum dependent-variable change
   !!
