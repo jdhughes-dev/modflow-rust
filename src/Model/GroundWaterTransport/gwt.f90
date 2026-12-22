@@ -8,7 +8,7 @@
 module GwtModule
 
   use KindModule, only: DP, I4B
-  use iso_c_binding, only: c_int, c_ptr, c_loc, c_null_ptr
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
   use BaseDisModule, only: GridArgsType
   use TspFmiModule, only: FmiArgsType
   use TspAdvModule, only: AdvArgsType
@@ -47,6 +47,16 @@ module GwtModule
   integer(I4B), parameter :: GWT_SSM_FC = 6
   integer(I4B), parameter :: GWT_BND_FC = 7
 
+  !> A flow package of the SSM terms for a solution run from Rust: the
+  !! advanced transport package flag, its boundaries' cells and flows, and
+  !! the source of their concentrations (isrctype, as tsp-ssm.f90): an
+  !! auxiliary variable (iauxpos of naux) or SPC values
+  type, bind(C) :: SsmPackageArgsType
+    integer(c_int) :: iatp, nbound, isrctype, naux, iauxpos
+    integer(c_int) :: readasarrays, maxbound
+    type(c_ptr) :: nodelist, flow, auxvar, dblvec
+  end type SsmPackageArgsType
+
   !> The fill-coefficients stage arguments of a GWT model for a solution
   !! run from Rust: the packages in use (indsp 0 with XT3D, which the
   !! Fortran runs), the model arrays and the solution's matrix values,
@@ -62,6 +72,9 @@ module GwtModule
     type(AdvArgsType) :: adv
     type(MstArgsType) :: mst
     type(DspArgsType) :: dsp
+    integer(c_int) :: nflowpack, iconc
+    real(c_double) :: eqnsclfac
+    type(c_ptr) :: ibound, ssm
   end type GwtStageArgsType
 
   type, extends(TransportModelType) :: GwtModelType
@@ -71,6 +84,7 @@ module GwtModule
     integer(I4B), pointer :: inmst => null() ! unit number MST
     integer(I4B), pointer :: indsp => null() ! DSP enabled flag
     type(GwtStageArgsType) :: rsstage !< fc stage arguments of a solution run from Rust
+    type(SsmPackageArgsType), dimension(:), allocatable :: rsssm !< SSM flow packages of a solution run from Rust
 
   contains
 
@@ -563,8 +577,63 @@ contains
         a%dspval = c_loc(this%dsp%addval)
       end if
     end if
+    call gwt_rs_ssm_args(this, a)
     sargs = c_loc(this%rsstage)
   end subroutine gwt_rs_solve_args
+
+  !> @brief The SSM arguments of the fc stage arguments a: each flow
+  !! package's boundaries and the source of their concentrations
+  !<
+  subroutine gwt_rs_ssm_args(this, a)
+    class(GwtModelType), target :: this
+    type(GwtStageArgsType), intent(inout) :: a
+    type(SsmPackageArgsType), pointer :: e
+    integer(I4B) :: ip, nflow
+    !
+    a%nflowpack = 0
+    a%iconc = 0
+    a%eqnsclfac = DZERO
+    a%ibound = c_loc(this%ibound)
+    a%ssm = c_null_ptr
+    if (this%inssm == 0) return
+    if (this%ssm%depvartype == 'CONCENTRATION') a%iconc = 1
+    a%eqnsclfac = this%ssm%eqnsclfac
+    nflow = this%fmi%nflowpack
+    if (allocated(this%rsssm)) then
+      if (size(this%rsssm) /= nflow) deallocate (this%rsssm)
+    end if
+    if (.not. allocated(this%rsssm)) allocate (this%rsssm(nflow))
+    do ip = 1, nflow
+      e => this%rsssm(ip)
+      e%iatp = this%fmi%iatp(ip)
+      e%nbound = this%fmi%gwfpackages(ip)%nbound
+      e%isrctype = this%ssm%isrctype(ip)
+      e%naux = 0
+      e%iauxpos = 0
+      e%readasarrays = 0
+      e%maxbound = 0
+      e%nodelist = c_null_ptr
+      e%flow = c_null_ptr
+      e%auxvar = c_null_ptr
+      e%dblvec = c_null_ptr
+      if (e%nbound > 0) then
+        e%nodelist = c_loc(this%fmi%gwfpackages(ip)%nodelist)
+        e%flow = c_loc(this%fmi%gwfpackages(ip)%flow)
+      end if
+      select case (e%isrctype)
+      case (1, 2)
+        e%naux = size(this%fmi%gwfpackages(ip)%auxvar, 1)
+        e%iauxpos = this%ssm%iauxpak(ip)
+        if (e%nbound > 0) e%auxvar = c_loc(this%fmi%gwfpackages(ip)%auxvar)
+      case (3, 4)
+        if (this%ssm%ssmivec(ip)%readasarrays) e%readasarrays = 1
+        e%maxbound = this%ssm%ssmivec(ip)%maxbound
+        e%dblvec = c_loc(this%ssm%ssmivec(ip)%dblvec)
+      end select
+    end do
+    a%nflowpack = nflow
+    if (nflow > 0) a%ssm = c_loc(this%rsssm)
+  end subroutine gwt_rs_ssm_args
 
   !> @brief Run one fill-coefficients stage of the model (gwt_fc) for a
   !! solution run from Rust: the stage code and, for a boundary package,

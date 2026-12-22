@@ -7,13 +7,36 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{ADV_FC, DSP_FC, FMI_FC, GwtPackages, MST_FC, fc_stages};
+use super::{ADV_FC, DSP_FC, FMI_FC, GwtPackages, MST_FC, SSM_FC, fc_stages};
 use crate::model::ground_water_transport::gwt_dsp::ffi::{DspArgs, gwt_dsp_rs_fc};
 use crate::model::ground_water_transport::gwt_mst::ffi::{MstArgs, gwt_mst_rs_fc};
+use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::GridArgs;
+use crate::model::model_utilities::discretization_base::ffi::grid;
 use crate::model::transport_model::tsp_adv::ffi::{AdvArgs, tsp_adv_rs_fc};
 use crate::model::transport_model::tsp_fmi::ffi::{FmiArgs, tsp_fmi_rs_fc};
+use crate::model::transport_model::tsp_ssm::ssm_term;
 use crate::utilities::matrix::matrix_base::ffi::matrix_rs_add_values;
+
+/// A flow package of the SSM terms (SsmPackageArgsType of gwt.f90): the
+/// advanced transport package flag, the cells and flows of its `nbound`
+/// boundaries, and the source of their concentrations (`isrctype` 1 or 2
+/// the auxiliary variable `iauxpos` of `naux` for each boundary, 3 or 4
+/// the SPC values, `maxbound` of them; 2 and 4 mixed).
+#[repr(C)]
+pub struct SsmPackageArgs {
+    iatp: i32,
+    nbound: i32,
+    isrctype: i32,
+    naux: i32,
+    iauxpos: i32,
+    readasarrays: i32,
+    maxbound: i32,
+    nodelist: *const i32,
+    flow: *const f64,
+    auxvar: *const f64,
+    dblvec: *const f64,
+}
 
 /// The fill-coefficients stage arguments of a GWT model (GwtStageArgsType
 /// of gwt.f90): the packages in use (`indsp` below 0 when the Fortran
@@ -53,6 +76,11 @@ pub struct GwtStageArgs {
     adv: AdvArgs,
     mst: MstArgs,
     dsp: DspArgs,
+    nflowpack: i32,
+    iconc: i32,
+    eqnsclfac: f64,
+    ibound: *const i32,
+    ssm: *const SsmPackageArgs,
 }
 
 impl GwtStageArgs {
@@ -112,7 +140,67 @@ impl GwtStageArgs {
                     self.add(nadd, self.dsppos, self.dspval);
                     true
                 }
+                SSM_FC => {
+                    self.run_ssm_fc();
+                    true
+                }
                 _ => false,
+            }
+        }
+    }
+
+    /// Add the SSM terms of each boundary of the flow packages with no
+    /// advanced transport package to its cell's diagonal and right-hand
+    /// side (ssm_fc, ssm_term, get_ssm_conc).
+    unsafe fn run_ssm_fc(&self) {
+        unsafe {
+            let grid = grid(&self.grid);
+            let nodes = grid.nodes;
+            let ibound = values(self.ibound, nodes);
+            let x = values(self.x, nodes);
+            let rhs = values_mut(self.rhs, nodes);
+            let idxglo = values(self.idxglo, self.nja.max(0) as usize);
+            let amat = values_mut(self.amat, self.namat.max(0) as usize);
+            for p in values(self.ssm, self.nflowpack.max(0) as usize) {
+                if p.iatp != 0 {
+                    continue;
+                }
+                let nbound = p.nbound.max(0) as usize;
+                let nodelist = values(p.nodelist, nbound);
+                let flow = values(p.flow, nbound);
+                for i in 0..nbound {
+                    let n = nodelist[i];
+                    if n <= 0 {
+                        continue;
+                    }
+                    let n = n as usize - 1;
+                    let (mut hcof, mut rhsval) = (0.0, 0.0);
+                    if ibound[n] > 0 {
+                        let (conc, mixed) = match p.isrctype {
+                            1 | 2 => {
+                                let k = i * p.naux.max(0) as usize + p.iauxpos as usize - 1;
+                                (*p.auxvar.add(k), p.isrctype == 2)
+                            }
+                            3 | 4 => {
+                                // spc get_value: an array read for every
+                                // cell is indexed by user node
+                                let k = if p.readasarrays != 0 && p.nbound != p.maxbound {
+                                    grid.nodeuser(i)
+                                } else {
+                                    i
+                                };
+                                (*p.dblvec.add(k), p.isrctype == 4)
+                            }
+                            _ => (0.0, false),
+                        };
+                        let t =
+                            ssm_term(flow[i], conc, mixed, x[n], self.eqnsclfac, self.iconc != 0);
+                        (hcof, rhsval) = (t.hcof, t.rhs);
+                    }
+                    let idiag = idxglo[grid.ia[n] as usize - 1] as usize - 1;
+                    amat[idiag] += hcof;
+                    rhs[n] += rhsval;
+                }
             }
         }
     }
