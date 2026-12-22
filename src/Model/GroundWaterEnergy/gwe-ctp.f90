@@ -7,7 +7,7 @@ module GweCtpModule
   use SimVariablesModule, only: errmsg
   use SimModule, only: count_errors, store_error, store_error_filename
   use ObsModule, only: DefaultObsIdProcessor
-  use BndModule, only: BndType, BndArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType
   use BndExtModule, only: BndExtType
   use ObserveModule, only: ObserveType
   use TimeSeriesLinkModule, only: TimeSeriesLinkType, &
@@ -51,6 +51,7 @@ module GweCtpModule
     procedure :: bnd_ad => ctp_ad
     procedure :: bnd_ck => ctp_ck
     procedure :: bnd_fc => ctp_fc
+    procedure :: bnd_fc_args => ctp_fc_args
     procedure :: bnd_cq => ctp_cq
     procedure :: bnd_bd => ctp_bd
     procedure :: bnd_da => ctp_da
@@ -248,6 +249,17 @@ contains
   !! For constant temperature boundary type, the call to bnd_fc needs to be
   !! overwritten to prevent logic found in bnd from being executed
   !<
+  !> @brief Arguments of the fc stage for Rust: ctp_fc adds no terms, so
+  !! there are no boundaries to copy
+  !<
+  function ctp_fc_args(this) result(a)
+    class(GweCtpType) :: this
+    type(BndFcArgsType) :: a
+    !
+    a = this%fc_args_rs(0)
+    a%nbound = 0
+  end function ctp_fc_args
+
   subroutine ctp_fc(this, rhs, ia, idxglo, matrix_sln)
     ! -- dummy
     class(GweCtpType) :: this

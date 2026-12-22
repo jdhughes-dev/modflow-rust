@@ -26,6 +26,7 @@ module GweEstModule
 
   implicit none
   public :: GweEstType
+  public :: EstArgsType
   public :: est_cr
   !
   integer(I4B), parameter :: NBDITEMS = 3
@@ -86,7 +87,7 @@ module GweEstModule
     procedure, private :: source_options
     procedure, private :: source_data
     procedure, private :: log_options
-    procedure, private :: est_args
+    procedure :: est_args
 
   end type GweEstType
 

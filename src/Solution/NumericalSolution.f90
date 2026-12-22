@@ -35,6 +35,7 @@ module NumericalSolutionModule
   use GwfModule, only: GwfModelType
   use TransportModelModule, only: TransportModelType
   use GwtModule, only: GwtModelType
+  use GweModule, only: GweModelType
   use MatrixBaseModule
   use VectorBaseModule
   use LinearSolverBaseModule
@@ -128,7 +129,7 @@ module NumericalSolutionModule
     type(c_ptr) :: nur
     type(c_ptr) :: ptc
     type(c_ptr) :: reset
-    type(c_ptr) :: gwt
+    type(c_ptr) :: tsp
   end type SlnModelArgsType
 
   type, bind(C) :: SlnStageArgsType
@@ -1740,6 +1741,8 @@ contains
             end if
           type is (GwtModelType)
             call mp%gwt_fc_stage(kiter, this%system_matrix, isub, isubpak)
+          type is (GweModelType)
+            call mp%gwe_fc_stage(kiter, this%system_matrix, isub, isubpak)
           end select
         end if
       case (STAGE_BACKTRACK)
@@ -2175,22 +2178,25 @@ contains
                                   this%rsmodels(im)%nur, &
                                   this%rsmodels(im)%ptc, &
                                   this%rsmodels(im)%reset)
-        this%rsmodels(im)%gwt = c_null_ptr
+        this%rsmodels(im)%tsp = c_null_ptr
         if (.not. c_associated(this%rsmodels(im)%gwf)) return
       class is (TransportModelType)
-        ! -- the Fortran runs the cf and fc stages of a GWT or GWE model;
-        !    its PTC, Newton under-relaxation, and Newton-Raphson terms
-        !    are those of the base model, none
+        ! -- the Fortran runs the cf stage of a GWT or GWE model, and
+        !    the fc stages Rust does not; its PTC, Newton
+        !    under-relaxation, and Newton-Raphson terms are those of the
+        !    base model, none
         this%rsmodels(im)%moffset = mp%moffset - this%matrix_offset
         this%rsmodels(im)%gwf = c_null_ptr
         this%rsmodels(im)%matrix = c_null_ptr
         this%rsmodels(im)%nur = c_null_ptr
         this%rsmodels(im)%ptc = c_null_ptr
         this%rsmodels(im)%reset = c_null_ptr
-        this%rsmodels(im)%gwt = c_null_ptr
+        this%rsmodels(im)%tsp = c_null_ptr
         select type (mp)
         type is (GwtModelType)
-          call mp%gwt_rs_solve_args(this%system_matrix, this%rsmodels(im)%gwt)
+          call mp%gwt_rs_solve_args(this%system_matrix, this%rsmodels(im)%tsp)
+        type is (GweModelType)
+          call mp%gwe_rs_solve_args(this%system_matrix, this%rsmodels(im)%tsp)
         end select
       class default
         return

@@ -5,7 +5,7 @@ module GweEslModule
   use ConstantsModule, only: DZERO, DEM1, DONE, LENFTYPE
   use SimVariablesModule, only: warnmsg
   use SimModule, only: store_warning
-  use BndModule, only: BndArgsType
+  use BndModule, only: BndArgsType, BndFcArgsType
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use GweInputDataModule, only: GweInputDataType
@@ -40,6 +40,7 @@ module GweEslModule
     procedure :: bnd_cf => esl_cf
     procedure :: bnd_ck => esl_ck
     procedure :: bnd_fc => esl_fc
+    procedure :: bnd_fc_args => esl_fc_args
     procedure :: bnd_da => esl_da
     procedure :: define_listlabel
     procedure :: bound_value => esl_bound_value
@@ -203,6 +204,20 @@ contains
   !!
   !! Copy rhs and hcof into solution rhs and amat
   !<
+  !> @brief Arguments of the fc stage for Rust: without a mover, the
+  !! terms are copied into the solution, as esl_fc does
+  !<
+  function esl_fc_args(this) result(a)
+    class(GweEslType) :: this
+    type(BndFcArgsType) :: a
+    !
+    if (this%imover == 0) then
+      a = this%fc_args_rs(0)
+    else
+      a = this%fc_args_rs(-1)
+    end if
+  end function esl_fc_args
+
   subroutine esl_fc(this, rhs, ia, idxglo, matrix_sln)
     ! -- dummy
     class(GweEslType) :: this

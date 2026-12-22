@@ -8,17 +8,14 @@
 module GwtModule
 
   use KindModule, only: DP, I4B
-  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
-  use BaseDisModule, only: GridArgsType
-  use TspFmiModule, only: FmiArgsType
-  use TspAdvModule, only: AdvArgsType
+  use iso_c_binding, only: c_ptr, c_loc
   use ConstantsModule, only: LENFTYPE, LENMEMPATH, DZERO, DONE, &
                              LENPAKLOC, LENVARNAME, LENPACKAGETYPE, &
                              DNODATA, LINELENGTH
   use NumericalModelModule, only: NumericalModelType
 
   use BaseModelModule, only: BaseModelType
-  use BndModule, only: BndType, AddBndToList, GetBndFromList, BndFcArgsType
+  use BndModule, only: BndType, AddBndToList, GetBndFromList
   use GwtDspModule, only: GwtDspType, DspArgsType
   use GwtMstModule, only: GwtMstType, MstArgsType
   use BudgetModule, only: BudgetType
@@ -37,56 +34,14 @@ module GwtModule
   character(len=LENVARNAME), parameter :: dvu = 'MASS            ' !< dependent variable unit of measure, either "mass" or "energy"
   character(len=LENVARNAME), parameter :: dvua = 'M               ' !< abbreviation of the dependent variable unit of measure, either "M" or "E"
 
-  ! -- the fill-coefficients stages of a GWT model (gwt_fc), shared with
-  !    rust/src/model/ground_water_transport/gwt.rs
-  integer(I4B), parameter :: GWT_FMI_FC = 1
-  integer(I4B), parameter :: GWT_MVT_FC = 2
-  integer(I4B), parameter :: GWT_MST_FC = 3
-  integer(I4B), parameter :: GWT_ADV_FC = 4
-  integer(I4B), parameter :: GWT_DSP_FC = 5
-  integer(I4B), parameter :: GWT_SSM_FC = 6
-  integer(I4B), parameter :: GWT_BND_FC = 7
-
-  !> A flow package of the SSM terms for a solution run from Rust: the
-  !! advanced transport package flag, its boundaries' cells and flows, and
-  !! the source of their concentrations (isrctype, as tsp-ssm.f90): an
-  !! auxiliary variable (iauxpos of naux) or SPC values
-  type, bind(C) :: SsmPackageArgsType
-    integer(c_int) :: iatp, nbound, isrctype, naux, iauxpos
-    integer(c_int) :: readasarrays, maxbound
-    type(c_ptr) :: nodelist, flow, auxvar, dblvec
-  end type SsmPackageArgsType
-
-  !> The fill-coefficients stage arguments of a GWT model for a solution
-  !! run from Rust: the packages in use (indsp 0 with XT3D, which the
-  !! Fortran runs), the model arrays and the solution's matrix values,
-  !! and each package's arguments and matrix addition buffers
-  type, bind(C) :: GwtStageArgsType
-    integer(c_int) :: nodes, nja, namat
-    integer(c_int) :: iflowerr, inmvt, inmst, inadv, indsp, inssm, nbnd
-    type(c_ptr) :: x, xold, rhs, idxglo, amat
-    integer(c_int) :: nadv, nmst, ndsp
-    type(c_ptr) :: advpos, advval, mstpos, mstval, dsppos, dspval
-    type(GridArgsType) :: grid
-    type(FmiArgsType) :: fmi
-    type(AdvArgsType) :: adv
-    type(MstArgsType) :: mst
-    type(DspArgsType) :: dsp
-    integer(c_int) :: nflowpack, iconc
-    real(c_double) :: eqnsclfac
-    type(c_ptr) :: ibound, ssm
-    type(c_ptr) :: bndfc
-  end type GwtStageArgsType
-
   type, extends(TransportModelType) :: GwtModelType
 
     type(GwtMstType), pointer :: mst => null() ! mass storage and transfer package
     type(GwtDspType), pointer :: dsp => null() ! dispersion package
     integer(I4B), pointer :: inmst => null() ! unit number MST
     integer(I4B), pointer :: indsp => null() ! DSP enabled flag
-    type(GwtStageArgsType) :: rsstage !< fc stage arguments of a solution run from Rust
-    type(SsmPackageArgsType), dimension(:), allocatable :: rsssm !< SSM flow packages of a solution run from Rust
-    type(BndFcArgsType), dimension(:), allocatable :: rsbndfc !< boundary package fc arguments of a solution run from Rust
+    type(MstArgsType) :: rsmst !< MST arguments of a solution run from Rust
+    type(DspArgsType) :: rsdsp !< DSP arguments of a solution run from Rust
 
   contains
 
@@ -513,146 +468,47 @@ contains
   end subroutine gwt_fc
 
   !> @brief The fc stage arguments of the model for a solution run from
-  !! Rust, at sargs
+  !! Rust, at sargs: those of the transport model, with MST and DSP
   !<
   subroutine gwt_rs_solve_args(this, matrix_sln, sargs)
-    use TdisModule, only: delt
     class(GwtModelType), target :: this
     class(MatrixBaseType), pointer :: matrix_sln !< solution matrix
     type(c_ptr), intent(out) :: sargs !< stage arguments
-    real(DP), dimension(:), pointer, contiguous :: amat
-    type(GwtStageArgsType), pointer :: a
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
     !
-    a => this%rsstage
-    amat => matrix_sln%get_values()
-    a%nodes = this%dis%nodes
-    a%nja = size(this%idxglo)
-    a%namat = size(amat)
-    a%iflowerr = this%fmi%iflowerr
-    a%inmvt = this%inmvt
-    a%inmst = this%inmst
-    a%inadv = this%inadv
-    a%indsp = this%indsp
-    a%inssm = this%inssm
-    a%nbnd = this%bndlist%Count()
-    a%x = c_loc(this%x)
-    a%xold = c_loc(this%xold)
-    a%rhs = c_loc(this%rhs)
-    a%idxglo = c_loc(this%idxglo)
-    a%amat = c_loc(amat)
-    a%grid = this%dis%rs_args()
-    a%fmi = this%fmi%fmi_args()
-    a%nadv = 0
-    a%advpos = c_null_ptr
-    a%advval = c_null_ptr
-    if (this%inadv > 0) then
-      a%adv = this%adv%adv_args()
-      a%nadv = size(this%adv%addpos)
-      a%advpos = c_loc(this%adv%addpos)
-      a%advval = c_loc(this%adv%addval)
-    end if
-    a%nmst = 0
-    a%mstpos = c_null_ptr
-    a%mstval = c_null_ptr
+    call this%tsp_rs_stage_args(matrix_sln)
+    this%rsstage%insto = this%inmst
+    this%rsstage%isto = TSP_STO_MST
     if (this%inmst > 0) then
       ! -- as mst_fc allocates them
       if (.not. allocated(this%mst%addpos)) then
         allocate (this%mst%addpos(4 * this%dis%nodes))
         allocate (this%mst%addval(4 * this%dis%nodes))
       end if
-      a%mst = this%mst%mst_args()
-      a%nmst = size(this%mst%addpos)
-      a%mstpos = c_loc(this%mst%addpos)
-      a%mstval = c_loc(this%mst%addval)
+      this%rsmst = this%mst%mst_args()
+      this%rsstage%sto = c_loc(this%rsmst)
+      this%rsstage%nsto = size(this%mst%addpos)
+      this%rsstage%stopos = c_loc(this%mst%addpos)
+      this%rsstage%stoval = c_loc(this%mst%addval)
     end if
-    a%ndsp = 0
-    a%dsppos = c_null_ptr
-    a%dspval = c_null_ptr
+    this%rsstage%indsp = this%indsp
     if (this%indsp > 0) then
       if (this%dsp%ixt3d > 0) then
         ! -- the Fortran runs the XT3D terms
-        a%indsp = -1
+        this%rsstage%indsp = -1
       else
-        a%dsp = this%dsp%dsp_args()
-        a%ndsp = size(this%dsp%addpos)
-        a%dsppos = c_loc(this%dsp%addpos)
-        a%dspval = c_loc(this%dsp%addval)
+        this%rsdsp = this%dsp%dsp_args()
+        this%rsstage%dsp = c_loc(this%rsdsp)
+        this%rsstage%ndsp = size(this%dsp%addpos)
+        this%rsstage%dsppos = c_loc(this%dsp%addpos)
+        this%rsstage%dspval = c_loc(this%dsp%addval)
       end if
     end if
-    call gwt_rs_ssm_args(this, a)
-    ! -- each boundary package's fc arguments, or the Fortran's
-    if (allocated(this%rsbndfc)) then
-      if (size(this%rsbndfc) /= a%nbnd) deallocate (this%rsbndfc)
-    end if
-    if (.not. allocated(this%rsbndfc)) allocate (this%rsbndfc(a%nbnd))
-    do ip = 1, a%nbnd
-      packobj => GetBndFromList(this%bndlist, ip)
-      this%rsbndfc(ip) = packobj%bnd_fc_args()
-    end do
-    a%bndfc = c_null_ptr
-    if (a%nbnd > 0) a%bndfc = c_loc(this%rsbndfc)
     sargs = c_loc(this%rsstage)
   end subroutine gwt_rs_solve_args
 
-  !> @brief The SSM arguments of the fc stage arguments a: each flow
-  !! package's boundaries and the source of their concentrations
-  !<
-  subroutine gwt_rs_ssm_args(this, a)
-    class(GwtModelType), target :: this
-    type(GwtStageArgsType), intent(inout) :: a
-    type(SsmPackageArgsType), pointer :: e
-    integer(I4B) :: ip, nflow
-    !
-    a%nflowpack = 0
-    a%iconc = 0
-    a%eqnsclfac = DZERO
-    a%ibound = c_loc(this%ibound)
-    a%ssm = c_null_ptr
-    if (this%inssm == 0) return
-    if (this%ssm%depvartype == 'CONCENTRATION') a%iconc = 1
-    a%eqnsclfac = this%ssm%eqnsclfac
-    nflow = this%fmi%nflowpack
-    if (allocated(this%rsssm)) then
-      if (size(this%rsssm) /= nflow) deallocate (this%rsssm)
-    end if
-    if (.not. allocated(this%rsssm)) allocate (this%rsssm(nflow))
-    do ip = 1, nflow
-      e => this%rsssm(ip)
-      e%iatp = this%fmi%iatp(ip)
-      e%nbound = this%fmi%gwfpackages(ip)%nbound
-      e%isrctype = this%ssm%isrctype(ip)
-      e%naux = 0
-      e%iauxpos = 0
-      e%readasarrays = 0
-      e%maxbound = 0
-      e%nodelist = c_null_ptr
-      e%flow = c_null_ptr
-      e%auxvar = c_null_ptr
-      e%dblvec = c_null_ptr
-      if (e%nbound > 0) then
-        e%nodelist = c_loc(this%fmi%gwfpackages(ip)%nodelist)
-        e%flow = c_loc(this%fmi%gwfpackages(ip)%flow)
-      end if
-      select case (e%isrctype)
-      case (1, 2)
-        e%naux = size(this%fmi%gwfpackages(ip)%auxvar, 1)
-        e%iauxpos = this%ssm%iauxpak(ip)
-        if (e%nbound > 0) e%auxvar = c_loc(this%fmi%gwfpackages(ip)%auxvar)
-      case (3, 4)
-        if (this%ssm%ssmivec(ip)%readasarrays) e%readasarrays = 1
-        e%maxbound = this%ssm%ssmivec(ip)%maxbound
-        e%dblvec = c_loc(this%ssm%ssmivec(ip)%dblvec)
-      end select
-    end do
-    a%nflowpack = nflow
-    if (nflow > 0) a%ssm = c_loc(this%rsssm)
-  end subroutine gwt_rs_ssm_args
-
   !> @brief Run one fill-coefficients stage of the model (gwt_fc) for a
-  !! solution run from Rust: the stage code and, for a boundary package,
-  !! its number
+  !! solution run from Rust: MST and DSP here, the others as the
+  !! transport model runs them
   !<
   subroutine gwt_fc_stage(this, kiter, matrix_sln, code, ip)
     class(GwtModelType) :: this
@@ -660,28 +516,16 @@ contains
     class(MatrixBaseType), pointer :: matrix_sln
     integer(I4B), intent(in) :: code
     integer(I4B), intent(in) :: ip
-    class(BndType), pointer :: packobj
     !
     select case (code)
-    case (GWT_FMI_FC)
-      call this%fmi%fmi_fc(this%dis%nodes, this%xold, this%nja, matrix_sln, &
-                           this%idxglo, this%rhs)
-    case (GWT_MVT_FC)
-      call this%mvt%mvt_fc(this%x, this%x)
-    case (GWT_MST_FC)
+    case (TSP_STO_FC)
       call this%mst%mst_fc(this%dis%nodes, this%xold, this%nja, matrix_sln, &
                            this%idxglo, this%x, this%rhs, kiter)
-    case (GWT_ADV_FC)
-      call this%adv%adv_fc(this%dis%nodes, matrix_sln, this%idxglo, this%x, &
-                           this%rhs)
-    case (GWT_DSP_FC)
+    case (TSP_DSP_FC)
       call this%dsp%dsp_fc(kiter, this%dis%nodes, this%nja, matrix_sln, &
                            this%idxglo, this%rhs, this%x)
-    case (GWT_SSM_FC)
-      call this%ssm%ssm_fc(matrix_sln, this%idxglo, this%rhs)
-    case (GWT_BND_FC)
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_fc(this%rhs, this%ia, this%idxglo, matrix_sln)
+    case default
+      call this%tsp_fc_stage(kiter, matrix_sln, code, ip)
     end select
   end subroutine gwt_fc_stage
 

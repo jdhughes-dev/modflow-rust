@@ -14,6 +14,7 @@ module GweCndModule
   implicit none
   private
   public :: GweCndType
+  public :: DspArgsType
   public :: cnd_cr
 
   type, extends(NumericalPackageType) :: GweCndType
@@ -75,7 +76,7 @@ module GweCndModule
     procedure, private :: log_options
     procedure, private :: log_griddata
     procedure, private :: cnd_normals
-    procedure, private :: dsp_args
+    procedure :: dsp_args
     procedure, private :: cnd_args
 
   end type GweCndType

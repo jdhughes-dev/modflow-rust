@@ -983,20 +983,21 @@ system keeps the Fortran preparation. For a serial solution of GWF, GWT,
 and GWE models, with or without exchanges, `driver.rs` walks each outer
 iteration: it resets the system and the movers of the GWF models' packages,
 runs each GWF model's cf and fc stages through the model's handle and the
-FMI, MST, ADV, DSP (without XT3D), and SSM fill-coefficients stages of each
-GWT model (`gwt.rs`), with those of its SRC (without a mover) and CNC
-packages, and runs the scaling, the under-relaxation, the
+fill-coefficients stages of each GWT and GWE model (`tsp.rs`): FMI, the
+storage (MST or EST), ADV, the dispersion (DSP or CND, without XT3D), and
+SSM, with those of the SRC and ESL packages (without a mover) and the CNC
+and CTP packages, and runs the scaling, the under-relaxation, the
 dependent-variable change, the largest change and closure of the
 convergence check, the preparation of the system for the linear solve, the
 Newton under-relaxation of models whose packages add no equations of their
 own (NPF's, with the closure it may give), and the pseudo-transient
 continuation factor (the largest residual per unit volume of the active
 cells of a steady-state Newton model), handing the Fortran the stages it
-must run itself (the synchronization, the exchanges, the GWE models and the
-cf stage, reset, and other packages of the GWT models, the stages of
-packages the handle does not run, the linear solver call and the PTC file
-line, the package convergence checks, and the tables); other solutions get
-every stage from it, as before. The Fortran otherwise rebuilds the system,
+must run itself (the synchronization, the exchanges, the cf stage, reset,
+MVT, and other packages of the transport models, the stages of packages the
+handle does not run, the linear solver call and the PTC file line, the
+package convergence checks, and the tables); other solutions get every
+stage from it, as before. The Fortran otherwise rebuilds the system,
 computes the other residual norms (with the matrix and vector classes PETSc
 also implements), calls the models and exchanges, and writes the tables;
 the parallel solution's reductions stay in its overrides of the convergence

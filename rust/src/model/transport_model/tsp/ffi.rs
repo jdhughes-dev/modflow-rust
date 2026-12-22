@@ -1,13 +1,17 @@
-//! C entry points for the fill-coefficients stages of a GWT model.
+//! The fill-coefficients stages of a transport model (GWT or GWE) run from
+//! Rust.
 //!
 //! # Safety
-//! The arrays of [`GwtStageArgs`] hold the sizes it gives, and its package
+//! The arrays of [`TspStageArgs`] hold the sizes it gives, and its package
 //! arguments are those of the model's packages.
 
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{ADV_FC, BND_FC, DSP_FC, FMI_FC, GwtPackages, MST_FC, SSM_FC, fc_stages};
+use super::{
+    ADV_FC, BND_FC, DSP_FC, FMI_FC, SSM_FC, STO_EST, STO_FC, STO_MST, TspPackages, fc_stages,
+};
+use crate::model::ground_water_energy::gwe_est::ffi::{EstArgs, gwe_est_rs_fc};
 use crate::model::ground_water_transport::gwt_dsp::ffi::{DspArgs, gwt_dsp_rs_fc};
 use crate::model::ground_water_transport::gwt_mst::ffi::{MstArgs, gwt_mst_rs_fc};
 use crate::model::model_utilities::boundary_package::ffi::{BndFcArgs, run_fc_stage};
@@ -39,21 +43,24 @@ pub struct SsmPackageArgs {
     dblvec: *const f64,
 }
 
-/// The fill-coefficients stage arguments of a GWT model (GwtStageArgsType
-/// of gwt.f90): the packages in use (`indsp` below 0 when the Fortran
-/// runs DSP, with XT3D), the model's concentrations, previous
-/// concentrations, and right-hand side (`nodes`), the solution positions
-/// of its connections (`nja`), the solution's matrix values (`namat`),
-/// and the arguments and matrix addition buffers of FMI, ADV, MST, and
-/// DSP (`nadv`, `nmst`, and `ndsp` values).
+/// The fill-coefficients stage arguments of a transport model
+/// (TspStageArgsType of tsp.f90): the packages in use (`indsp` below 0
+/// when the Fortran runs dispersion, with XT3D), the model's dependent
+/// variable, its previous values, and the right-hand side (`nodes`), the
+/// solution positions of its connections (`nja`), the solution's matrix
+/// values (`namat`), the storage package (`isto`, MST or EST, its
+/// arguments at `sto`) and the dispersion arguments (DSP's or CND's, of
+/// one layout), with the matrix addition buffers of each package (`nsto`,
+/// `ndsp`, and `nadv` values; none for EST), and the FMI, ADV, SSM, and
+/// boundary package arguments.
 #[repr(C)]
-pub struct GwtStageArgs {
+pub struct TspStageArgs {
     nodes: i32,
     nja: i32,
     namat: i32,
     iflowerr: i32,
     inmvt: i32,
-    inmst: i32,
+    insto: i32,
     inadv: i32,
     indsp: i32,
     inssm: i32,
@@ -63,20 +70,21 @@ pub struct GwtStageArgs {
     rhs: *mut f64,
     idxglo: *const i32,
     amat: *mut f64,
-    nadv: i32,
-    nmst: i32,
+    isto: i32,
+    nsto: i32,
+    sto: *const u8,
+    stopos: *mut i32,
+    stoval: *mut f64,
     ndsp: i32,
-    advpos: *mut i32,
-    advval: *mut f64,
-    mstpos: *mut i32,
-    mstval: *mut f64,
+    dsp: *const DspArgs,
     dsppos: *mut i32,
     dspval: *mut f64,
+    nadv: i32,
+    advpos: *mut i32,
+    advval: *mut f64,
     grid: GridArgs,
     fmi: FmiArgs,
     adv: AdvArgs,
-    mst: MstArgs,
-    dsp: DspArgs,
     nflowpack: i32,
     iconc: i32,
     eqnsclfac: f64,
@@ -86,7 +94,7 @@ pub struct GwtStageArgs {
     bndfc: *const BndFcArgs,
 }
 
-impl GwtStageArgs {
+impl TspStageArgs {
     /// Add `nadd` values at the model's connection positions `pos` to the
     /// solution's matrix values (matrix_rs_add_values).
     unsafe fn add(&self, nadd: i32, pos: *const i32, val: *const f64) {
@@ -110,18 +118,32 @@ impl GwtStageArgs {
                     }
                     true
                 }
-                MST_FC => {
+                STO_FC if self.isto == STO_MST => {
                     let nadd = gwt_mst_rs_fc(
-                        &self.mst,
+                        self.sto as *const MstArgs,
                         self.xold,
                         self.x,
                         kiter,
                         self.rhs,
-                        self.mstpos,
-                        self.mstval,
-                        self.nmst,
+                        self.stopos,
+                        self.stoval,
+                        self.nsto,
                     );
-                    self.add(nadd, self.mstpos, self.mstval);
+                    self.add(nadd, self.stopos, self.stoval);
+                    true
+                }
+                // est_fc: a buffer of one addition for each cell
+                STO_FC if self.isto == STO_EST => {
+                    let n = self.nodes.max(0) as usize;
+                    let (mut pos, mut val) = (vec![0; n], vec![0.0; n]);
+                    let nadd = gwe_est_rs_fc(
+                        self.sto as *const EstArgs,
+                        self.xold,
+                        self.rhs,
+                        pos.as_mut_ptr(),
+                        val.as_mut_ptr(),
+                    );
+                    self.add(nadd, pos.as_ptr(), val.as_ptr());
                     true
                 }
                 ADV_FC => {
@@ -139,7 +161,7 @@ impl GwtStageArgs {
                 }
                 DSP_FC if self.indsp > 0 => {
                     let nadd =
-                        gwt_dsp_rs_fc(&self.grid, &self.dsp, self.dsppos, self.dspval, self.ndsp);
+                        gwt_dsp_rs_fc(&self.grid, self.dsp, self.dsppos, self.dspval, self.ndsp);
                     self.add(nadd, self.dsppos, self.dspval);
                     true
                 }
@@ -221,20 +243,20 @@ impl GwtStageArgs {
     }
 }
 
-/// Run the fill-coefficients stages of a GWT model from position `next`
+/// Run the fill-coefficients stages of a transport model from position `next`
 /// (0-based) that Rust runs, for outer iteration `kiter`, and write the
 /// next one the Fortran runs to `code` and `ip`; returns 1, or 0 when no
 /// stage is left.
-pub unsafe fn gwt_rs_fc_next(
-    a: &GwtStageArgs,
+pub unsafe fn tsp_rs_fc_next(
+    a: &TspStageArgs,
     kiter: i32,
     next: &mut i32,
     code: &mut i32,
     ip: &mut i32,
 ) -> i32 {
-    let stages = fc_stages(&GwtPackages {
+    let stages = fc_stages(&TspPackages {
         inmvt: a.inmvt,
-        inmst: a.inmst,
+        insto: a.insto,
         inadv: a.inadv,
         indsp: a.indsp,
         inssm: a.inssm,

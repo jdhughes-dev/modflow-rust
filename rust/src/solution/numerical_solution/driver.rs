@@ -22,9 +22,9 @@ use crate::model::ground_water_flow::gwf::ffi::{
     GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
 };
 use crate::model::ground_water_flow::gwf_npf::ffi::gwf_npf_nur;
-use crate::model::ground_water_transport::gwt::ffi::{GwtStageArgs, gwt_rs_fc_next};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_cell_volume};
 use crate::model::model_utilities::package_mover::ffi::pakmvr_rs_reset;
+use crate::model::transport_model::tsp::ffi::{TspStageArgs, tsp_rs_fc_next};
 use crate::utilities::constants::{DONE, DTEN, DZERO};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -95,8 +95,7 @@ pub struct GwfResetArgs {
 /// solution and, for a GWF model, its handle and the arguments of its
 /// stages. A model with no handle (GWT or GWE) has its cf stage and its
 /// reset run whole by the Fortran, and no PTC or Newton under-relaxation;
-/// a GWT model gives the arguments of its fc stages (`gwt`), and the
-/// Fortran runs the whole fc stage of a GWE model.
+/// a GWT or GWE model gives the arguments of its fc stages (`tsp`).
 #[repr(C)]
 pub struct SlnModelArgs {
     moffset: i32,
@@ -105,7 +104,7 @@ pub struct SlnModelArgs {
     nur: *const GwfNurArgs,
     ptc: *const GwfPtcArgs,
     reset: *const GwfResetArgs,
-    gwt: *const GwtStageArgs,
+    tsp: *const TspStageArgs,
 }
 
 // the kind of GwfNurArgs of NPF's under-relaxation alone
@@ -249,10 +248,10 @@ pub unsafe fn next(
                     let mut im = cursor[MODEL].max(1) as usize;
                     while im <= models.len() {
                         let model = &models[im - 1];
-                        if model.gwf.is_null() && !model.gwt.is_null() && step == RUN_FC {
-                            let g = unsafe { &*model.gwt };
+                        if model.gwf.is_null() && !model.tsp.is_null() && step == RUN_FC {
+                            let g = unsafe { &*model.tsp };
                             let next = &mut cursor[MODEL_NEXT];
-                            if unsafe { gwt_rs_fc_next(g, kiter, next, sub, ipak) } != 0 {
+                            if unsafe { tsp_rs_fc_next(g, kiter, next, sub, ipak) } != 0 {
                                 cursor[MODEL] = im as i32;
                                 cursor[BUILD_STEP] = step;
                                 return MODEL_FC;
