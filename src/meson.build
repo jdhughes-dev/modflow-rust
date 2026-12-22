@@ -254,7 +254,7 @@ modflow_sources = files(
     upstream_src / 'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-uzf-input.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-uzf-obs.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-uzf-budget.f90',
-    upstream_src / 'Model' / 'GroundWaterTransport' / 'gwt.f90',
+    'Model' / 'GroundWaterTransport' / 'gwt.f90',
     'Model' / 'GroundWaterTransport' / 'gwt-cnc.f90',
     'Model' / 'GroundWaterTransport' / 'gwt-dsp.f90',
     'Model' / 'GroundWaterTransport' / 'gwt-ist.f90',

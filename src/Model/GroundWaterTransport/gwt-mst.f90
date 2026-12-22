@@ -26,6 +26,7 @@ module GwtMstModule
 
   implicit none
   public :: GwtMstType
+  public :: MstArgsType
   public :: mst_cr
   !
   integer(I4B), parameter :: NBDITEMS = 4
@@ -96,7 +97,7 @@ module GwtMstModule
     procedure, private :: log_data
     procedure, private :: source_options
     procedure, private :: source_data
-    procedure, private :: mst_args
+    procedure :: mst_args
 
   end type GwtMstType
 

@@ -33,6 +33,8 @@ module NumericalSolutionModule
   use SimStagesModule
   use IMSLinearModule
   use GwfModule, only: GwfModelType
+  use TransportModelModule, only: TransportModelType
+  use GwtModule, only: GwtModelType
   use MatrixBaseModule
   use VectorBaseModule
   use LinearSolverBaseModule
@@ -126,6 +128,7 @@ module NumericalSolutionModule
     type(c_ptr) :: nur
     type(c_ptr) :: ptc
     type(c_ptr) :: reset
+    type(c_ptr) :: gwt
   end type SlnModelArgsType
 
   type, bind(C) :: SlnStageArgsType
@@ -1697,7 +1700,9 @@ contains
       case (0)
         exit
       case (STAGE_MODEL_RESET)
+        ! -- the models Rust does not reset
         do im = 1, this%modellist%Count()
+          if (c_associated(this%rsmodels(im)%reset)) cycle
           mp => GetNumericalModelFromList(this%modellist, im)
           call mp%model_reset()
         end do
@@ -1717,15 +1722,26 @@ contains
         end do
       case (STAGE_MODEL_CF, STAGE_MODEL_FC)
         ! -- a stage of the model numbered in the cursor
+        !    (the whole stage of a model with no handle)
         mp => GetNumericalModelFromList(this%modellist, cursor(4))
-        select type (mp)
-        type is (GwfModelType)
+        if (isub == 0) then
           if (code == STAGE_MODEL_CF) then
-            call mp%gwf_cf_stage(kiter, isub, isubpak)
+            call mp%model_cf(kiter)
           else
-            call mp%gwf_fc_stage(kiter, this%system_matrix, isub, isubpak)
+            call mp%model_fc(kiter, this%system_matrix, 1)
           end if
-        end select
+        else
+          select type (mp)
+          type is (GwfModelType)
+            if (code == STAGE_MODEL_CF) then
+              call mp%gwf_cf_stage(kiter, isub, isubpak)
+            else
+              call mp%gwf_fc_stage(kiter, this%system_matrix, isub, isubpak)
+            end if
+          type is (GwtModelType)
+            call mp%gwt_fc_stage(kiter, this%system_matrix, isub, isubpak)
+          end select
+        end if
       case (STAGE_BACKTRACK)
         call this%sln_backtracking(mp, cp, kiter)
       case (STAGE_FORMULATE_START)
@@ -2096,8 +2112,8 @@ contains
   !> @brief The arguments of an outer iteration run from Rust
   !!
   !! The models are set only for a serial solution of GWF models, each
-  !! with a handle set for the time step, and a local sparse matrix;
-  !! otherwise Rust hands the Fortran every stage.
+  !! with a handle set for the time step, and GWT or GWE models, and a
+  !! local sparse matrix; otherwise Rust hands the Fortran every stage.
   !<
   function sln_stage_args(this) result(a)
     use SparseMatrixModule, only: SparseMatrixType
@@ -2159,7 +2175,23 @@ contains
                                   this%rsmodels(im)%nur, &
                                   this%rsmodels(im)%ptc, &
                                   this%rsmodels(im)%reset)
+        this%rsmodels(im)%gwt = c_null_ptr
         if (.not. c_associated(this%rsmodels(im)%gwf)) return
+      class is (TransportModelType)
+        ! -- the Fortran runs the cf and fc stages of a GWT or GWE model;
+        !    its PTC, Newton under-relaxation, and Newton-Raphson terms
+        !    are those of the base model, none
+        this%rsmodels(im)%moffset = mp%moffset - this%matrix_offset
+        this%rsmodels(im)%gwf = c_null_ptr
+        this%rsmodels(im)%matrix = c_null_ptr
+        this%rsmodels(im)%nur = c_null_ptr
+        this%rsmodels(im)%ptc = c_null_ptr
+        this%rsmodels(im)%reset = c_null_ptr
+        this%rsmodels(im)%gwt = c_null_ptr
+        select type (mp)
+        type is (GwtModelType)
+          call mp%gwt_rs_solve_args(this%system_matrix, this%rsmodels(im)%gwt)
+        end select
       class default
         return
       end select

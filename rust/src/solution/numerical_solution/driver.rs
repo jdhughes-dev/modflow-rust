@@ -1,6 +1,7 @@
 //! One outer iteration of a numerical solution run from Rust (solve and
 //! sln_buildsystem of NumericalSolution.f90), for a solution of GWF
-//! models whose stages their model handles run, with any exchanges.
+//! models whose stages their model handles run, or of GWT and GWE models
+//! whose stages the Fortran runs, with any exchanges.
 //!
 //! The driver walks the stages of the outer iteration (`solve_stage`). It
 //! runs the solution's own array stages, resets the system and the
@@ -21,6 +22,7 @@ use crate::model::ground_water_flow::gwf::ffi::{
     GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
 };
 use crate::model::ground_water_flow::gwf_npf::ffi::gwf_npf_nur;
+use crate::model::ground_water_transport::gwt::ffi::{GwtStageArgs, gwt_rs_fc_next};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_cell_volume};
 use crate::model::model_utilities::package_mover::ffi::pakmvr_rs_reset;
 use crate::utilities::constants::{DONE, DTEN, DZERO};
@@ -89,8 +91,12 @@ pub struct GwfResetArgs {
     movers: *const MvrResetArgs,
 }
 
-/// A GWF model of the solution: the offset of its first equation in the
-/// solution, its handle, and the arguments of its stages.
+/// A model of the solution: the offset of its first equation in the
+/// solution and, for a GWF model, its handle and the arguments of its
+/// stages. A model with no handle (GWT or GWE) has its cf stage and its
+/// reset run whole by the Fortran, and no PTC or Newton under-relaxation;
+/// a GWT model gives the arguments of its fc stages (`gwt`), and the
+/// Fortran runs the whole fc stage of a GWE model.
 #[repr(C)]
 pub struct SlnModelArgs {
     moffset: i32,
@@ -99,6 +105,7 @@ pub struct SlnModelArgs {
     nur: *const GwfNurArgs,
     ptc: *const GwfPtcArgs,
     reset: *const GwfResetArgs,
+    gwt: *const GwtStageArgs,
 }
 
 // the kind of GwfNurArgs of NPF's under-relaxation alone
@@ -209,6 +216,9 @@ pub unsafe fn next(
                 // flows and clears the others
                 RESET_MODEL if !a.models.is_null() => unsafe {
                     for model in a.models() {
+                        if model.reset.is_null() {
+                            continue;
+                        }
                         let r = &*model.reset;
                         for m in from_raw_parts(r.movers, r.n.max(0) as usize) {
                             pakmvr_rs_reset(
@@ -221,6 +231,10 @@ pub unsafe fn next(
                                 m.qformvr,
                             );
                         }
+                    }
+                    // the Fortran resets the models with no handle
+                    if a.models().iter().any(|m| m.reset.is_null()) {
+                        return MODEL_RESET;
                     }
                 },
                 RESET_MODEL => return MODEL_RESET,
@@ -235,6 +249,32 @@ pub unsafe fn next(
                     let mut im = cursor[MODEL].max(1) as usize;
                     while im <= models.len() {
                         let model = &models[im - 1];
+                        if model.gwf.is_null() && !model.gwt.is_null() && step == RUN_FC {
+                            let g = unsafe { &*model.gwt };
+                            let next = &mut cursor[MODEL_NEXT];
+                            if unsafe { gwt_rs_fc_next(g, kiter, next, sub, ipak) } != 0 {
+                                cursor[MODEL] = im as i32;
+                                cursor[BUILD_STEP] = step;
+                                return MODEL_FC;
+                            }
+                            cursor[MODEL_NEXT] = 0;
+                            im += 1;
+                            continue;
+                        }
+                        if model.gwf.is_null() {
+                            // the Fortran runs the model's whole stage
+                            // (`sub` 0), once
+                            if cursor[MODEL_NEXT] == 0 {
+                                cursor[MODEL_NEXT] = 1;
+                                cursor[MODEL] = im as i32;
+                                cursor[BUILD_STEP] = step;
+                                (*sub, *ipak) = (0, 0);
+                                return if step == RUN_CF { MODEL_CF } else { MODEL_FC };
+                            }
+                            cursor[MODEL_NEXT] = 0;
+                            im += 1;
+                            continue;
+                        }
                         let (h, m) = unsafe { (&*model.gwf, &*model.matrix) };
                         let next = &mut cursor[MODEL_NEXT];
                         let found = unsafe {
@@ -334,6 +374,9 @@ pub unsafe fn next(
                     let mut r = vec![DZERO; neq];
                     sys.residual(&mut r);
                     for model in a.models() {
+                        if model.ptc.is_null() {
+                            continue;
+                        }
                         let g = &*model.ptc;
                         if g.iptct > 0 {
                             let ibound = from_raw_parts(g.ibound, g.nodes.max(0) as usize);
@@ -359,12 +402,19 @@ pub unsafe fn next(
                 }
                 // a model whose packages add equations of their own keeps
                 // the Fortran stage
-                NEWTON_UR if a.models().iter().any(|m| (*m.nur).kind > NUR_NPF) => {
+                NEWTON_UR
+                    if a.models()
+                        .iter()
+                        .any(|m| !m.nur.is_null() && (*m.nur).kind > NUR_NPF) =>
+                {
                     return stage;
                 }
                 NEWTON_UR => {
                     let (mut inewtonur, mut dxmax_nur, mut locmax) = (0, 0.0, 0);
                     for model in a.models() {
+                        if model.nur.is_null() {
+                            continue;
+                        }
                         let g = &*model.nur;
                         if g.kind != NUR_NPF {
                             continue;

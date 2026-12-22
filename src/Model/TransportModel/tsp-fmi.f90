@@ -18,6 +18,7 @@ module TspFmiModule
   implicit none
   private
   public :: TspFmiType
+  public :: FmiArgsType
   public :: fmi_cr
 
   character(len=LENPACKAGENAME) :: text = '    GWTFMI'
@@ -69,7 +70,7 @@ module TspFmiModule
     procedure :: set_aptbudobj_pointer
     procedure :: source_packagedata_other => gwtfmi_source_packagedata_other
     procedure :: set_active_status
-    procedure, private :: fmi_args
+    procedure :: fmi_args
 
   end type TspFmiType
 

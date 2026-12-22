@@ -15,6 +15,7 @@ module TspAdvModule
   implicit none
   private
   public :: TspAdvType
+  public :: AdvArgsType
   public :: adv_cr
 
   type, extends(NumericalPackageType) :: TspAdvType
@@ -39,7 +40,7 @@ module TspAdvModule
 
     procedure :: allocate_scalars
     procedure, private :: source_options
-    procedure, private :: adv_args
+    procedure :: adv_args
 
   end type TspAdvType
 

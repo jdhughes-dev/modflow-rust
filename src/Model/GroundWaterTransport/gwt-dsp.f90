@@ -13,6 +13,7 @@ module GwtDspModule
   implicit none
   private
   public :: GwtDspType
+  public :: DspArgsType
   public :: dsp_cr
 
   type, extends(NumericalPackageType) :: GwtDspType
@@ -70,7 +71,7 @@ module GwtDspModule
     procedure, private :: log_options
     procedure, private :: log_griddata
     procedure, private :: dsp_normals
-    procedure, private :: dsp_args
+    procedure :: dsp_args
 
   end type GwtDspType
 
