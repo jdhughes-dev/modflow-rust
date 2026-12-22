@@ -6,7 +6,7 @@ module GwtSrcModule
   use SimVariablesModule, only: errmsg
   use SimModule, only: count_errors, store_error, store_error_filename
   use TspFmiModule, only: TspFmiType
-  use BndModule, only: BndArgsType
+  use BndModule, only: BndArgsType, BndFcArgsType
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
@@ -44,6 +44,7 @@ module GwtSrcModule
     procedure :: bnd_rp => src_rp
     procedure :: bnd_cf => src_cf
     procedure :: bnd_fc => src_fc
+    procedure :: bnd_fc_args => src_fc_args
     procedure :: bnd_da => src_da
     procedure :: define_listlabel
     procedure :: set_nodesontop
@@ -279,6 +280,20 @@ contains
   !!
   !! Copy rhs and hcof into solution rhs and amat
   !<
+  !> @brief Arguments of the fc stage for Rust: without a mover, the
+  !! terms are copied into the solution, as src_fc does
+  !<
+  function src_fc_args(this) result(a)
+    class(GwtSrcType) :: this
+    type(BndFcArgsType) :: a
+    !
+    if (this%imover == 0) then
+      a = this%fc_args_rs(0)
+    else
+      a = this%fc_args_rs(-1)
+    end if
+  end function src_fc_args
+
   subroutine src_fc(this, rhs, ia, idxglo, matrix_sln)
     ! -- dummy
     class(GwtSrcType) :: this

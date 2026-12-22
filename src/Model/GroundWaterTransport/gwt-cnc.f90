@@ -7,7 +7,7 @@ module GwtCncModule
   use SimVariablesModule, only: errmsg
   use SimModule, only: count_errors, store_error, store_error_filename
   use ObsModule, only: DefaultObsIdProcessor
-  use BndModule, only: BndType, BndArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType
   use BndExtModule, only: BndExtType
   use ObserveModule, only: ObserveType
   use TimeSeriesLinkModule, only: TimeSeriesLinkType, &
@@ -51,6 +51,7 @@ module GwtCncModule
     procedure :: bnd_ad => cnc_ad
     procedure :: bnd_ck => cnc_ck
     procedure :: bnd_fc => cnc_fc
+    procedure :: bnd_fc_args => cnc_fc_args
     procedure :: bnd_cq => cnc_cq
     procedure :: bnd_bd => cnc_bd
     procedure :: bnd_da => cnc_da
@@ -249,6 +250,17 @@ contains
   !! For constant concentration/temperature boundary type, the call to bnd_fc
   !! needs to be overwritten to prevent logic found in bnd from being executed
   !<
+  !> @brief Arguments of the fc stage for Rust: cnc_fc adds no terms, so
+  !! there are no boundaries to copy
+  !<
+  function cnc_fc_args(this) result(a)
+    class(GwtCncType) :: this
+    type(BndFcArgsType) :: a
+    !
+    a = this%fc_args_rs(0)
+    a%nbound = 0
+  end function cnc_fc_args
+
   subroutine cnc_fc(this, rhs, ia, idxglo, matrix_sln)
     ! -- dummy
     class(GwtCncType) :: this

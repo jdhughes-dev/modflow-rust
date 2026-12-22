@@ -984,7 +984,8 @@ and GWE models, with or without exchanges, `driver.rs` walks each outer
 iteration: it resets the system and the movers of the GWF models' packages,
 runs each GWF model's cf and fc stages through the model's handle and the
 FMI, MST, ADV, DSP (without XT3D), and SSM fill-coefficients stages of each
-GWT model (`gwt.rs`), and runs the scaling, the under-relaxation, the
+GWT model (`gwt.rs`), with those of its SRC (without a mover) and CNC
+packages, and runs the scaling, the under-relaxation, the
 dependent-variable change, the largest change and closure of the
 convergence check, the preparation of the system for the linear solve, the
 Newton under-relaxation of models whose packages add no equations of their

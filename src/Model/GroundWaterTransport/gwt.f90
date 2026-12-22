@@ -18,7 +18,7 @@ module GwtModule
   use NumericalModelModule, only: NumericalModelType
 
   use BaseModelModule, only: BaseModelType
-  use BndModule, only: BndType, AddBndToList, GetBndFromList
+  use BndModule, only: BndType, AddBndToList, GetBndFromList, BndFcArgsType
   use GwtDspModule, only: GwtDspType, DspArgsType
   use GwtMstModule, only: GwtMstType, MstArgsType
   use BudgetModule, only: BudgetType
@@ -75,6 +75,7 @@ module GwtModule
     integer(c_int) :: nflowpack, iconc
     real(c_double) :: eqnsclfac
     type(c_ptr) :: ibound, ssm
+    type(c_ptr) :: bndfc
   end type GwtStageArgsType
 
   type, extends(TransportModelType) :: GwtModelType
@@ -85,6 +86,7 @@ module GwtModule
     integer(I4B), pointer :: indsp => null() ! DSP enabled flag
     type(GwtStageArgsType) :: rsstage !< fc stage arguments of a solution run from Rust
     type(SsmPackageArgsType), dimension(:), allocatable :: rsssm !< SSM flow packages of a solution run from Rust
+    type(BndFcArgsType), dimension(:), allocatable :: rsbndfc !< boundary package fc arguments of a solution run from Rust
 
   contains
 
@@ -520,6 +522,8 @@ contains
     type(c_ptr), intent(out) :: sargs !< stage arguments
     real(DP), dimension(:), pointer, contiguous :: amat
     type(GwtStageArgsType), pointer :: a
+    class(BndType), pointer :: packobj
+    integer(I4B) :: ip
     !
     a => this%rsstage
     amat => matrix_sln%get_values()
@@ -578,6 +582,17 @@ contains
       end if
     end if
     call gwt_rs_ssm_args(this, a)
+    ! -- each boundary package's fc arguments, or the Fortran's
+    if (allocated(this%rsbndfc)) then
+      if (size(this%rsbndfc) /= a%nbnd) deallocate (this%rsbndfc)
+    end if
+    if (.not. allocated(this%rsbndfc)) allocate (this%rsbndfc(a%nbnd))
+    do ip = 1, a%nbnd
+      packobj => GetBndFromList(this%bndlist, ip)
+      this%rsbndfc(ip) = packobj%bnd_fc_args()
+    end do
+    a%bndfc = c_null_ptr
+    if (a%nbnd > 0) a%bndfc = c_loc(this%rsbndfc)
     sargs = c_loc(this%rsstage)
   end subroutine gwt_rs_solve_args
 

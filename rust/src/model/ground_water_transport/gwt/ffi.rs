@@ -7,9 +7,10 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{ADV_FC, DSP_FC, FMI_FC, GwtPackages, MST_FC, SSM_FC, fc_stages};
+use super::{ADV_FC, BND_FC, DSP_FC, FMI_FC, GwtPackages, MST_FC, SSM_FC, fc_stages};
 use crate::model::ground_water_transport::gwt_dsp::ffi::{DspArgs, gwt_dsp_rs_fc};
 use crate::model::ground_water_transport::gwt_mst::ffi::{MstArgs, gwt_mst_rs_fc};
+use crate::model::model_utilities::boundary_package::ffi::{BndFcArgs, run_fc_stage};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::GridArgs;
 use crate::model::model_utilities::discretization_base::ffi::grid;
@@ -81,6 +82,8 @@ pub struct GwtStageArgs {
     eqnsclfac: f64,
     ibound: *const i32,
     ssm: *const SsmPackageArgs,
+    /// the fc arguments of each boundary package (`nbnd`)
+    bndfc: *const BndFcArgs,
 }
 
 impl GwtStageArgs {
@@ -94,7 +97,7 @@ impl GwtStageArgs {
 
     /// Run fill-coefficients stage `code` of the model, as its package's
     /// fc routine does; false when the Fortran runs it.
-    unsafe fn run_fc(&self, code: i32, kiter: i32) -> bool {
+    unsafe fn run_fc(&self, code: i32, ip: i32, kiter: i32) -> bool {
         unsafe {
             match code {
                 // fmi_fc: the flow error correction, when asked for
@@ -139,6 +142,18 @@ impl GwtStageArgs {
                         gwt_dsp_rs_fc(&self.grid, &self.dsp, self.dsppos, self.dspval, self.ndsp);
                     self.add(nadd, self.dsppos, self.dspval);
                     true
+                }
+                // a package that copies its terms into the solution
+                BND_FC => {
+                    let b = &*self.bndfc.add(ip as usize - 1);
+                    let grid = grid(&self.grid);
+                    run_fc_stage(
+                        b,
+                        grid.ia,
+                        values(self.idxglo, self.nja.max(0) as usize),
+                        values_mut(self.rhs, grid.nodes),
+                        values_mut(self.amat, self.namat.max(0) as usize),
+                    )
                 }
                 SSM_FC => {
                     self.run_ssm_fc();
@@ -229,7 +244,7 @@ pub unsafe fn gwt_rs_fc_next(
     while k < stages.len() {
         let (c, p) = stages[k];
         k += 1;
-        if unsafe { a.run_fc(c, kiter) } {
+        if unsafe { a.run_fc(c, p, kiter) } {
             continue;
         }
         *next = k as i32;
