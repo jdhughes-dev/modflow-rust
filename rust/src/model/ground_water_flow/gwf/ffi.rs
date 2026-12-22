@@ -68,6 +68,7 @@ use crate::model::ground_water_flow::gwf_uzf::ffi::{
     run_fn_stage as run_uzf_fn,
 };
 use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
+use crate::model::ground_water_transport::gwt_src::ffi::gwt_src_cf;
 use crate::model::model_utilities::boundary_package::ffi::{
     BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
 };
@@ -100,6 +101,10 @@ const CF_MAW: i32 = 8;
 const CF_LAK: i32 = 9;
 const CF_SFR: i32 = 10;
 const CF_UZF: i32 = 11;
+// the SRC and ESL packages of a transport model, and a package with no cf
+// stage
+const CF_SRC: i32 = 12;
+const CF_NONE: i32 = 13;
 
 /// The arguments of a boundary package's calculate-coefficients stage run
 /// from Rust: the package kind (`CF_FORTRAN` when the Fortran runs the
@@ -107,7 +112,8 @@ const CF_UZF: i32 = 11;
 /// the GHB head, RIV stage, or DRN elevation; the RIV bottom), the DRN
 /// options, the WEL arguments, the terms to fill, and for RCH and EVT the
 /// grid, the cells on top of each boundary (null for fixed cells), the
-/// recharge rates and cell areas (RCH), and the EVT arguments.
+/// recharge rates and cell areas (RCH), the EVT arguments, and the SRC
+/// or ESL loading rates.
 #[repr(C)]
 pub struct BndCfArgs {
     kind: i32,
@@ -129,11 +135,15 @@ pub struct BndCfArgs {
     lak: *const LakArgs,
     sfr: *const SfrArgs,
     uzf: *const UzfStageArgs,
+    rate: *const f64,
 }
 
 /// Run a boundary package's calculate-coefficients stage; false when the
 /// Fortran runs it.
-unsafe fn run_bnd_cf(b: &BndCfArgs) -> bool {
+///
+/// # Safety
+/// The arrays of `b` are those of the package.
+pub unsafe fn run_bnd_cf(b: &BndCfArgs) -> bool {
     unsafe {
         match b.kind {
             CF_GHB => gwf_ghb_cf(&b.args, b.cond, b.head, b.hcof, b.rhs),
@@ -159,6 +169,8 @@ unsafe fn run_bnd_cf(b: &BndCfArgs) -> bool {
             // CHD has no cf stage (bnd_cf)
             CF_CHD => {}
             CF_MAW => run_maw_cf(&*b.maw),
+            CF_SRC => gwt_src_cf(&b.args, b.rate, b.hcof, b.rhs),
+            CF_NONE => {}
             _ => return false,
         }
     }

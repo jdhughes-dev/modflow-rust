@@ -1,11 +1,11 @@
 module GweEslModule
   !
-  use iso_c_binding, only: c_double
+  use iso_c_binding, only: c_double, c_loc
   use KindModule, only: DP, I4B
   use ConstantsModule, only: DZERO, DEM1, DONE, LENFTYPE
   use SimVariablesModule, only: warnmsg
   use SimModule, only: store_warning
-  use BndModule, only: BndArgsType, BndFcArgsType
+  use BndModule, only: BndArgsType, BndFcArgsType, BndCfArgsType, BND_CF_SRC
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use GweInputDataModule, only: GweInputDataType
@@ -41,6 +41,7 @@ module GweEslModule
     procedure :: bnd_ck => esl_ck
     procedure :: bnd_fc => esl_fc
     procedure :: bnd_fc_args => esl_fc_args
+    procedure :: bnd_cf_args => esl_cf_args
     procedure :: bnd_da => esl_da
     procedure :: define_listlabel
     procedure :: bound_value => esl_bound_value
@@ -204,6 +205,17 @@ contains
   !!
   !! Copy rhs and hcof into solution rhs and amat
   !<
+  !> @brief Arguments of the cf stage for Rust: the loading of each source,
+  !! as esl_cf does
+  !<
+  function esl_cf_args(this) result(a)
+    class(GweEslType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_SRC)
+    a%rate = c_loc(this%senerrate)
+  end function esl_cf_args
+
   !> @brief Arguments of the fc stage for Rust: without a mover, the
   !! terms are copied into the solution, as esl_fc does
   !<

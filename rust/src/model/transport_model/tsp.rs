@@ -17,6 +17,8 @@ pub const ADV_FC: i32 = 4;
 pub const DSP_FC: i32 = 5;
 pub const SSM_FC: i32 = 6;
 pub const BND_FC: i32 = 7;
+// the calculate-coefficients stage of a boundary package (bnd_cf), TSP_BND_CF
+pub const BND_CF: i32 = 8;
 
 /// The packages of a transport model that decide its fill-coefficients
 /// stages: above 0 (or for dispersion not 0) when the package is in use,

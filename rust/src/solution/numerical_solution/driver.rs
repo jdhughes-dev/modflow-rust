@@ -24,7 +24,9 @@ use crate::model::ground_water_flow::gwf::ffi::{
 use crate::model::ground_water_flow::gwf_npf::ffi::gwf_npf_nur;
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_cell_volume};
 use crate::model::model_utilities::package_mover::ffi::pakmvr_rs_reset;
-use crate::model::transport_model::tsp::ffi::{TspStageArgs, tsp_rs_fc_next};
+use crate::model::transport_model::tsp::ffi::{
+    TspStageArgs, tsp_rs_cf_next, tsp_rs_fc_next, tsp_rs_reset,
+};
 use crate::utilities::constants::{DONE, DTEN, DZERO};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
@@ -93,9 +95,9 @@ pub struct GwfResetArgs {
 
 /// A model of the solution: the offset of its first equation in the
 /// solution and, for a GWF model, its handle and the arguments of its
-/// stages. A model with no handle (GWT or GWE) has its cf stage and its
-/// reset run whole by the Fortran, and no PTC or Newton under-relaxation;
-/// a GWT or GWE model gives the arguments of its fc stages (`tsp`).
+/// stages. A GWT or GWE model has no handle and no PTC or Newton
+/// under-relaxation; it gives the arguments of its cf and fc stages and its
+/// reset (`tsp`).
 #[repr(C)]
 pub struct SlnModelArgs {
     moffset: i32,
@@ -212,10 +214,15 @@ pub unsafe fn next(
                     from_raw_parts_mut(a.rhs, neq).fill(0.0);
                 },
                 // bnd_reset of each package: its mover keeps the last
-                // flows and clears the others
+                // flows and clears the others; a transport model's reset
+                // zeroes its advanced transport packages' mover inflows
                 RESET_MODEL if !a.models.is_null() => unsafe {
+                    let mut fortran = false;
                     for model in a.models() {
                         if model.reset.is_null() {
+                            if model.tsp.is_null() || !tsp_rs_reset(&*model.tsp) {
+                                fortran = true;
+                            }
                             continue;
                         }
                         let r = &*model.reset;
@@ -231,8 +238,8 @@ pub unsafe fn next(
                             );
                         }
                     }
-                    // the Fortran resets the models with no handle
-                    if a.models().iter().any(|m| m.reset.is_null()) {
+                    // the Fortran resets the other models
+                    if fortran {
                         return MODEL_RESET;
                     }
                 },
@@ -248,13 +255,20 @@ pub unsafe fn next(
                     let mut im = cursor[MODEL].max(1) as usize;
                     while im <= models.len() {
                         let model = &models[im - 1];
-                        if model.gwf.is_null() && !model.tsp.is_null() && step == RUN_FC {
+                        if model.gwf.is_null() && !model.tsp.is_null() {
                             let g = unsafe { &*model.tsp };
                             let next = &mut cursor[MODEL_NEXT];
-                            if unsafe { tsp_rs_fc_next(g, kiter, next, sub, ipak) } != 0 {
+                            let found = unsafe {
+                                if step == RUN_CF {
+                                    tsp_rs_cf_next(g, next, sub, ipak)
+                                } else {
+                                    tsp_rs_fc_next(g, kiter, next, sub, ipak)
+                                }
+                            };
+                            if found != 0 {
                                 cursor[MODEL] = im as i32;
                                 cursor[BUILD_STEP] = step;
-                                return MODEL_FC;
+                                return if step == RUN_CF { MODEL_CF } else { MODEL_FC };
                             }
                             cursor[MODEL_NEXT] = 0;
                             im += 1;

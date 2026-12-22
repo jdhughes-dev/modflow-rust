@@ -46,7 +46,7 @@ module TspAptModule
   use SimModule, only: store_error, store_error_unit, store_error_filename, &
                        count_errors
   use SimVariablesModule, only: errmsg
-  use BndModule, only: BndType
+  use BndModule, only: BndType, BndCfArgsType, BND_CF_NONE
   use BndExtModule, only: BndExtType
   use TspFmiModule, only: TspFmiType
   use BudgetObjectModule, only: BudgetObjectType, budgetobject_cr
@@ -248,6 +248,7 @@ module TspAptModule
     procedure :: bnd_ad => apt_ad
     procedure, public :: apt_ad_resync !< made public for sft/sfe
     procedure :: bnd_reset => apt_reset
+    procedure :: bnd_cf_args => apt_cf_args
     procedure :: bnd_fc => apt_fc
     procedure, public :: apt_fc_expanded ! Made public for uze
     procedure, public :: apt_fc_args
@@ -779,6 +780,15 @@ contains
       this%qmfrommvr(i) = DZERO
     end do
   end subroutine apt_reset
+
+  !> @brief Arguments of the cf stage for Rust: the package has none
+  !<
+  function apt_cf_args(this) result(a)
+    class(TspAptType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_NONE)
+  end function apt_cf_args
 
   subroutine apt_fc(this, rhs, ia, idxglo, matrix_sln)
     ! -- modules

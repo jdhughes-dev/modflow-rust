@@ -9,10 +9,11 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    ADV_FC, BND_FC, DSP_FC, FMI_FC, MVT_FC, SSM_FC, STO_EST, STO_FC, STO_MST, TspPackages,
+    ADV_FC, BND_CF, BND_FC, DSP_FC, FMI_FC, MVT_FC, SSM_FC, STO_EST, STO_FC, STO_MST, TspPackages,
     fc_stages,
 };
 use crate::model::ground_water_energy::gwe_est::ffi::{EstArgs, gwe_est_rs_fc};
+use crate::model::ground_water_flow::gwf::ffi::{BndCfArgs, run_bnd_cf};
 use crate::model::ground_water_transport::gwt_dsp::ffi::{DspArgs, gwt_dsp_rs_fc};
 use crate::model::ground_water_transport::gwt_mst::ffi::{MstArgs, gwt_mst_rs_fc};
 use crate::model::model_utilities::boundary_package::ffi::{BndFcArgs, run_fc_stage};
@@ -102,6 +103,20 @@ pub struct TspStageArgs {
     nmvt: i32,
     mvtscale: f64,
     mvt: *const MvtTermArgs,
+    /// the cf arguments of each boundary package (`nbnd`)
+    bndcf: *const BndCfArgs,
+    /// 1 when the model reset only zeroes the `nzero` arrays at `zero`
+    /// (apt_reset), 0 when the Fortran runs it
+    ireset: i32,
+    nzero: i32,
+    zero: *const ZeroArgs,
+}
+
+/// An array the model reset zeroes (TspZeroArgsType): `n` values at `x`.
+#[repr(C)]
+pub struct ZeroArgs {
+    n: i32,
+    x: *mut f64,
 }
 
 impl TspStageArgs {
@@ -262,6 +277,45 @@ impl TspStageArgs {
             }
         }
     }
+}
+
+/// Run the model reset (model_reset: apt_reset zeroes each advanced
+/// transport package's mover inflows); false when the Fortran runs it.
+pub unsafe fn tsp_rs_reset(a: &TspStageArgs) -> bool {
+    if a.ireset == 0 {
+        return false;
+    }
+    unsafe {
+        for z in values(a.zero, a.nzero.max(0) as usize) {
+            values_mut(z.x, z.n.max(0) as usize).fill(0.0);
+        }
+    }
+    true
+}
+
+/// Run the calculate-coefficients stage of each boundary package from
+/// position `next` (0-based) that Rust runs (gwt_cf, gwe_cf), and write
+/// the next one the Fortran runs to `code` (BND_CF) and `ip`; returns 1,
+/// or 0 when no package is left.
+pub unsafe fn tsp_rs_cf_next(
+    a: &TspStageArgs,
+    next: &mut i32,
+    code: &mut i32,
+    ip: &mut i32,
+) -> i32 {
+    let nbnd = a.nbnd.max(0) as usize;
+    let mut k = (*next).max(0) as usize;
+    while k < nbnd {
+        k += 1;
+        if unsafe { run_bnd_cf(&*a.bndcf.add(k - 1)) } {
+            continue;
+        }
+        *next = k as i32;
+        (*code, *ip) = (BND_CF, k as i32);
+        return 1;
+    }
+    *next = k as i32;
+    0
 }
 
 /// Run the fill-coefficients stages of a transport model from position `next`

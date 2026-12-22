@@ -7,7 +7,8 @@ module GwtCncModule
   use SimVariablesModule, only: errmsg
   use SimModule, only: count_errors, store_error, store_error_filename
   use ObsModule, only: DefaultObsIdProcessor
-  use BndModule, only: BndType, BndArgsType, BndFcArgsType
+  use BndModule, only: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, &
+                       BND_CF_NONE
   use BndExtModule, only: BndExtType
   use ObserveModule, only: ObserveType
   use TimeSeriesLinkModule, only: TimeSeriesLinkType, &
@@ -52,6 +53,7 @@ module GwtCncModule
     procedure :: bnd_ck => cnc_ck
     procedure :: bnd_fc => cnc_fc
     procedure :: bnd_fc_args => cnc_fc_args
+    procedure :: bnd_cf_args => cnc_cf_args
     procedure :: bnd_cq => cnc_cq
     procedure :: bnd_bd => cnc_bd
     procedure :: bnd_da => cnc_da
@@ -244,6 +246,15 @@ contains
       call store_error_filename(this%input_fname)
     end if
   end subroutine cnc_ck
+
+  !> @brief Arguments of the cf stage for Rust: the package has none
+  !<
+  function cnc_cf_args(this) result(a)
+    class(GwtCncType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    a = this%cf_args_rs(BND_CF_NONE)
+  end function cnc_cf_args
 
   !> @brief Override bnd_fc and do nothing
   !!

@@ -123,6 +123,7 @@ module BndModule
     type(c_ptr) :: lak !< LAK arguments
     type(c_ptr) :: sfr !< SFR arguments
     type(c_ptr) :: uzf !< UZF arguments
+    type(c_ptr) :: rate !< SRC mass or ESL energy loading rates
   end type BndCfArgsType
 
   ! -- boundary package kinds whose cf stage Rust runs
@@ -131,7 +132,8 @@ module BndModule
                                      BND_CF_WEL = 4, BND_CF_RCH = 5, &
                                      BND_CF_EVT = 6, BND_CF_CHD = 7, &
                                      BND_CF_MAW = 8, BND_CF_LAK = 9, &
-                                     BND_CF_SFR = 10, BND_CF_UZF = 11
+                                     BND_CF_SFR = 10, BND_CF_UZF = 11, &
+                                     BND_CF_SRC = 12, BND_CF_NONE = 13
 
   type, extends(NumericalPackageType) :: BndType
     ! -- characters
@@ -657,6 +659,7 @@ contains
     a%lak = c_null_ptr
     a%sfr = c_null_ptr
     a%uzf = c_null_ptr
+    a%rate = c_null_ptr
   end function cf_args_rs
 
   !> @brief Add the nonzero diagonal term of each boundary to the matrix

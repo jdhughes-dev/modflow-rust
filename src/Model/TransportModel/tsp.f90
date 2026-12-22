@@ -12,7 +12,7 @@ module TransportModelModule
                              LENMEMPATH, LENVARNAME
   use SimVariablesModule, only: errmsg
   use NumericalModelModule, only: NumericalModelType
-  use BndModule, only: BndType, GetBndFromList, BndFcArgsType
+  use BndModule, only: BndType, GetBndFromList, BndFcArgsType, BndCfArgsType
   use TspIcModule, only: TspIcType
   use TspFmiModule, only: TspFmiType, FmiArgsType
   use TspAdvModule, only: TspAdvType, AdvArgsType
@@ -31,7 +31,7 @@ module TransportModelModule
   public :: TransportModelType
   public :: TspStageArgsType
   public :: TSP_FMI_FC, TSP_MVT_FC, TSP_STO_FC, TSP_ADV_FC, TSP_DSP_FC, &
-            TSP_SSM_FC, TSP_BND_FC, TSP_STO_MST, TSP_STO_EST
+            TSP_SSM_FC, TSP_BND_FC, TSP_BND_CF, TSP_STO_MST, TSP_STO_EST
 
   ! -- the fill-coefficients stages of a transport model (gwt_fc, gwe_fc),
   !    shared with rust/src/model/transport_model/tsp.rs; the storage
@@ -43,6 +43,8 @@ module TransportModelModule
   integer(I4B), parameter :: TSP_DSP_FC = 5
   integer(I4B), parameter :: TSP_SSM_FC = 6
   integer(I4B), parameter :: TSP_BND_FC = 7
+  ! -- the calculate-coefficients stage of a boundary package (bnd_cf)
+  integer(I4B), parameter :: TSP_BND_CF = 8
   ! -- the storage package of TspStageArgsType
   integer(I4B), parameter :: TSP_STO_MST = 1
   integer(I4B), parameter :: TSP_STO_EST = 2
@@ -51,6 +53,12 @@ module TransportModelModule
   !! advanced transport package flag, its boundaries' cells and flows, and
   !! the source of their concentrations (isrctype, as tsp-ssm.f90): an
   !! auxiliary variable (iauxpos of naux) or SPC values
+  !> An array the model reset zeroes: n values at x
+  type, bind(C) :: TspZeroArgsType
+    integer(c_int) :: n
+    type(c_ptr) :: x
+  end type TspZeroArgsType
+
   type, bind(C) :: SsmPackageArgsType
     integer(c_int) :: iatp, nbound, isrctype, naux, iauxpos
     integer(c_int) :: readasarrays, maxbound
@@ -65,7 +73,9 @@ module TransportModelModule
   !! matrix addition buffers of each package (none for EST), and the FMI,
   !! ADV, SSM, and boundary package arguments, with those of the expanded
   !! advanced transport packages (apt), and the mover terms (nmvt at mvt,
-  !! with the mover's scale factor mvtscale)
+  !! with the mover's scale factor mvtscale), the cf arguments of each
+  !! boundary package (bndcf), and the model reset: ireset 1 when it only
+  !! zeroes the nzero arrays at zero (apt_reset), 0 when the Fortran runs it
   type, bind(C) :: TspStageArgsType
     integer(c_int) :: nodes, nja, namat
     integer(c_int) :: iflowerr, inmvt, insto, inadv, indsp, inssm, nbnd
@@ -85,6 +95,9 @@ module TransportModelModule
     integer(c_int) :: nmvt
     real(c_double) :: mvtscale
     type(c_ptr) :: mvt
+    type(c_ptr) :: bndcf
+    integer(c_int) :: ireset, nzero
+    type(c_ptr) :: zero
   end type TspStageArgsType
 
   type, extends(NumericalModelType) :: TransportModelType
@@ -118,6 +131,8 @@ module TransportModelModule
     type(TspStageArgsType) :: rsstage !< fc stage arguments of a solution run from Rust
     type(SsmPackageArgsType), dimension(:), allocatable :: rsssm !< SSM flow packages of a solution run from Rust
     type(BndFcArgsType), dimension(:), allocatable :: rsbndfc !< boundary package fc arguments of a solution run from Rust
+    type(BndCfArgsType), dimension(:), allocatable :: rsbndcf !< boundary package cf arguments of a solution run from Rust
+    type(TspZeroArgsType), dimension(:), allocatable :: rszero !< arrays the reset of a solution run from Rust zeroes
     type(AptFcArgsType), dimension(:), allocatable :: rsaptfc !< advanced transport package fc arguments of a solution run from Rust
 
   contains
@@ -932,6 +947,7 @@ contains
         end if
       end select
     end do
+    call tsp_rs_cf_reset_args(this, a)
     a%bndfc = c_null_ptr
     a%apt = c_null_ptr
     if (a%nbnd > 0) then
@@ -939,6 +955,50 @@ contains
       a%apt = c_loc(this%rsaptfc)
     end if
   end subroutine tsp_rs_stage_args
+
+  !> @brief The cf arguments of each boundary package and the model reset
+  !! of the stage arguments a: Rust zeroes each advanced transport
+  !! package's mover inflows (apt_reset), unless a package has a mover,
+  !! whose reset the Fortran runs
+  !<
+  subroutine tsp_rs_cf_reset_args(this, a)
+    class(TransportModelType), target :: this
+    type(TspStageArgsType), intent(inout) :: a
+    class(BndType), pointer :: packobj
+    integer(I4B) :: ip
+    !
+    if (allocated(this%rsbndcf)) then
+      if (size(this%rsbndcf) /= a%nbnd) deallocate (this%rsbndcf)
+    end if
+    if (.not. allocated(this%rsbndcf)) allocate (this%rsbndcf(a%nbnd))
+    if (allocated(this%rszero)) then
+      if (size(this%rszero) /= a%nbnd) deallocate (this%rszero)
+    end if
+    if (.not. allocated(this%rszero)) allocate (this%rszero(a%nbnd))
+    a%ireset = 1
+    a%nzero = 0
+    do ip = 1, a%nbnd
+      packobj => GetBndFromList(this%bndlist, ip)
+      this%rsbndcf(ip) = packobj%bnd_cf_args()
+      select type (packobj)
+      class is (TspAptType)
+        a%nzero = a%nzero + 1
+        this%rszero(a%nzero)%n = size(packobj%qmfrommvr)
+        this%rszero(a%nzero)%x = c_null_ptr
+        if (size(packobj%qmfrommvr) > 0) then
+          this%rszero(a%nzero)%x = c_loc(packobj%qmfrommvr)
+        end if
+      class default
+        if (packobj%imover == 1) a%ireset = 0
+      end select
+    end do
+    a%bndcf = c_null_ptr
+    a%zero = c_null_ptr
+    if (a%nbnd > 0) then
+      a%bndcf = c_loc(this%rsbndcf)
+      a%zero = c_loc(this%rszero)
+    end if
+  end subroutine tsp_rs_cf_reset_args
 
   !> @brief The SSM arguments of the fc stage arguments a: each flow
   !! package's boundaries and the source of their concentrations
@@ -996,7 +1056,7 @@ contains
 
   !> @brief Run one fill-coefficients stage of the transport model for a
   !! solution run from Rust: FMI, MVT, ADV, SSM, or, for a boundary
-  !! package, the package numbered ip
+  !! package, the package numbered ip (its cf stage with TSP_BND_CF)
   !<
   subroutine tsp_fc_stage(this, kiter, matrix_sln, code, ip)
     class(TransportModelType) :: this
@@ -1020,6 +1080,9 @@ contains
     case (TSP_BND_FC)
       packobj => GetBndFromList(this%bndlist, ip)
       call packobj%bnd_fc(this%rhs, this%ia, this%idxglo, matrix_sln)
+    case (TSP_BND_CF)
+      packobj => GetBndFromList(this%bndlist, ip)
+      call packobj%bnd_cf()
     end select
   end subroutine tsp_fc_stage
 

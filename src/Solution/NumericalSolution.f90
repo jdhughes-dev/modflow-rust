@@ -1705,6 +1705,12 @@ contains
         do im = 1, this%modellist%Count()
           if (c_associated(this%rsmodels(im)%reset)) cycle
           mp => GetNumericalModelFromList(this%modellist, im)
+          select type (mp)
+          class is (TransportModelType)
+            if (c_associated(this%rsmodels(im)%tsp)) then
+              if (mp%rsstage%ireset == 1) cycle
+            end if
+          end select
           call mp%model_reset()
         end do
       case (STAGE_SYNC_BFR_EXG_CF)

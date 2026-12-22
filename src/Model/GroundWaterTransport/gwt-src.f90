@@ -1,12 +1,13 @@
 module GwtSrcModule
   !
-  use iso_c_binding, only: c_double
+  use iso_c_binding, only: c_double, c_loc
   use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: DZERO, DEM1, DONE, LENFTYPE, LENVARNAME
   use SimVariablesModule, only: errmsg
   use SimModule, only: count_errors, store_error, store_error_filename
   use TspFmiModule, only: TspFmiType
-  use BndModule, only: BndArgsType, BndFcArgsType
+  use BndModule, only: BndArgsType, BndFcArgsType, BndCfArgsType, &
+                       BND_CF_SRC, BND_CF_FORTRAN
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
@@ -45,6 +46,7 @@ module GwtSrcModule
     procedure :: bnd_cf => src_cf
     procedure :: bnd_fc => src_fc
     procedure :: bnd_fc_args => src_fc_args
+    procedure :: bnd_cf_args => src_cf_args
     procedure :: bnd_da => src_da
     procedure :: define_listlabel
     procedure :: set_nodesontop
@@ -280,6 +282,22 @@ contains
   !!
   !! Copy rhs and hcof into solution rhs and amat
   !<
+  !> @brief Arguments of the cf stage for Rust: the loading of each source,
+  !! as src_cf does, but for sources on the highest saturated cell, which
+  !! the Fortran runs
+  !<
+  function src_cf_args(this) result(a)
+    class(GwtSrcType), target :: this
+    type(BndCfArgsType) :: a
+    !
+    if (this%highest_sat) then
+      a = this%cf_args_rs(BND_CF_FORTRAN)
+    else
+      a = this%cf_args_rs(BND_CF_SRC)
+      a%rate = c_loc(this%smassrate)
+    end if
+  end function src_cf_args
+
   !> @brief Arguments of the fc stage for Rust: without a mover, the
   !! terms are copied into the solution, as src_fc does
   !<
