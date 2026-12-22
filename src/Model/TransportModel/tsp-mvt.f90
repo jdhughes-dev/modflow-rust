@@ -24,6 +24,7 @@ module TspMvtModule
   private
   public :: TspMvtType
   public :: mvt_cr
+  public :: MvtTermArgsType
 
   !> @brief Type to store mover-transport flow and concentration for one budget term
   !<í
@@ -57,6 +58,16 @@ module TspMvtModule
     end subroutine tsp_mvt_rs_rates
   end interface
 
+  !> @brief A mover term for a solution run from Rust: its nlist entries
+  !! (id1, id2, flow, and the provider values qty), the provider values
+  !! conc (nconc; cells nodelist of nnode, null for an advanced transport
+  !! package, and conc null with no provider model), and the receiver's
+  !! qmfrommvr (nrc; null unless an advanced transport package receives)
+  type, bind(C) :: MvtTermArgsType
+    integer(c_int) :: nlist, nconc, nnode, nrc
+    type(c_ptr) :: id1, id2, flow, qty, conc, nodelist, qmfrommvr
+  end type MvtTermArgsType
+
   type :: MvrTermType
     logical(LGP) :: prov_is_m1 !< true when provider is in model1, false when in model 2
     real(DP), dimension(:), pointer, contiguous :: qty => null() !< concentration or temperature of provider
@@ -84,6 +95,7 @@ module TspMvtModule
     !
     ! -- mover transport terms
     type(MvrTermType), dimension(:), pointer, contiguous :: mvrterm => null() !< qty and flow per budget term
+    type(MvtTermArgsType), dimension(:), allocatable :: rsterms !< mover terms of a solution run from Rust
 
   contains
     procedure :: mvt_init
@@ -92,6 +104,7 @@ module TspMvtModule
     procedure :: mvt_rp
     procedure :: mvt_fc
     procedure :: mvt_fill_mvrterm
+    procedure :: mvt_fc_args
     procedure :: mvt_update_qmfrommvr
     procedure :: mvt_cc
     procedure :: mvt_bd
@@ -278,6 +291,82 @@ contains
     call this%mvt_update_qmfrommvr()
 
   end subroutine mvt_fc
+
+  !> @brief The mover terms of the fc for a solution run from Rust
+  !! (mvt_fill_mvrterm and mvt_update_qmfrommvr), in rsterms; nterm is
+  !! their number
+  !<
+  subroutine mvt_fc_args(this, cnew1, cnew2, nterm)
+    class(TspMvtType), target :: this
+    real(DP), intent(in), dimension(:), contiguous, target :: cnew1
+    real(DP), intent(in), dimension(:), contiguous, target :: cnew2
+    integer(I4B), intent(out) :: nterm
+    ! local
+    type(MvtTermArgsType), pointer :: t
+    integer(I4B) :: i, ipr, irc
+    real(DP), dimension(:), contiguous, pointer :: concpak
+    integer(I4B), dimension(:), contiguous, pointer :: nodelist
+    real(DP), dimension(:), contiguous, pointer :: cnew_pr
+    type(TspFmiType), pointer :: fmi_pr, fmi_rc
+
+    nterm = 0
+    if (.not. associated(this%mvrbudobj)) return
+    nterm = this%mvrbudobj%nbudterm
+    if (allocated(this%rsterms)) then
+      if (size(this%rsterms) /= nterm) deallocate (this%rsterms)
+    end if
+    if (.not. allocated(this%rsterms)) allocate (this%rsterms(nterm))
+    do i = 1, nterm
+      t => this%rsterms(i)
+      t%nlist = this%mvrbudobj%budterm(i)%nlist
+      t%nconc = 0
+      t%nnode = 0
+      t%nrc = 0
+      t%id1 = c_null_ptr
+      t%id2 = c_null_ptr
+      t%flow = c_null_ptr
+      t%qty = c_null_ptr
+      t%conc = c_null_ptr
+      t%nodelist = c_null_ptr
+      t%qmfrommvr = c_null_ptr
+      if (t%nlist == 0) cycle
+      t%id1 = c_loc(this%mvrbudobj%budterm(i)%id1(1))
+      t%id2 = c_loc(this%mvrbudobj%budterm(i)%id2(1))
+      t%flow = c_loc(this%mvrbudobj%budterm(i)%flow(1))
+      t%qty = c_loc(this%mvrterm(i)%qty)
+      !
+      ! -- provider: the package concentration for APT, otherwise the cell's
+      call this%set_fmi(i, fmi_pr, .true.)
+      if (associated(fmi_pr)) then
+        cnew_pr => cnew1
+        if (associated(fmi_pr, this%fmi2)) then
+          cnew_pr => cnew2
+        end if
+        call fmi_pr%get_package_index(this%mvrbudobj%budterm(i)%text2id1, ipr)
+        if (fmi_pr%iatp(ipr) /= 0) then
+          concpak => fmi_pr%datp(ipr)%concpack
+          t%nconc = size(concpak)
+          t%conc = c_loc(concpak)
+        else
+          nodelist => fmi_pr%gwfpackages(ipr)%nodelist
+          t%nconc = size(cnew_pr)
+          t%conc = c_loc(cnew_pr)
+          t%nnode = size(nodelist)
+          t%nodelist = c_loc(nodelist)
+        end if
+      end if
+      !
+      ! -- receiver: an advanced transport package
+      call this%set_fmi(i, fmi_rc, .false.)
+      if (associated(fmi_rc)) then
+        call fmi_rc%get_package_index(this%mvrbudobj%budterm(i)%text2id2, irc)
+        if (fmi_rc%iatp(irc) /= 0) then
+          t%nrc = size(fmi_rc%datp(irc)%qmfrommvr)
+          t%qmfrommvr = c_loc(fmi_rc%datp(irc)%qmfrommvr)
+        end if
+      end if
+    end do
+  end subroutine mvt_fc_args
 
   !> @brief Fill mvrterm with provider concentration and flow for each budget term
   !<
@@ -541,6 +630,7 @@ contains
     if (this%inunit > 0) then
       !
       ! -- mvrterm
+      if (allocated(this%rsterms)) deallocate (this%rsterms)
       if (associated(this%mvrterm)) then
         do i = 1, size(this%mvrterm)
           deallocate (this%mvrterm(i)%qty)

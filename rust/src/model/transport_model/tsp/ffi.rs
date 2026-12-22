@@ -9,7 +9,8 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    ADV_FC, BND_FC, DSP_FC, FMI_FC, SSM_FC, STO_EST, STO_FC, STO_MST, TspPackages, fc_stages,
+    ADV_FC, BND_FC, DSP_FC, FMI_FC, MVT_FC, SSM_FC, STO_EST, STO_FC, STO_MST, TspPackages,
+    fc_stages,
 };
 use crate::model::ground_water_energy::gwe_est::ffi::{EstArgs, gwe_est_rs_fc};
 use crate::model::ground_water_transport::gwt_dsp::ffi::{DspArgs, gwt_dsp_rs_fc};
@@ -21,6 +22,7 @@ use crate::model::model_utilities::discretization_base::ffi::grid;
 use crate::model::transport_model::tsp_adv::ffi::{AdvArgs, tsp_adv_rs_fc};
 use crate::model::transport_model::tsp_apt::ffi::{AptFcArgs, run_fc_stage as run_apt_fc_stage};
 use crate::model::transport_model::tsp_fmi::ffi::{FmiArgs, tsp_fmi_rs_fc};
+use crate::model::transport_model::tsp_mvt::ffi::{MvtTermArgs, run_fc_stage as run_mvt_fc_stage};
 use crate::model::transport_model::tsp_ssm::ssm_term;
 use crate::utilities::matrix::matrix_base::ffi::matrix_rs_add_values;
 
@@ -96,6 +98,10 @@ pub struct TspStageArgs {
     /// the expanded fc arguments of each advanced transport package
     /// (`nbnd`; inactive for any other package)
     apt: *const AptFcArgs,
+    /// the mover terms (`nmvt`) and the mover's scale factor
+    nmvt: i32,
+    mvtscale: f64,
+    mvt: *const MvtTermArgs,
 }
 
 impl TspStageArgs {
@@ -186,6 +192,11 @@ impl TspStageArgs {
                         values_mut(self.rhs, grid.nodes),
                         values_mut(self.amat, self.namat.max(0) as usize),
                     )
+                }
+                MVT_FC => {
+                    let terms = values(self.mvt, self.nmvt.max(0) as usize);
+                    run_mvt_fc_stage(terms, self.mvtscale);
+                    true
                 }
                 SSM_FC => {
                     self.run_ssm_fc();

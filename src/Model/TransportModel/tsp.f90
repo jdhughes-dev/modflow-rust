@@ -64,7 +64,8 @@ module TransportModelModule
   !! dispersion arguments, which the GWT or GWE model sets, with the
   !! matrix addition buffers of each package (none for EST), and the FMI,
   !! ADV, SSM, and boundary package arguments, with those of the expanded
-  !! advanced transport packages (apt)
+  !! advanced transport packages (apt), and the mover terms (nmvt at mvt,
+  !! with the mover's scale factor mvtscale)
   type, bind(C) :: TspStageArgsType
     integer(c_int) :: nodes, nja, namat
     integer(c_int) :: iflowerr, inmvt, insto, inadv, indsp, inssm, nbnd
@@ -81,6 +82,9 @@ module TransportModelModule
     integer(c_int) :: nflowpack, iconc
     real(c_double) :: eqnsclfac
     type(c_ptr) :: ibound, ssm, bndfc, apt
+    integer(c_int) :: nmvt
+    real(c_double) :: mvtscale
+    type(c_ptr) :: mvt
   end type TspStageArgsType
 
   type, extends(NumericalModelType) :: TransportModelType
@@ -899,6 +903,14 @@ contains
       a%advval = c_loc(this%adv%addval)
     end if
     call tsp_rs_ssm_args(this, a)
+    a%nmvt = 0
+    a%mvtscale = DZERO
+    a%mvt = c_null_ptr
+    if (this%inmvt > 0) then
+      call this%mvt%mvt_fc_args(this%x, this%x, a%nmvt)
+      a%mvtscale = this%mvt%eqnsclfac
+      if (a%nmvt > 0) a%mvt = c_loc(this%mvt%rsterms)
+    end if
     ! -- each boundary package's fc arguments, or the Fortran's
     if (allocated(this%rsbndfc)) then
       if (size(this%rsbndfc) /= a%nbnd) deallocate (this%rsbndfc)
