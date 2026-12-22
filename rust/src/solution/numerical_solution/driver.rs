@@ -18,6 +18,7 @@ use super::stages::{
     NEWTON_UR, PTC, SolveSettings, UNDERRELAX, solve_stage,
 };
 use super::{calcdx, dvscale, dvunscale, dxmax, has_converged, maxval, nur_has_converged};
+use crate::exchange::exg_gwfgwf::ffi::{GwfExgArgs, run_fc_stage as run_exg_fc};
 use crate::model::ground_water_flow::gwf::ffi::{
     GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
 };
@@ -149,6 +150,22 @@ pub struct SlnStageArgs {
     kper: i32,
     nmodels: i32,
     nexchanges: i32,
+    /// the exchanges whose stages Rust may run (`nexchanges`, null when
+    /// the Fortran runs them) and the solution matrix row pointers
+    /// (`neq + 1`)
+    exchanges: *const SlnExchangeArgs,
+    ia: *const i32,
+}
+
+/// An exchange of the solution (SlnExchangeArgsType of
+/// NumericalSolution.f90): `icf` and `ifc` 1 when Rust runs its cf and fc
+/// stages, with its GWF-GWF arguments at `gwf`. A cf stage Rust runs does
+/// nothing (no mover and no rewetting).
+#[repr(C)]
+pub struct SlnExchangeArgs {
+    icf: i32,
+    ifc: i32,
+    gwf: *const GwfExgArgs,
 }
 
 impl SlnStageArgs {
@@ -161,6 +178,17 @@ impl SlnStageArgs {
             return &[];
         }
         unsafe { from_raw_parts(self.models, self.nmodels.max(0) as usize) }
+    }
+
+    /// The exchanges of the solution Rust may run.
+    ///
+    /// # Safety
+    /// `exchanges` is null or holds `nexchanges` values.
+    unsafe fn exchanges(&self) -> &[SlnExchangeArgs] {
+        if self.exchanges.is_null() {
+            return &[];
+        }
+        unsafe { from_raw_parts(self.exchanges, self.nexchanges.max(0) as usize) }
     }
 }
 
@@ -246,8 +274,37 @@ pub unsafe fn next(
                 RESET_MODEL => return MODEL_RESET,
                 SYNC_CF => return SYNC_BFR_EXG_CF,
                 SYNC_FC => return SYNC_BFR_EXG_FC,
-                RUN_EXG_CF if a.nexchanges > 0 => return EXG_CF,
-                RUN_EXG_FC if a.nexchanges > 0 => return EXG_FC,
+                // each exchange in turn, from the one the cursor holds;
+                // the Fortran runs those Rust does not, one at a time, or
+                // all of them (`ipak` 0) when Rust runs none
+                RUN_EXG_CF | RUN_EXG_FC if a.nexchanges > 0 => {
+                    let code = if step == RUN_EXG_CF { EXG_CF } else { EXG_FC };
+                    let exchanges = unsafe { a.exchanges() };
+                    if exchanges.is_empty() {
+                        (*sub, *ipak) = (0, 0);
+                        return code;
+                    }
+                    let mut ic = cursor[MODEL].max(1) as usize;
+                    while ic <= exchanges.len() {
+                        let e = &exchanges[ic - 1];
+                        ic += 1;
+                        let rust = if step == RUN_EXG_CF {
+                            e.icf != 0
+                        } else if e.ifc != 0 {
+                            unsafe { run_exg_fc(&*e.gwf, a.neq, a.ia, a.namat, a.amat) };
+                            true
+                        } else {
+                            false
+                        };
+                        if !rust {
+                            cursor[MODEL] = ic as i32;
+                            cursor[BUILD_STEP] = step;
+                            (*sub, *ipak) = (0, ic as i32 - 1);
+                            return code;
+                        }
+                    }
+                    cursor[MODEL] = 0;
+                }
                 RUN_EXG_CF | RUN_EXG_FC => {}
                 RUN_CF | RUN_FC => {
                     // each model in turn, from the one the cursor holds

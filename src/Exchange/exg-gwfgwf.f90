@@ -38,6 +38,7 @@ module GwfGwfExchangeModule
   public :: gwfexchange_create
   public :: GetGwfExchangeFromList
   public :: CastAsGwfExchange
+  public :: GwfExgArgsType
 
   !> @brief Model arrays passed to Rust
   type, bind(C) :: GwfExgModelArgsType
@@ -128,6 +129,7 @@ module GwfGwfExchangeModule
     integer(I4B), dimension(:), allocatable :: opspos !< matrix positions (or diagonal rows) of the Newton terms
     real(DP), dimension(:), allocatable :: opsval !< values of the Newton terms
     integer(I4B), dimension(:), allocatable :: opsdiag !< 1 when a Newton term is on the diagonal
+    type(GwfExgArgsType) :: rsstage !< arguments of the cf and fc stages of a solution run from Rust
     !
     ! -- table objects
     type(TableType), pointer :: outputtab1 => null()
@@ -170,6 +172,7 @@ module GwfGwfExchangeModule
     procedure, public :: gwf_gwf_set_flow_to_npf
     procedure, private :: validate_exchange
     procedure :: gwf_gwf_add_to_flowja
+    procedure :: gwf_gwf_rs_stage_args
     procedure, private :: gwf_gwf_args
   end type GwfExchangeType
 
@@ -1348,6 +1351,30 @@ contains
     call this%gwf_gwf_args(a)
     call gwf_gwf_rs_condcalc(a)
   end subroutine condcalc
+
+  !> @brief The arguments of the cf and fc stages for a solution run from
+  !! Rust, at p: icf 1 when Rust runs the cf stage (no mover and no
+  !! rewetting, so that the stage does nothing), ifc 1 when Rust runs the
+  !! fc stage (no mover and no ghost nodes)
+  !<
+  subroutine gwf_gwf_rs_stage_args(this, icf, ifc, p)
+    class(GwfExchangeType), target :: this !<  GwfExchangeType
+    integer(I4B), intent(out) :: icf
+    integer(I4B), intent(out) :: ifc
+    type(c_ptr), intent(out) :: p
+    !
+    icf = 0
+    ifc = 0
+    p = c_null_ptr
+    if (.not. associated(this%gwfmodel1)) return
+    if (.not. associated(this%gwfmodel2)) return
+    if (this%inmvr > 0) return
+    if (this%gwfmodel1%npf%irewet == 0 .and. &
+        this%gwfmodel2%npf%irewet == 0) icf = 1
+    if (this%ingnc == 0) ifc = 1
+    call this%gwf_gwf_args(this%rsstage)
+    p = c_loc(this%rsstage)
+  end subroutine gwf_gwf_rs_stage_args
 
   !> @brief Set the exchange and model arrays passed to Rust
   !<

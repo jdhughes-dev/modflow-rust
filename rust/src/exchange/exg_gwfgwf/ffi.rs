@@ -179,6 +179,26 @@ pub unsafe extern "C" fn gwf_gwf_rs_fn(a: *const GwfExgArgs) -> i32 {
     }
 }
 
+/// Run the fc stage of an exchange with no ghost nodes and no mover; see
+/// `GwfExchange::fill`. `ia` holds the `neq + 1` row pointers of the
+/// solution matrix and `amat` its `namat` values.
+pub unsafe fn run_fc_stage(a: &GwfExgArgs, neq: i32, ia: *const i32, namat: i32, amat: *mut f64) {
+    unsafe {
+        let n = 2 * size(a.nexg);
+        let mut ops = MatrixOps {
+            pos: values_mut(a.opspos, n),
+            value: values_mut(a.opsval, n),
+            diag: values_mut(a.opsdiag, n),
+            n: 0,
+        };
+        exchange(a).fill(
+            values(ia, size(neq) + 1),
+            values_mut(amat, size(namat)),
+            &mut ops,
+        );
+    }
+}
+
 /// Exchange flows; see `GwfExchange::calc_simvals`.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwf_gwf_rs_simvals(a: *const GwfExgArgs) {

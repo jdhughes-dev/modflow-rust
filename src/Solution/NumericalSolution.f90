@@ -33,6 +33,7 @@ module NumericalSolutionModule
   use SimStagesModule
   use IMSLinearModule
   use GwfModule, only: GwfModelType
+  use GwfGwfExchangeModule, only: GwfExchangeType
   use TransportModelModule, only: TransportModelType
   use GwtModule, only: GwtModelType
   use GweModule, only: GweModelType
@@ -157,7 +158,17 @@ module NumericalSolutionModule
     integer(c_int) :: kper
     integer(c_int) :: nmodels
     integer(c_int) :: nexchanges
+    type(c_ptr) :: exchanges
+    type(c_ptr) :: ia
   end type SlnStageArgsType
+
+  !> An exchange of a solution run from Rust: icf and ifc 1 when Rust runs
+  !! its cf and fc stages, with the GWF-GWF exchange arguments at gwf
+  type, bind(C) :: SlnExchangeArgsType
+    integer(c_int) :: icf
+    integer(c_int) :: ifc
+    type(c_ptr) :: gwf
+  end type SlnExchangeArgsType
 
   !> Backtracking of one outer iteration, decided in Rust
   !! (Backtracking in rust/src/solution/numerical_solution.rs)
@@ -405,6 +416,7 @@ module NumericalSolutionModule
 
   type, extends(BaseSolutionType) :: NumericalSolutionType
     type(SlnModelArgsType), dimension(:), allocatable :: rsmodels !< models of an outer iteration run from Rust
+    type(SlnExchangeArgsType), dimension(:), allocatable :: rsexchanges !< exchanges of an outer iteration run from Rust
     character(len=LENMEMPATH) :: memory_path !< the path for storing solution variables in the memory manager
     character(len=LINELENGTH) :: fname !< input file name
     character(len=LENMEMPATH) :: input_mempath !< input context mempath
@@ -1717,15 +1729,16 @@ contains
         call this%synchronize(STG_BFR_EXG_CF, this%synchronize_ctx)
       case (STAGE_SYNC_BFR_EXG_FC)
         call this%synchronize(STG_BFR_EXG_FC, this%synchronize_ctx)
-      case (STAGE_EXG_CF)
+      case (STAGE_EXG_CF, STAGE_EXG_FC)
+        ! -- the exchange numbered isubpak, or every exchange
         do ic = 1, this%exchangelist%Count()
+          if (isubpak > 0 .and. ic /= isubpak) cycle
           cp => GetNumericalExchangeFromList(this%exchangelist, ic)
-          call cp%exg_cf(kiter)
-        end do
-      case (STAGE_EXG_FC)
-        do ic = 1, this%exchangelist%Count()
-          cp => GetNumericalExchangeFromList(this%exchangelist, ic)
-          call cp%exg_fc(kiter, this%system_matrix, this%rhs, 1)
+          if (code == STAGE_EXG_CF) then
+            call cp%exg_cf(kiter)
+          else
+            call cp%exg_fc(kiter, this%system_matrix, this%rhs, 1)
+          end if
         end do
       case (STAGE_MODEL_CF, STAGE_MODEL_FC)
         ! -- a stage of the model numbered in the cursor
@@ -2129,7 +2142,8 @@ contains
     class(NumericalSolutionType), target :: this !< NumericalSolutionType instance
     type(SlnStageArgsType) :: a
     class(NumericalModelType), pointer :: mp
-    integer(I4B) :: nm, im
+    class(NumericalExchangeType), pointer :: cp
+    integer(I4B) :: nm, im, ic
     integer(I4B), dimension(:), pointer, contiguous :: ia, ja
     real(DP), dimension(:), pointer, contiguous :: amat
     !
@@ -2145,6 +2159,8 @@ contains
     a%models = c_null_ptr
     a%nmodels = 0
     a%nexchanges = 0
+    a%exchanges = c_null_ptr
+    a%ia = c_null_ptr
     a%system = c_null_ptr
     a%iptc = c_null_ptr
     a%ptcf = c_null_ptr
@@ -2211,6 +2227,27 @@ contains
     a%models = c_loc(this%rsmodels)
     a%nmodels = nm
     a%nexchanges = this%exchangelist%Count()
+    ! -- the exchanges whose stages Rust runs
+    if (allocated(this%rsexchanges)) then
+      if (size(this%rsexchanges) /= a%nexchanges) &
+        deallocate (this%rsexchanges)
+    end if
+    if (.not. allocated(this%rsexchanges)) &
+      allocate (this%rsexchanges(a%nexchanges))
+    do ic = 1, a%nexchanges
+      cp => GetNumericalExchangeFromList(this%exchangelist, ic)
+      this%rsexchanges(ic)%icf = 0
+      this%rsexchanges(ic)%ifc = 0
+      this%rsexchanges(ic)%gwf = c_null_ptr
+      select type (cp)
+      type is (GwfExchangeType)
+        call cp%gwf_gwf_rs_stage_args(this%rsexchanges(ic)%icf, &
+                                      this%rsexchanges(ic)%ifc, &
+                                      this%rsexchanges(ic)%gwf)
+      end select
+    end do
+    if (a%nexchanges > 0) a%exchanges = c_loc(this%rsexchanges)
+    a%ia = c_loc(ia)
     a%namat = size(amat)
     a%x = c_loc(this%x)
     a%xtemp = c_loc(this%xtemp)
