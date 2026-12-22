@@ -19,6 +19,7 @@ use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::GridArgs;
 use crate::model::model_utilities::discretization_base::ffi::grid;
 use crate::model::transport_model::tsp_adv::ffi::{AdvArgs, tsp_adv_rs_fc};
+use crate::model::transport_model::tsp_apt::ffi::{AptFcArgs, run_fc_stage as run_apt_fc_stage};
 use crate::model::transport_model::tsp_fmi::ffi::{FmiArgs, tsp_fmi_rs_fc};
 use crate::model::transport_model::tsp_ssm::ssm_term;
 use crate::utilities::matrix::matrix_base::ffi::matrix_rs_add_values;
@@ -92,6 +93,9 @@ pub struct TspStageArgs {
     ssm: *const SsmPackageArgs,
     /// the fc arguments of each boundary package (`nbnd`)
     bndfc: *const BndFcArgs,
+    /// the expanded fc arguments of each advanced transport package
+    /// (`nbnd`; inactive for any other package)
+    apt: *const AptFcArgs,
 }
 
 impl TspStageArgs {
@@ -166,8 +170,14 @@ impl TspStageArgs {
                     true
                 }
                 // a package that copies its terms into the solution
+                // an expanded advanced transport package, or a package that
+                // copies its terms into the solution
                 BND_FC => {
-                    let b = &*self.bndfc.add(ip as usize - 1);
+                    let i = ip as usize - 1;
+                    if run_apt_fc_stage(&*self.apt.add(i), self.rhs, self.namat, self.amat) {
+                        return true;
+                    }
+                    let b = &*self.bndfc.add(i);
                     let grid = grid(&self.grid);
                     run_fc_stage(
                         b,

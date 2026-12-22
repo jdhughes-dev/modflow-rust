@@ -18,6 +18,7 @@ module TransportModelModule
   use TspAdvModule, only: TspAdvType, AdvArgsType
   use TspSsmModule, only: TspSsmType
   use TspMvtModule, only: TspMvtType
+  use TspAptModule, only: TspAptType, AptFcArgsType
   use TspOcModule, only: TspOcType
   use TspObsModule, only: TspObsType
   use BudgetModule, only: BudgetType
@@ -62,7 +63,8 @@ module TransportModelModule
   !! values, the storage package (isto, its arguments at sto) and the
   !! dispersion arguments, which the GWT or GWE model sets, with the
   !! matrix addition buffers of each package (none for EST), and the FMI,
-  !! ADV, SSM, and boundary package arguments
+  !! ADV, SSM, and boundary package arguments, with those of the expanded
+  !! advanced transport packages (apt)
   type, bind(C) :: TspStageArgsType
     integer(c_int) :: nodes, nja, namat
     integer(c_int) :: iflowerr, inmvt, insto, inadv, indsp, inssm, nbnd
@@ -78,7 +80,7 @@ module TransportModelModule
     type(AdvArgsType) :: adv
     integer(c_int) :: nflowpack, iconc
     real(c_double) :: eqnsclfac
-    type(c_ptr) :: ibound, ssm, bndfc
+    type(c_ptr) :: ibound, ssm, bndfc, apt
   end type TspStageArgsType
 
   type, extends(NumericalModelType) :: TransportModelType
@@ -112,6 +114,7 @@ module TransportModelModule
     type(TspStageArgsType) :: rsstage !< fc stage arguments of a solution run from Rust
     type(SsmPackageArgsType), dimension(:), allocatable :: rsssm !< SSM flow packages of a solution run from Rust
     type(BndFcArgsType), dimension(:), allocatable :: rsbndfc !< boundary package fc arguments of a solution run from Rust
+    type(AptFcArgsType), dimension(:), allocatable :: rsaptfc !< advanced transport package fc arguments of a solution run from Rust
 
   contains
 
@@ -901,12 +904,28 @@ contains
       if (size(this%rsbndfc) /= a%nbnd) deallocate (this%rsbndfc)
     end if
     if (.not. allocated(this%rsbndfc)) allocate (this%rsbndfc(a%nbnd))
+    if (allocated(this%rsaptfc)) then
+      if (size(this%rsaptfc) /= a%nbnd) deallocate (this%rsaptfc)
+    end if
+    if (.not. allocated(this%rsaptfc)) allocate (this%rsaptfc(a%nbnd))
     do ip = 1, a%nbnd
       packobj => GetBndFromList(this%bndlist, ip)
       this%rsbndfc(ip) = packobj%bnd_fc_args()
+      this%rsaptfc(ip)%active = 0
+      select type (packobj)
+      class is (TspAptType)
+        if (packobj%imatrows /= 0) then
+          call packobj%apt_fc_args(this%rsaptfc(ip))
+          this%rsaptfc(ip)%neq = size(this%rhs)
+        end if
+      end select
     end do
     a%bndfc = c_null_ptr
-    if (a%nbnd > 0) a%bndfc = c_loc(this%rsbndfc)
+    a%apt = c_null_ptr
+    if (a%nbnd > 0) then
+      a%bndfc = c_loc(this%rsbndfc)
+      a%apt = c_loc(this%rsaptfc)
+    end if
   end subroutine tsp_rs_stage_args
 
   !> @brief The SSM arguments of the fc stage arguments a: each flow

@@ -68,7 +68,7 @@ module TspAptModule
   public :: TspAptType
   public :: apt_process_obsID
   public :: apt_process_obsID12
-  public :: AptTermType, AptArgsType
+  public :: AptTermType, AptArgsType, AptFcArgsType
   public :: APT_SPEC, APT_FEATURE, APT_SPEC_HCOF, APT_RATE, APT_EVAP, &
             APT_LATENT, APT_FJF, APT_COND
   public :: APT_LAYOUT_FEATURE, APT_LAYOUT_COND, APT_LAYOUT_UZE
@@ -112,6 +112,15 @@ module TspAptModule
                    rfeatthk
     type(BudTermArgsType) :: gwf, sto, tmvr, fjf
   end type AptArgsType
+
+  !> @brief Arguments of the expanded fc of a package, for a solution run
+  !! from Rust; active is 0 when the Fortran runs the fc
+  type, bind(C) :: AptFcArgsType
+    integer(c_int) :: active, neq, nterm, maxadd
+    type(AptArgsType) :: a
+    type(AptTermType), dimension(APT_MAXTERM) :: terms
+    type(c_ptr) :: addpos, addval
+  end type AptFcArgsType
 
   interface
     function tsp_apt_rs_fc(a, terms, nterm, neq, rhs, maxadd, ipos, &
@@ -241,6 +250,7 @@ module TspAptModule
     procedure :: bnd_reset => apt_reset
     procedure :: bnd_fc => apt_fc
     procedure, public :: apt_fc_expanded ! Made public for uze
+    procedure, public :: apt_fc_args
     procedure, public :: apt_ad_chk
     procedure :: pak_fc_terms
     procedure :: pak_args
@@ -830,18 +840,36 @@ contains
     integer(I4B), dimension(:), intent(in) :: idxglo
     class(MatrixBaseType), pointer :: matrix_sln
     ! -- local
-    type(AptTermType), dimension(APT_MAXTERM) :: terms
-    integer(I4B) :: i, nterm, maxadd, nadd
+    type(AptFcArgsType) :: f
+    integer(I4B) :: nadd
     real(DP), dimension(:), pointer, contiguous :: amat
     !
+    ! -- storage, mover, feature-cell, and feature-feature terms
+    call this%apt_fc_args(f)
+    nadd = tsp_apt_rs_fc(f%a, f%terms, f%nterm, size(rhs), rhs, &
+                         f%maxadd, this%addpos, this%addval)
+    amat => matrix_sln%get_values()
+    call matrix_rs_add_at(nadd, this%addpos, this%addval, size(amat), amat)
+  end subroutine apt_fc_expanded
+
+  !> @brief Arguments of the expanded fc, with the matrix additions sized
+  !! for them
+  !<
+  subroutine apt_fc_args(this, f)
+    ! -- dummy
+    class(TspAptType), target :: this
+    type(AptFcArgsType), intent(inout) :: f
+    ! -- local
+    integer(I4B) :: i, maxadd
+    !
     ! -- package terms, in the order they are added
-    nterm = 0
-    call this%pak_fc_terms(terms, nterm)
+    f%nterm = 0
+    call this%pak_fc_terms(f%terms, f%nterm)
     !
     ! -- size the matrix additions
     maxadd = this%ncv + 8 * this%flowbudptr%budterm(this%idxbudgwf)%nlist
-    do i = 1, nterm
-      maxadd = maxadd + terms(i)%bud%nlist
+    do i = 1, f%nterm
+      maxadd = maxadd + f%terms(i)%bud%nlist
     end do
     if (this%idxbudtmvr /= 0) then
       maxadd = maxadd + this%flowbudptr%budterm(this%idxbudtmvr)%nlist
@@ -860,12 +888,13 @@ contains
       allocate (this%addval(maxadd))
     end if
     !
-    ! -- storage, mover, feature-cell, and feature-feature terms
-    nadd = tsp_apt_rs_fc(this%apt_args(), terms, nterm, size(rhs), rhs, &
-                         size(this%addpos), this%addpos, this%addval)
-    amat => matrix_sln%get_values()
-    call matrix_rs_add_at(nadd, this%addpos, this%addval, size(amat), amat)
-  end subroutine apt_fc_expanded
+    f%active = 1
+    f%neq = 0
+    f%maxadd = size(this%addpos)
+    f%a = this%apt_args()
+    f%addpos = c_loc(this%addpos)
+    f%addval = c_loc(this%addval)
+  end subroutine apt_fc_args
 
   !> @brief Package terms for the matrix, in the order they are added
   !! (none by default)

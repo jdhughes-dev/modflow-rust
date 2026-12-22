@@ -12,6 +12,10 @@
 use super::{Apt, BudTerm, Term};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
+use crate::utilities::matrix::matrix_base::ffi::matrix_rs_add_at;
+
+/// The most package terms of a package (APT_MAXTERM).
+const MAXTERM: usize = 8;
 
 #[repr(C)]
 pub struct BudTermArgs {
@@ -66,6 +70,48 @@ pub struct AptArgs {
     sto: BudTermArgs,
     tmvr: BudTermArgs,
     fjf: BudTermArgs,
+}
+
+/// Arguments of the expanded fc of a package for a solution run from Rust
+/// (AptFcArgsType): `active` 0 when the Fortran runs the fc, the rows
+/// `neq` of the model, the first `nterm` package terms, and the buffers of
+/// `maxadd` matrix additions.
+#[repr(C)]
+pub struct AptFcArgs {
+    active: i32,
+    neq: i32,
+    nterm: i32,
+    maxadd: i32,
+    a: AptArgs,
+    terms: [TermArgs; MAXTERM],
+    addpos: *mut i32,
+    addval: *mut f64,
+}
+
+/// Run the expanded fc of a package (apt_fc_expanded): add its terms to the
+/// model right-hand side `rhs` and the solution's matrix values `amat` of
+/// `namat` entries. Returns false when the Fortran runs it.
+///
+/// # Safety
+/// `rhs` holds `neq` values and the arguments are those of the package.
+pub unsafe fn run_fc_stage(f: &AptFcArgs, rhs: *mut f64, namat: i32, amat: *mut f64) -> bool {
+    if f.active == 0 {
+        return false;
+    }
+    unsafe {
+        let nadd = tsp_apt_rs_fc(
+            &f.a,
+            f.terms.as_ptr(),
+            f.nterm,
+            f.neq,
+            rhs,
+            f.maxadd,
+            f.addpos,
+            f.addval,
+        );
+        matrix_rs_add_at(nadd, f.addpos, f.addval, namat, amat);
+    }
+    true
 }
 
 unsafe fn bud(b: &BudTermArgs) -> BudTerm<'_> {
