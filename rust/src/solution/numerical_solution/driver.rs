@@ -19,6 +19,7 @@ use super::stages::{
 };
 use super::{calcdx, dvscale, dvunscale, dxmax, has_converged, maxval, nur_has_converged};
 use crate::exchange::exg_gwfgwf::ffi::{GwfExgArgs, run_fc_stage as run_exg_fc};
+use crate::exchange::ghost_node::ffi::GncArgs;
 use crate::model::ground_water_flow::gwf::ffi::{
     GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
 };
@@ -159,13 +160,15 @@ pub struct SlnStageArgs {
 
 /// An exchange of the solution (SlnExchangeArgsType of
 /// NumericalSolution.f90): `icf` and `ifc` 1 when Rust runs its cf and fc
-/// stages, with its GWF-GWF arguments at `gwf`. A cf stage Rust runs does
+/// stages, with its GWF-GWF arguments at `gwf` and those of its ghost
+/// nodes at `gnc` (null without). A cf stage Rust runs does
 /// nothing (no mover and no rewetting).
 #[repr(C)]
 pub struct SlnExchangeArgs {
     icf: i32,
     ifc: i32,
     gwf: *const GwfExgArgs,
+    gnc: *const GncArgs,
 }
 
 impl SlnStageArgs {
@@ -291,7 +294,7 @@ pub unsafe fn next(
                         let rust = if step == RUN_EXG_CF {
                             e.icf != 0
                         } else if e.ifc != 0 {
-                            unsafe { run_exg_fc(&*e.gwf, a.neq, a.ia, a.namat, a.amat) };
+                            unsafe { run_exg_fc(&*e.gwf, e.gnc, a.neq, a.ia, a.namat, a.amat) };
                             true
                         } else {
                             false

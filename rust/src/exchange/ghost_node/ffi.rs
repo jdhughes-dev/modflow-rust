@@ -265,6 +265,48 @@ pub unsafe fn run_stage(s: &GncStageArgs, newton: bool, amat: &mut [f64]) -> boo
     true
 }
 
+/// Run the ghost-node terms of an exchange (gnc_fc of an exchange GNC):
+/// the conductance `cond` of each connection, then the terms, added to
+/// the matrix values `amat`.
+///
+/// # Safety
+/// The arrays of `a` hold the sizes it gives, and the matrix positions are
+/// within `amat`.
+pub unsafe fn run_exchange_fc(a: &GncArgs, cond: &[f64], amat: &mut [f64]) {
+    unsafe {
+        let nexg = a.nexg.max(0) as usize;
+        values_mut(a.cond as *mut f64, nexg).copy_from_slice(&cond[..nexg]);
+        let n = ghost_node_rs_fc(a).max(0) as usize;
+        add_at(values(a.addpos, n), values(a.addval, n), amat);
+    }
+}
+
+/// Run the Newton-Raphson ghost-node terms of an exchange (gnc_fn of an
+/// exchange GNC) with the saturated conductances `condsat` and connection
+/// types `ihc` of the exchange, added to the matrix values `amat`.
+///
+/// # Safety
+/// As [`run_exchange_fc`]; `condsat` and `ihc` hold `nexg` values.
+pub unsafe fn run_exchange_fn(
+    a: &GncArgs,
+    condsat: &[f64],
+    ihc: &[i32],
+    ivarcv: i32,
+    amat: &mut [f64],
+) {
+    unsafe {
+        let n = ghost_node_rs_fn(
+            a,
+            condsat.len() as i32,
+            condsat.as_ptr(),
+            ihc.as_ptr(),
+            ivarcv,
+        );
+        let n = n.max(0) as usize;
+        add_at(values(a.addpos, n), values(a.addval, n), amat);
+    }
+}
+
 /// What the Fortran GNC object of a GWF model holds for its stage run from
 /// Rust: the buffers of the matrix additions.
 #[repr(C)]

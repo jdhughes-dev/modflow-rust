@@ -163,11 +163,13 @@ module NumericalSolutionModule
   end type SlnStageArgsType
 
   !> An exchange of a solution run from Rust: icf and ifc 1 when Rust runs
-  !! its cf and fc stages, with the GWF-GWF exchange arguments at gwf
+  !! its cf and fc stages, with the GWF-GWF exchange arguments at gwf and
+  !! those of its ghost nodes at gnc (null without)
   type, bind(C) :: SlnExchangeArgsType
     integer(c_int) :: icf
     integer(c_int) :: ifc
     type(c_ptr) :: gwf
+    type(c_ptr) :: gnc
   end type SlnExchangeArgsType
 
   !> Backtracking of one outer iteration, decided in Rust
@@ -2239,11 +2241,13 @@ contains
       this%rsexchanges(ic)%icf = 0
       this%rsexchanges(ic)%ifc = 0
       this%rsexchanges(ic)%gwf = c_null_ptr
+      this%rsexchanges(ic)%gnc = c_null_ptr
       select type (cp)
       type is (GwfExchangeType)
         call cp%gwf_gwf_rs_stage_args(this%rsexchanges(ic)%icf, &
                                       this%rsexchanges(ic)%ifc, &
-                                      this%rsexchanges(ic)%gwf)
+                                      this%rsexchanges(ic)%gwf, &
+                                      this%rsexchanges(ic)%gnc)
       end select
     end do
     if (a%nexchanges > 0) a%exchanges = c_loc(this%rsexchanges)

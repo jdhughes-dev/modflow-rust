@@ -23,7 +23,7 @@ module GwfGwfExchangeModule
   use DisConnExchangeModule, only: DisConnExchangeType
   use GwfModule, only: GwfModelType
   use VirtualModelModule, only: VirtualModelType
-  use GhostNodeModule, only: GhostNodeType
+  use GhostNodeModule, only: GhostNodeType, GncArgsType
   use GwfExgMoverModule, only: GwfExgMoverType
   use ObserveModule, only: ObserveType
   use ObsModule, only: ObsType
@@ -130,6 +130,7 @@ module GwfGwfExchangeModule
     real(DP), dimension(:), allocatable :: opsval !< values of the Newton terms
     integer(I4B), dimension(:), allocatable :: opsdiag !< 1 when a Newton term is on the diagonal
     type(GwfExgArgsType) :: rsstage !< arguments of the cf and fc stages of a solution run from Rust
+    type(GncArgsType) :: rsgnc !< ghost-node arguments of the fc stage of a solution run from Rust
     !
     ! -- table objects
     type(TableType), pointer :: outputtab1 => null()
@@ -1353,27 +1354,36 @@ contains
   end subroutine condcalc
 
   !> @brief The arguments of the cf and fc stages for a solution run from
-  !! Rust, at p: icf 1 when Rust runs the cf stage (no mover and no
-  !! rewetting, so that the stage does nothing), ifc 1 when Rust runs the
-  !! fc stage (no mover and no ghost nodes)
+  !! Rust, at p, with those of the ghost nodes at gnc (null without):
+  !! icf 1 when Rust runs the cf stage (no mover and no rewetting, so that
+  !! the stage does nothing), ifc 1 when Rust runs the fc stage (no mover)
   !<
-  subroutine gwf_gwf_rs_stage_args(this, icf, ifc, p)
+  subroutine gwf_gwf_rs_stage_args(this, icf, ifc, p, gnc)
     class(GwfExchangeType), target :: this !<  GwfExchangeType
     integer(I4B), intent(out) :: icf
     integer(I4B), intent(out) :: ifc
     type(c_ptr), intent(out) :: p
+    type(c_ptr), intent(out) :: gnc
     !
     icf = 0
     ifc = 0
     p = c_null_ptr
+    gnc = c_null_ptr
     if (.not. associated(this%gwfmodel1)) return
     if (.not. associated(this%gwfmodel2)) return
     if (this%inmvr > 0) return
     if (this%gwfmodel1%npf%irewet == 0 .and. &
         this%gwfmodel2%npf%irewet == 0) icf = 1
-    if (this%ingnc == 0) ifc = 1
+    ifc = 1
     call this%gwf_gwf_args(this%rsstage)
     p = c_loc(this%rsstage)
+    if (this%ingnc > 0) then
+      ! -- the cell types of the Newton-Raphson terms (gnc_fn)
+      call this%gnc%gnc_args(this%rsgnc)
+      this%rsgnc%icelltype1 = c_loc(this%gwfmodel1%npf%icelltype)
+      this%rsgnc%icelltype2 = c_loc(this%gwfmodel2%npf%icelltype)
+      gnc = c_loc(this%rsgnc)
+    end if
   end subroutine gwf_gwf_rs_stage_args
 
   !> @brief Set the exchange and model arrays passed to Rust

@@ -12,6 +12,9 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{Edges, ExgModel, GwfExchange, MatrixOps};
+use crate::exchange::ghost_node::ffi::{
+    GncArgs, run_exchange_fc as run_gnc_fc, run_exchange_fn as run_gnc_fn,
+};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
 
@@ -179,23 +182,41 @@ pub unsafe extern "C" fn gwf_gwf_rs_fn(a: *const GwfExgArgs) -> i32 {
     }
 }
 
-/// Run the fc stage of an exchange with no ghost nodes and no mover; see
-/// `GwfExchange::fill`. `ia` holds the `neq + 1` row pointers of the
-/// solution matrix and `amat` its `namat` values.
-pub unsafe fn run_fc_stage(a: &GwfExgArgs, neq: i32, ia: *const i32, namat: i32, amat: *mut f64) {
+/// Run the fc stage of an exchange with no mover (gwf_gwf_fc), with its
+/// ghost nodes `gnc` (null without): the conductances, the ghost-node
+/// terms, and for Newton-Raphson the exchange's and the ghost nodes'
+/// terms. `ia` holds the `neq + 1` row pointers of the solution matrix and
+/// `amat` its `namat` values.
+pub unsafe fn run_fc_stage(
+    a: &GwfExgArgs,
+    gnc: *const GncArgs,
+    neq: i32,
+    ia: *const i32,
+    namat: i32,
+    amat: *mut f64,
+) {
     unsafe {
-        let n = 2 * size(a.nexg);
-        let mut ops = MatrixOps {
-            pos: values_mut(a.opspos, n),
-            value: values_mut(a.opsval, n),
-            diag: values_mut(a.opsdiag, n),
-            n: 0,
-        };
-        exchange(a).fill(
-            values(ia, size(neq) + 1),
-            values_mut(amat, size(namat)),
-            &mut ops,
-        );
+        let ia = values(ia, size(neq) + 1);
+        let amat = values_mut(amat, size(namat));
+        let mut ex = exchange(a);
+        ex.condcalc();
+        ex.fill_cond(ia, amat);
+        if !gnc.is_null() {
+            run_gnc_fc(&*gnc, ex.cond, amat);
+        }
+        if a.inewton != 0 {
+            let n = 2 * size(a.nexg);
+            let mut ops = MatrixOps {
+                pos: values_mut(a.opspos, n),
+                value: values_mut(a.opsval, n),
+                diag: values_mut(a.opsdiag, n),
+                n: 0,
+            };
+            ex.fill_newton(ia, amat, &mut ops);
+            if !gnc.is_null() {
+                run_gnc_fn(&*gnc, ex.condsat, ex.ihc, a.ivarcv, amat);
+            }
+        }
     }
 }
 

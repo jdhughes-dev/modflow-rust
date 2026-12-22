@@ -345,11 +345,9 @@ impl GwfExchange<'_> {
     }
 
     /// Fill the solution matrix values `amat` (with row pointers `ia`,
-    /// diagonal first) with the conductance of each connection and, for
-    /// Newton-Raphson, its terms (gwf_gwf_fc of an exchange with no ghost
-    /// nodes and no mover); `ops` is the buffer of the Newton terms.
-    pub fn fill(&mut self, ia: &[i32], amat: &mut [f64], ops: &mut MatrixOps) {
-        self.condcalc();
+    /// diagonal first) with the conductance of each connection, calculated
+    /// before (the first part of gwf_gwf_fc).
+    pub fn fill_cond(&mut self, ia: &[i32], amat: &mut [f64]) {
         for i in 0..self.nexg {
             let cond = self.cond[i];
             amat[self.idxglo[i] as usize - 1] = cond;
@@ -359,18 +357,21 @@ impl GwfExchange<'_> {
             amat[ia[row1 - 1] as usize - 1] -= cond;
             amat[ia[row2 - 1] as usize - 1] -= cond;
         }
-        if self.inewton != 0 {
-            ops.n = 0;
-            self.newton(ops);
-            for k in 0..ops.n {
-                let pos = ops.pos[k] as usize;
-                let at = if ops.diag[k] == 1 {
-                    ia[pos - 1] as usize - 1
-                } else {
-                    pos - 1
-                };
-                amat[at] += ops.value[k];
-            }
+    }
+
+    /// Add the Newton-Raphson terms to the solution matrix values `amat`
+    /// (gwf_gwf_fn); `ops` is the buffer of the terms.
+    pub fn fill_newton(&mut self, ia: &[i32], amat: &mut [f64], ops: &mut MatrixOps) {
+        ops.n = 0;
+        self.newton(ops);
+        for k in 0..ops.n {
+            let pos = ops.pos[k] as usize;
+            let at = if ops.diag[k] == 1 {
+                ia[pos - 1] as usize - 1
+            } else {
+                pos - 1
+            };
+            amat[at] += ops.value[k];
         }
     }
 

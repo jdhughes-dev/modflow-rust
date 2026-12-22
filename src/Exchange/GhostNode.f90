@@ -15,6 +15,7 @@ module GhostNodeModule
   public :: GhostNodeType
   public :: gnc_cr
   public :: GncObjectArgsType
+  public :: GncArgsType
 
   !> @brief Ghost-node and model arrays passed to Rust
   type, bind(C) :: GncArgsType
@@ -105,7 +106,7 @@ module GhostNodeModule
     procedure, private :: source_options
     procedure, private :: source_dimensions
     procedure, private :: source_data
-    procedure, private :: gnc_args
+    procedure :: gnc_args
     procedure, private :: gnc_add
   end type GhostNodeType
 
