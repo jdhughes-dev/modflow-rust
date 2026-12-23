@@ -191,7 +191,7 @@ modflow_sources = files(
     upstream_src / 'Model' / 'Connection' / 'GwtGwtConnection.f90',
     'Model' / 'Connection' / 'GwfInterfaceModel.f90',
     upstream_src / 'Model' / 'Connection' / 'GwtInterfaceModel.f90',
-    upstream_src / 'Model' / 'Connection' / 'SpatialModelConnection.f90',
+    'Model' / 'Connection' / 'SpatialModelConnection.f90',
     upstream_src / 'Model' / 'Connection' / 'DistributedVariable.f90',
     'Model' / 'Discretization' / 'Dis.f90',
     upstream_src / 'Model' / 'Discretization' / 'Dis2d.f90',

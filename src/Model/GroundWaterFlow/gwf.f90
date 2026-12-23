@@ -256,6 +256,8 @@ module GwfModule
     procedure :: gwf_cf_stage
     procedure :: gwf_fc_stage
     procedure :: gwf_rs_solve_args
+    procedure :: gwf_rs_interface_args
+    procedure, private :: gwf_rs_matrix_args
     procedure :: gwf_rs_da
     procedure :: model_cc => gwf_cc
     procedure :: model_ptcchk => gwf_ptcchk
@@ -784,7 +786,6 @@ contains
     type(c_ptr), intent(out) :: pargs !< PTC arguments
     type(c_ptr), intent(out) :: rargs !< model reset arguments
     integer(I4B) :: nmvr
-    real(DP), dimension(:), pointer, contiguous :: amat
     class(BndType), pointer :: packobj
     integer(I4B) :: ip
     !
@@ -794,17 +795,7 @@ contains
     pargs = c_null_ptr
     rargs = c_null_ptr
     if (this%rs_each_cf .or. .not. c_associated(this%rs)) return
-    amat => matrix_sln%get_values()
-    this%rsmatrix%nodes = this%dis%nodes
-    this%rsmatrix%nja = size(this%idxglo)
-    this%rsmatrix%namat = size(amat)
-    this%rsmatrix%nrhs = size(this%rhs)
-    this%rsmatrix%xold = c_loc(this%xold)
-    this%rsmatrix%x = c_loc(this%x)
-    this%rsmatrix%rhs = c_loc(this%rhs)
-    this%rsmatrix%ia = c_loc(this%ia)
-    this%rsmatrix%idxglo = c_loc(this%idxglo)
-    this%rsmatrix%amat = c_loc(amat)
+    call this%gwf_rs_matrix_args(matrix_sln)
     this%rsnur%kind = 0
     this%rsnur%nodes = this%dis%nodes
     this%rsnur%ibound = c_null_ptr
@@ -870,6 +861,44 @@ contains
     pargs = c_loc(this%rsptc)
     rargs = c_loc(this%rsreset)
   end subroutine gwf_rs_solve_args
+
+  !> @brief The stage handle and matrix arguments of an interface model
+  !! for an outer iteration
+  !!
+  !! An interface model does not advance in time, so its stage arguments
+  !! are set again here; matrix is the matrix of its connection.
+  !<
+  subroutine gwf_rs_interface_args(this, matrix, h, margs)
+    class(GwfModelType), target :: this
+    class(MatrixBaseType), pointer :: matrix !< connection matrix
+    type(c_ptr), intent(out) :: h !< stage handle
+    type(c_ptr), intent(out) :: margs !< matrix arguments
+    !
+    call this%gwf_rs_refresh()
+    call this%gwf_rs_matrix_args(matrix)
+    h = this%rs
+    margs = c_loc(this%rsmatrix)
+  end subroutine gwf_rs_interface_args
+
+  !> @brief Set the matrix arguments of the fill-coefficients stages
+  !<
+  subroutine gwf_rs_matrix_args(this, matrix_sln)
+    class(GwfModelType), target :: this
+    class(MatrixBaseType), pointer :: matrix_sln !< matrix the stages add to
+    real(DP), dimension(:), pointer, contiguous :: amat
+    !
+    amat => matrix_sln%get_values()
+    this%rsmatrix%nodes = this%dis%nodes
+    this%rsmatrix%nja = size(this%idxglo)
+    this%rsmatrix%namat = size(amat)
+    this%rsmatrix%nrhs = size(this%rhs)
+    this%rsmatrix%xold = c_loc(this%xold)
+    this%rsmatrix%x = c_loc(this%x)
+    this%rsmatrix%rhs = c_loc(this%rhs)
+    this%rsmatrix%ia = c_loc(this%ia)
+    this%rsmatrix%idxglo = c_loc(this%idxglo)
+    this%rsmatrix%amat = c_loc(amat)
+  end subroutine gwf_rs_matrix_args
 
   !> @brief Packages of the model, for the order of its stages
   !<

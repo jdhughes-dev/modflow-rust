@@ -20,6 +20,7 @@ use super::stages::{
 use super::{calcdx, dvscale, dvunscale, dxmax, has_converged, maxval, nur_has_converged};
 use crate::exchange::exg_gwfgwf::ffi::{GwfExgArgs, run_fc_stage as run_exg_fc};
 use crate::exchange::ghost_node::ffi::GncArgs;
+use crate::model::connection::spatial_model_connection::ffi::SmcArgs;
 use crate::model::ground_water_flow::gwf::ffi::{
     GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
 };
@@ -161,14 +162,19 @@ pub struct SlnStageArgs {
 /// An exchange of the solution (SlnExchangeArgsType of
 /// NumericalSolution.f90): `icf` and `ifc` 1 when Rust runs its cf and fc
 /// stages, with its GWF-GWF arguments at `gwf` and those of its ghost
-/// nodes at `gnc` (null without). A cf stage Rust runs does
-/// nothing (no mover and no rewetting).
+/// nodes at `gnc` (null without). A cf stage Rust runs of a GWF-GWF
+/// exchange does nothing (no mover and no rewetting). A model connection
+/// gives its interface system at `con` and the handle and matrix
+/// arguments of its GWF interface model at `ifm` and `ifmatrix`.
 #[repr(C)]
 pub struct SlnExchangeArgs {
     icf: i32,
     ifc: i32,
     gwf: *const GwfExgArgs,
     gnc: *const GncArgs,
+    con: *const SmcArgs,
+    ifm: *const GwfModel,
+    ifmatrix: *const GwfMatrixArgs,
 }
 
 impl SlnStageArgs {
@@ -290,6 +296,41 @@ pub unsafe fn next(
                     let mut ic = cursor[MODEL].max(1) as usize;
                     while ic <= exchanges.len() {
                         let e = &exchanges[ic - 1];
+                        if !e.con.is_null() {
+                            // a model connection (spatialcon_cf and
+                            // spatialcon_fc): the stages of its interface
+                            // model on its own system, the Fortran ones
+                            // with the connection's number in the cursor;
+                            // then its owned rows go to the solution
+                            let (c, h, m) = unsafe { (&*e.con, &*e.ifm, &*e.ifmatrix) };
+                            let next = &mut cursor[MODEL_NEXT];
+                            let found = unsafe {
+                                if step == RUN_EXG_CF {
+                                    if *next == 0 {
+                                        c.reset();
+                                    }
+                                    gwf_rs_cf_next(h, kiter, m.x(), next, sub, ipak)
+                                } else {
+                                    gwf_rs_fc_next(h, 1, m, next, sub, ipak)
+                                }
+                            };
+                            if found != 0 {
+                                cursor[MODEL] = ic as i32;
+                                cursor[BUILD_STEP] = step;
+                                return code;
+                            }
+                            cursor[MODEL_NEXT] = 0;
+                            if step == RUN_EXG_FC {
+                                unsafe {
+                                    c.add_to_solution(
+                                        from_raw_parts_mut(a.rhs, neq),
+                                        from_raw_parts_mut(a.amat, a.namat.max(0) as usize),
+                                    );
+                                }
+                            }
+                            ic += 1;
+                            continue;
+                        }
                         ic += 1;
                         let rust = if step == RUN_EXG_CF {
                             e.icf != 0

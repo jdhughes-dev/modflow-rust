@@ -34,6 +34,7 @@ module NumericalSolutionModule
   use IMSLinearModule
   use GwfModule, only: GwfModelType
   use GwfGwfExchangeModule, only: GwfExchangeType
+  use GwfGwfConnectionModule, only: GwfGwfConnectionType
   use TransportModelModule, only: TransportModelType
   use GwtModule, only: GwtModelType
   use GweModule, only: GweModelType
@@ -164,12 +165,17 @@ module NumericalSolutionModule
 
   !> An exchange of a solution run from Rust: icf and ifc 1 when Rust runs
   !! its cf and fc stages, with the GWF-GWF exchange arguments at gwf and
-  !! those of its ghost nodes at gnc (null without)
+  !! those of its ghost nodes at gnc (null without); for a model
+  !! connection, its interface system at con and the stage handle and
+  !! matrix arguments of its GWF interface model at ifm and ifmatrix
   type, bind(C) :: SlnExchangeArgsType
     integer(c_int) :: icf
     integer(c_int) :: ifc
     type(c_ptr) :: gwf
     type(c_ptr) :: gnc
+    type(c_ptr) :: con
+    type(c_ptr) :: ifm
+    type(c_ptr) :: ifmatrix
   end type SlnExchangeArgsType
 
   !> Backtracking of one outer iteration, decided in Rust
@@ -1621,6 +1627,7 @@ contains
     integer(I4B) :: isubpak
     type(SolveSettingsType) :: settings
     type(SlnStageArgsType) :: rsargs
+    class(MatrixBaseType), pointer :: matrix_ifm
     type(UnderRelaxArgsType), target :: urargs
     type(SystemArgsType), target :: sysargs
     integer(I4B), target :: ptccode
@@ -1732,7 +1739,23 @@ contains
       case (STAGE_SYNC_BFR_EXG_FC)
         call this%synchronize(STG_BFR_EXG_FC, this%synchronize_ctx)
       case (STAGE_EXG_CF, STAGE_EXG_FC)
-        ! -- the exchange numbered isubpak, or every exchange
+        ! -- a stage of the interface model of the connection numbered in
+        !    the cursor, or else the exchange numbered isubpak, or every
+        !    exchange
+        if (isub > 0) then
+          cp => GetNumericalExchangeFromList(this%exchangelist, cursor(4))
+          select type (cp)
+          type is (GwfGwfConnectionType)
+            if (code == STAGE_EXG_CF) then
+              call cp%gwfInterfaceModel%gwf_cf_stage(kiter, isub, isubpak)
+            else
+              matrix_ifm => cp%matrix
+              call cp%gwfInterfaceModel%gwf_fc_stage(kiter, matrix_ifm, &
+                                                     isub, isubpak)
+            end if
+          end select
+          cycle
+        end if
         do ic = 1, this%exchangelist%Count()
           if (isubpak > 0 .and. ic /= isubpak) cycle
           cp => GetNumericalExchangeFromList(this%exchangelist, ic)
@@ -2148,6 +2171,7 @@ contains
     integer(I4B) :: nm, im, ic
     integer(I4B), dimension(:), pointer, contiguous :: ia, ja
     real(DP), dimension(:), pointer, contiguous :: amat
+    class(MatrixBaseType), pointer :: matrix_ifm
     !
     a%neq = this%neq
     a%namat = 0
@@ -2242,12 +2266,27 @@ contains
       this%rsexchanges(ic)%ifc = 0
       this%rsexchanges(ic)%gwf = c_null_ptr
       this%rsexchanges(ic)%gnc = c_null_ptr
+      this%rsexchanges(ic)%con = c_null_ptr
+      this%rsexchanges(ic)%ifm = c_null_ptr
+      this%rsexchanges(ic)%ifmatrix = c_null_ptr
       select type (cp)
       type is (GwfExchangeType)
         call cp%gwf_gwf_rs_stage_args(this%rsexchanges(ic)%icf, &
                                       this%rsexchanges(ic)%ifc, &
                                       this%rsexchanges(ic)%gwf, &
                                       this%rsexchanges(ic)%gnc)
+      type is (GwfGwfConnectionType)
+        ! -- the Fortran runs a connection whose exchange has a mover
+        if (cp%owns_exchange) then
+          if (cp%gwfExchange%inmvr > 0) cycle
+        end if
+        matrix_ifm => cp%matrix
+        call cp%gwfInterfaceModel%gwf_rs_interface_args( &
+          matrix_ifm, this%rsexchanges(ic)%ifm, &
+          this%rsexchanges(ic)%ifmatrix)
+        this%rsexchanges(ic)%con = cp%smc_rs_args()
+        this%rsexchanges(ic)%icf = 1
+        this%rsexchanges(ic)%ifc = 1
       end select
     end do
     if (a%nexchanges > 0) a%exchanges = c_loc(this%rsexchanges)

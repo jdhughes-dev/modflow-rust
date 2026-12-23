@@ -1,5 +1,6 @@
 //! Models (modflow6/src/Model).
 
+pub mod connection;
 pub mod discretization;
 pub mod ground_water_energy;
 pub mod ground_water_flow;
