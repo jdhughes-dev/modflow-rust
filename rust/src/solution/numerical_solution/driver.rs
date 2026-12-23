@@ -165,7 +165,8 @@ pub struct SlnStageArgs {
 /// nodes at `gnc` (null without). A cf stage Rust runs of a GWF-GWF
 /// exchange does nothing (no mover and no rewetting). A model connection
 /// gives its interface system at `con` and the handle and matrix
-/// arguments of its GWF interface model at `ifm` and `ifmatrix`.
+/// arguments of its GWF interface model at `ifm` and `ifmatrix`, or the
+/// stage arguments of its GWT or GWE interface model at `ifmtsp`.
 #[repr(C)]
 pub struct SlnExchangeArgs {
     icf: i32,
@@ -175,6 +176,7 @@ pub struct SlnExchangeArgs {
     con: *const SmcArgs,
     ifm: *const GwfModel,
     ifmatrix: *const GwfMatrixArgs,
+    ifmtsp: *const TspStageArgs,
 }
 
 impl SlnStageArgs {
@@ -302,16 +304,26 @@ pub unsafe fn next(
                             // model on its own system, the Fortran ones
                             // with the connection's number in the cursor;
                             // then its owned rows go to the solution
-                            let (c, h, m) = unsafe { (&*e.con, &*e.ifm, &*e.ifmatrix) };
+                            let c = unsafe { &*e.con };
                             let next = &mut cursor[MODEL_NEXT];
+                            if step == RUN_EXG_CF && *next == 0 {
+                                unsafe { c.reset() };
+                            }
                             let found = unsafe {
-                                if step == RUN_EXG_CF {
-                                    if *next == 0 {
-                                        c.reset();
+                                if !e.ifmtsp.is_null() {
+                                    let g = &*e.ifmtsp;
+                                    if step == RUN_EXG_CF {
+                                        tsp_rs_cf_next(g, next, sub, ipak)
+                                    } else {
+                                        tsp_rs_fc_next(g, kiter, next, sub, ipak)
                                     }
-                                    gwf_rs_cf_next(h, kiter, m.x(), next, sub, ipak)
                                 } else {
-                                    gwf_rs_fc_next(h, 1, m, next, sub, ipak)
+                                    let (h, m) = (&*e.ifm, &*e.ifmatrix);
+                                    if step == RUN_EXG_CF {
+                                        gwf_rs_cf_next(h, kiter, m.x(), next, sub, ipak)
+                                    } else {
+                                        gwf_rs_fc_next(h, 1, m, next, sub, ipak)
+                                    }
                                 }
                             };
                             if found != 0 {

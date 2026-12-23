@@ -35,6 +35,8 @@ module NumericalSolutionModule
   use GwfModule, only: GwfModelType
   use GwfGwfExchangeModule, only: GwfExchangeType
   use GwfGwfConnectionModule, only: GwfGwfConnectionType
+  use GwtGwtConnectionModule, only: GwtGwtConnectionType
+  use GweGweConnectionModule, only: GweGweConnectionType
   use TransportModelModule, only: TransportModelType
   use GwtModule, only: GwtModelType
   use GweModule, only: GweModelType
@@ -167,7 +169,8 @@ module NumericalSolutionModule
   !! its cf and fc stages, with the GWF-GWF exchange arguments at gwf and
   !! those of its ghost nodes at gnc (null without); for a model
   !! connection, its interface system at con and the stage handle and
-  !! matrix arguments of its GWF interface model at ifm and ifmatrix
+  !! matrix arguments of its GWF interface model at ifm and ifmatrix, or
+  !! the stage arguments of its GWT or GWE interface model at ifmtsp
   type, bind(C) :: SlnExchangeArgsType
     integer(c_int) :: icf
     integer(c_int) :: ifc
@@ -176,6 +179,7 @@ module NumericalSolutionModule
     type(c_ptr) :: con
     type(c_ptr) :: ifm
     type(c_ptr) :: ifmatrix
+    type(c_ptr) :: ifmtsp
   end type SlnExchangeArgsType
 
   !> Backtracking of one outer iteration, decided in Rust
@@ -1753,6 +1757,14 @@ contains
               call cp%gwfInterfaceModel%gwf_fc_stage(kiter, matrix_ifm, &
                                                      isub, isubpak)
             end if
+          type is (GwtGwtConnectionType)
+            matrix_ifm => cp%matrix
+            call cp%gwtInterfaceModel%gwt_fc_stage(kiter, matrix_ifm, &
+                                                   isub, isubpak)
+          type is (GweGweConnectionType)
+            matrix_ifm => cp%matrix
+            call cp%gweInterfaceModel%gwe_fc_stage(kiter, matrix_ifm, &
+                                                   isub, isubpak)
           end select
           cycle
         end if
@@ -2269,6 +2281,7 @@ contains
       this%rsexchanges(ic)%con = c_null_ptr
       this%rsexchanges(ic)%ifm = c_null_ptr
       this%rsexchanges(ic)%ifmatrix = c_null_ptr
+      this%rsexchanges(ic)%ifmtsp = c_null_ptr
       select type (cp)
       type is (GwfExchangeType)
         call cp%gwf_gwf_rs_stage_args(this%rsexchanges(ic)%icf, &
@@ -2284,6 +2297,26 @@ contains
         call cp%gwfInterfaceModel%gwf_rs_interface_args( &
           matrix_ifm, this%rsexchanges(ic)%ifm, &
           this%rsexchanges(ic)%ifmatrix)
+        this%rsexchanges(ic)%con = cp%smc_rs_args()
+        this%rsexchanges(ic)%icf = 1
+        this%rsexchanges(ic)%ifc = 1
+      type is (GwtGwtConnectionType)
+        if (cp%owns_exchange) then
+          if (cp%gwtExchange%inmvt > 0) cycle
+        end if
+        matrix_ifm => cp%matrix
+        call cp%gwtInterfaceModel%gwt_rs_solve_args( &
+          matrix_ifm, this%rsexchanges(ic)%ifmtsp)
+        this%rsexchanges(ic)%con = cp%smc_rs_args()
+        this%rsexchanges(ic)%icf = 1
+        this%rsexchanges(ic)%ifc = 1
+      type is (GweGweConnectionType)
+        if (cp%owns_exchange) then
+          if (cp%gweExchange%inmvt > 0) cycle
+        end if
+        matrix_ifm => cp%matrix
+        call cp%gweInterfaceModel%gwe_rs_solve_args( &
+          matrix_ifm, this%rsexchanges(ic)%ifmtsp)
         this%rsexchanges(ic)%con = cp%smc_rs_args()
         this%rsexchanges(ic)%icf = 1
         this%rsexchanges(ic)%ifc = 1
