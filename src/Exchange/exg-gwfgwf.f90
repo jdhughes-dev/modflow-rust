@@ -10,6 +10,7 @@
 module GwfGwfExchangeModule
 
   use, intrinsic :: iso_c_binding, only: c_int, c_ptr, c_loc, c_null_ptr
+  use, intrinsic :: iso_c_binding, only: c_associated
   use KindModule, only: DP, I4B, LGP
   use SimVariablesModule, only: errmsg
   use SimModule, only: count_errors, store_error, store_error_filename
@@ -1355,23 +1356,29 @@ contains
 
   !> @brief The arguments of the cf and fc stages for a solution run from
   !! Rust, at p, with those of the ghost nodes at gnc (null without):
-  !! icf 1 when Rust runs the cf stage (no mover and no rewetting, so that
-  !! the stage does nothing), ifc 1 when Rust runs the fc stage (no mover)
+  !! icf 1 when Rust runs the cf stage (no rewetting, so that the stage
+  !! only runs the movers' providers), ifc 1 when Rust runs the fc stage;
+  !! both 0 with a mover whose movers are not in Rust (mvr null)
   !<
-  subroutine gwf_gwf_rs_stage_args(this, icf, ifc, p, gnc)
+  subroutine gwf_gwf_rs_stage_args(this, icf, ifc, p, gnc, mvr)
     class(GwfExchangeType), target :: this !<  GwfExchangeType
     integer(I4B), intent(out) :: icf
     integer(I4B), intent(out) :: ifc
     type(c_ptr), intent(out) :: p
     type(c_ptr), intent(out) :: gnc
+    type(c_ptr), intent(out) :: mvr !< movers in Rust, null without
     !
     icf = 0
     ifc = 0
     p = c_null_ptr
     gnc = c_null_ptr
+    mvr = c_null_ptr
     if (.not. associated(this%gwfmodel1)) return
     if (.not. associated(this%gwfmodel2)) return
-    if (this%inmvr > 0) return
+    if (this%inmvr > 0) then
+      if (.not. c_associated(this%mvr%rs)) return
+      mvr = this%mvr%rs
+    end if
     if (this%gwfmodel1%npf%irewet == 0 .and. &
         this%gwfmodel2%npf%irewet == 0) icf = 1
     ifc = 1

@@ -170,7 +170,10 @@ module NumericalSolutionModule
   !! those of its ghost nodes at gnc (null without); for a model
   !! connection, its interface system at con and the stage handle and
   !! matrix arguments of its GWF interface model at ifm and ifmatrix, or
-  !! the stage arguments of its GWT or GWE interface model at ifmtsp
+  !! the stage arguments of its GWT or GWE interface model at ifmtsp;
+  !! the water movers of the exchange in Rust at mvr, or the nmvt terms of
+  !! its transport mover at mvt with their scale factor mvtscale (null
+  !! without)
   type, bind(C) :: SlnExchangeArgsType
     integer(c_int) :: icf
     integer(c_int) :: ifc
@@ -180,6 +183,10 @@ module NumericalSolutionModule
     type(c_ptr) :: ifm
     type(c_ptr) :: ifmatrix
     type(c_ptr) :: ifmtsp
+    type(c_ptr) :: mvr
+    type(c_ptr) :: mvt
+    integer(c_int) :: nmvt
+    real(c_double) :: mvtscale
   end type SlnExchangeArgsType
 
   !> Backtracking of one outer iteration, decided in Rust
@@ -2282,16 +2289,24 @@ contains
       this%rsexchanges(ic)%ifm = c_null_ptr
       this%rsexchanges(ic)%ifmatrix = c_null_ptr
       this%rsexchanges(ic)%ifmtsp = c_null_ptr
+      this%rsexchanges(ic)%mvr = c_null_ptr
+      this%rsexchanges(ic)%mvt = c_null_ptr
+      this%rsexchanges(ic)%nmvt = 0
+      this%rsexchanges(ic)%mvtscale = DZERO
       select type (cp)
       type is (GwfExchangeType)
         call cp%gwf_gwf_rs_stage_args(this%rsexchanges(ic)%icf, &
                                       this%rsexchanges(ic)%ifc, &
                                       this%rsexchanges(ic)%gwf, &
-                                      this%rsexchanges(ic)%gnc)
+                                      this%rsexchanges(ic)%gnc, &
+                                      this%rsexchanges(ic)%mvr)
       type is (GwfGwfConnectionType)
-        ! -- the Fortran runs a connection whose exchange has a mover
+        ! -- the movers of the exchange the connection owns, in Rust
         if (cp%owns_exchange) then
-          if (cp%gwfExchange%inmvr > 0) cycle
+          if (cp%gwfExchange%inmvr > 0) then
+            if (.not. c_associated(cp%gwfExchange%mvr%rs)) cycle
+            this%rsexchanges(ic)%mvr = cp%gwfExchange%mvr%rs
+          end if
         end if
         matrix_ifm => cp%matrix
         call cp%gwfInterfaceModel%gwf_rs_interface_args( &
@@ -2302,7 +2317,16 @@ contains
         this%rsexchanges(ic)%ifc = 1
       type is (GwtGwtConnectionType)
         if (cp%owns_exchange) then
-          if (cp%gwtExchange%inmvt > 0) cycle
+          if (cp%gwtExchange%inmvt > 0) then
+            if (.not. associated(cp%gwtExchange%gwtmodel1)) cycle
+            if (.not. associated(cp%gwtExchange%gwtmodel2)) cycle
+            call cp%gwtExchange%mvt%mvt_fc_args( &
+              cp%gwtExchange%gwtmodel1%x, cp%gwtExchange%gwtmodel2%x, &
+              this%rsexchanges(ic)%nmvt)
+            this%rsexchanges(ic)%mvtscale = cp%gwtExchange%mvt%eqnsclfac
+            if (this%rsexchanges(ic)%nmvt > 0) &
+              this%rsexchanges(ic)%mvt = c_loc(cp%gwtExchange%mvt%rsterms)
+          end if
         end if
         matrix_ifm => cp%matrix
         call cp%gwtInterfaceModel%gwt_rs_solve_args( &
@@ -2312,7 +2336,16 @@ contains
         this%rsexchanges(ic)%ifc = 1
       type is (GweGweConnectionType)
         if (cp%owns_exchange) then
-          if (cp%gweExchange%inmvt > 0) cycle
+          if (cp%gweExchange%inmvt > 0) then
+            if (.not. associated(cp%gweExchange%gwemodel1)) cycle
+            if (.not. associated(cp%gweExchange%gwemodel2)) cycle
+            call cp%gweExchange%mvt%mvt_fc_args( &
+              cp%gweExchange%gwemodel1%x, cp%gweExchange%gwemodel2%x, &
+              this%rsexchanges(ic)%nmvt)
+            this%rsexchanges(ic)%mvtscale = cp%gweExchange%mvt%eqnsclfac
+            if (this%rsexchanges(ic)%nmvt > 0) &
+              this%rsexchanges(ic)%mvt = c_loc(cp%gweExchange%mvt%rsterms)
+          end if
         end if
         matrix_ifm => cp%matrix
         call cp%gweInterfaceModel%gwe_rs_solve_args( &

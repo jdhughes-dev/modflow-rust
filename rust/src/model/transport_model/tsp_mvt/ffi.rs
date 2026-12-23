@@ -39,18 +39,38 @@ pub struct MvtTermArgs {
 /// The arrays of each term hold the sizes it gives.
 pub unsafe fn run_fc_stage(terms: &[MvtTermArgs], eqnsclfac: f64) {
     unsafe {
-        for t in terms {
-            if t.nlist == 0 || t.conc.is_null() {
-                continue;
-            }
-            tsp_mvt_rs_provider(t.nlist, t.id1, t.nconc, t.conc, t.nnode, t.nodelist, t.qty);
+        run_provider_stage(terms);
+        run_receiver_stage(terms, eqnsclfac);
+    }
+}
+
+/// The provider value of each entry of the `terms` (mvt_fill_mvrterm, the
+/// cf of an exchange's mover).
+///
+/// # Safety
+/// The arrays of each term hold the sizes it gives.
+pub unsafe fn run_provider_stage(terms: &[MvtTermArgs]) {
+    for t in terms {
+        if t.nlist == 0 || t.conc.is_null() {
+            continue;
         }
-        for t in terms {
-            if t.nlist == 0 || t.qmfrommvr.is_null() {
-                continue;
-            }
-            tsp_mvt_rs_qmfrommvr(t.nlist, t.id2, t.flow, t.qty, eqnsclfac, t.nrc, t.qmfrommvr);
+        unsafe { tsp_mvt_rs_provider(t.nlist, t.id1, t.nconc, t.conc, t.nnode, t.nodelist, t.qty) };
+    }
+}
+
+/// The mass (or energy) moved into each receiver of the `terms`, scaled by
+/// `eqnsclfac` (mvt_update_qmfrommvr, the fc of an exchange's mover).
+///
+/// # Safety
+/// The arrays of each term hold the sizes it gives.
+pub unsafe fn run_receiver_stage(terms: &[MvtTermArgs], eqnsclfac: f64) {
+    for t in terms {
+        if t.nlist == 0 || t.qmfrommvr.is_null() {
+            continue;
         }
+        unsafe {
+            tsp_mvt_rs_qmfrommvr(t.nlist, t.id2, t.flow, t.qty, eqnsclfac, t.nrc, t.qmfrommvr)
+        };
     }
 }
 

@@ -3,8 +3,10 @@
 //! A model's own water mover keeps its movers for the stress period in a
 //! `GwfMvr`: each mover's type and value, its provider and receiver, and
 //! the rates it found available and moved. The mover arrays it reads and
-//! writes are each package's (PackageMoverType). The exchange mover keeps
-//! its movers in the Fortran.
+//! writes are each package's (PackageMoverType). An exchange mover keeps
+//! its movers here too when both models are on the process, and runs the
+//! providers in its exchange's cf and the receivers in its fc
+//! (GwfExchangeMover.f90).
 
 use crate::model::model_utilities::mover::update_provider;
 use crate::utilities::budget::Budget;
@@ -69,6 +71,40 @@ impl GwfMvr {
                 );
                 *r.qfrommvr.add(m.itgt) += m.qpactual;
             }
+        }
+    }
+
+    /// Take the rate of each mover from its provider, in order
+    /// (update_provider of xmvr_cf).
+    ///
+    /// # Safety
+    /// As for `fc`.
+    pub unsafe fn provide(&mut self) {
+        for m in &mut self.movers {
+            let p = &self.packages[m.src];
+            assert!(m.isrc < p.nproviders);
+            unsafe {
+                (m.qavailable, m.qpactual) = update_provider(
+                    m.imvrtype,
+                    m.value,
+                    &mut *p.qformvr.add(m.isrc),
+                    *p.qtformvr.add(m.isrc),
+                    &mut *p.qtomvr.add(m.isrc),
+                );
+            }
+        }
+    }
+
+    /// Add the rate of each mover to its receiver (update_receiver of
+    /// xmvr_fc).
+    ///
+    /// # Safety
+    /// As for `fc`.
+    pub unsafe fn receive(&self) {
+        for m in &self.movers {
+            let r = &self.packages[m.tgt];
+            assert!(m.itgt < r.nreceivers);
+            unsafe { *r.qfrommvr.add(m.itgt) += m.qpactual };
         }
     }
 
@@ -228,6 +264,24 @@ pub mod ffi {
     #[unsafe(no_mangle)]
     pub unsafe extern "C" fn gwf_mvr_rs_fc(h: &mut GwfMvr) {
         unsafe { h.fc() }
+    }
+
+    /// Take each mover's rate from its provider (xmvr_cf).
+    ///
+    /// # Safety
+    /// As for gwf_mvr_rs_fc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn gwf_mvr_rs_provide(h: &mut GwfMvr) {
+        unsafe { h.provide() }
+    }
+
+    /// Add each mover's rate to its receiver (xmvr_fc).
+    ///
+    /// # Safety
+    /// As for gwf_mvr_rs_fc.
+    #[unsafe(no_mangle)]
+    pub unsafe extern "C" fn gwf_mvr_rs_receive(h: &GwfMvr) {
+        unsafe { h.receive() }
     }
 
     /// Write the rate available to and moved by each of the `nmvr` movers.

@@ -24,11 +24,15 @@ use crate::model::connection::spatial_model_connection::ffi::SmcArgs;
 use crate::model::ground_water_flow::gwf::ffi::{
     GwfMatrixArgs, GwfModel, gwf_rs_cf_next, gwf_rs_fc_next,
 };
+use crate::model::ground_water_flow::gwf_mvr::GwfMvr;
 use crate::model::ground_water_flow::gwf_npf::ffi::gwf_npf_nur;
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_cell_volume};
 use crate::model::model_utilities::package_mover::ffi::pakmvr_rs_reset;
 use crate::model::transport_model::tsp::ffi::{
     TspStageArgs, tsp_rs_cf_next, tsp_rs_fc_next, tsp_rs_reset,
+};
+use crate::model::transport_model::tsp_mvt::ffi::{
+    MvtTermArgs, run_provider_stage, run_receiver_stage,
 };
 use crate::utilities::constants::{DONE, DTEN, DZERO};
 use std::slice::{from_raw_parts, from_raw_parts_mut};
@@ -163,10 +167,14 @@ pub struct SlnStageArgs {
 /// NumericalSolution.f90): `icf` and `ifc` 1 when Rust runs its cf and fc
 /// stages, with its GWF-GWF arguments at `gwf` and those of its ghost
 /// nodes at `gnc` (null without). A cf stage Rust runs of a GWF-GWF
-/// exchange does nothing (no mover and no rewetting). A model connection
+/// exchange only runs its movers' providers (no rewetting). A model connection
 /// gives its interface system at `con` and the handle and matrix
 /// arguments of its GWF interface model at `ifm` and `ifmatrix`, or the
-/// stage arguments of its GWT or GWE interface model at `ifmtsp`.
+/// stage arguments of its GWT or GWE interface model at `ifmtsp`. The
+/// exchange's water movers are at `mvr`, or the `nmvt` terms of its
+/// transport mover at `mvt` with their scale factor `mvtscale` (null
+/// without); their providers run in the exchange's cf stage and their
+/// receivers in its fc stage.
 #[repr(C)]
 pub struct SlnExchangeArgs {
     icf: i32,
@@ -177,6 +185,36 @@ pub struct SlnExchangeArgs {
     ifm: *const GwfModel,
     ifmatrix: *const GwfMatrixArgs,
     ifmtsp: *const TspStageArgs,
+    mvr: *mut GwfMvr,
+    mvt: *const MvtTermArgs,
+    nmvt: i32,
+    mvtscale: f64,
+}
+
+impl SlnExchangeArgs {
+    /// Run the providers (cf) or receivers (fc) of the exchange's movers.
+    ///
+    /// # Safety
+    /// The movers are those of the exchange, with their arrays allocated.
+    unsafe fn run_movers(&self, cf: bool) {
+        unsafe {
+            if !self.mvr.is_null() {
+                if cf {
+                    (*self.mvr).provide();
+                } else {
+                    (*self.mvr).receive();
+                }
+            }
+            if !self.mvt.is_null() {
+                let terms = from_raw_parts(self.mvt, self.nmvt.max(0) as usize);
+                if cf {
+                    run_provider_stage(terms);
+                } else {
+                    run_receiver_stage(terms, self.mvtscale);
+                }
+            }
+        }
+    }
 }
 
 impl SlnStageArgs {
@@ -340,14 +378,24 @@ pub unsafe fn next(
                                     );
                                 }
                             }
+                            // then the movers of the exchange it owns
+                            unsafe { e.run_movers(step == RUN_EXG_CF) };
                             ic += 1;
                             continue;
                         }
                         ic += 1;
+                        // a GWF-GWF exchange: its movers' providers are its
+                        // cf, and their receivers follow its ghost nodes
                         let rust = if step == RUN_EXG_CF {
+                            if e.icf != 0 {
+                                unsafe { e.run_movers(true) };
+                            }
                             e.icf != 0
                         } else if e.ifc != 0 {
-                            unsafe { run_exg_fc(&*e.gwf, e.gnc, a.neq, a.ia, a.namat, a.amat) };
+                            unsafe {
+                                run_exg_fc(&*e.gwf, e.gnc, a.neq, a.ia, a.namat, a.amat);
+                                e.run_movers(false);
+                            }
                             true
                         } else {
                             false

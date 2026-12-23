@@ -149,7 +149,7 @@ module GwfMvrModule
     ! -- table objects
     type(TableType), pointer :: outputtab => null()
     logical(LGP) :: suppress_fileout = .false. !< flag to disable output file (budget, budget csv)
-    type(c_ptr) :: rs = c_null_ptr !< movers of a model's own mover in Rust; null for an exchange mover
+    type(c_ptr) :: rs = c_null_ptr !< movers in Rust; null for an exchange mover of a model on another process
 
   contains
     procedure :: mvr_init
@@ -175,6 +175,10 @@ module GwfMvrModule
     procedure :: allocate_scalars
     procedure :: allocate_arrays
     procedure, private :: mvr_rs_set
+    procedure :: mvr_rs_allowed
+    procedure :: mvr_rs_provide
+    procedure :: mvr_rs_receive
+    procedure :: mvr_rs_copy_moved
     procedure, private :: mvr_setup_budobj
     procedure, private :: mvr_setup_outputtab
     procedure, private :: mvr_print_outputtab
@@ -206,6 +210,14 @@ module GwfMvrModule
       import :: c_ptr
       type(c_ptr), value :: h
     end subroutine gwf_mvr_rs_fc
+    subroutine gwf_mvr_rs_provide(h) bind(C, name='gwf_mvr_rs_provide')
+      import :: c_ptr
+      type(c_ptr), value :: h
+    end subroutine gwf_mvr_rs_provide
+    subroutine gwf_mvr_rs_receive(h) bind(C, name='gwf_mvr_rs_receive')
+      import :: c_ptr
+      type(c_ptr), value :: h
+    end subroutine gwf_mvr_rs_receive
     subroutine gwf_mvr_rs_moved(h, nmvr, qavailable, qpactual) &
       bind(C, name='gwf_mvr_rs_moved')
       import :: c_ptr, c_int, c_double
@@ -319,9 +331,9 @@ contains
     ! -- setup the budget object
     call this%mvr_setup_budobj()
     !
-    ! -- a model's own movers are kept in Rust, which adds the budget term
-    !    of each package even before a period block gives movers
-    if (this%iexgmvr == 0) then
+    ! -- the movers are kept in Rust, which adds the budget term of each of
+    !    a model's own packages even before a period block gives movers
+    if (this%mvr_rs_allowed()) then
       this%rs = gwf_mvr_rs_new()
       call this%mvr_rs_set()
     end if
@@ -511,6 +523,51 @@ contains
 
   end subroutine mvr_fc
 
+  !> @brief Whether the movers are kept in Rust: those of a model's own
+  !! mover
+  !<
+  function mvr_rs_allowed(this) result(allowed)
+    class(GwfMvrType) :: this
+    logical(LGP) :: allowed
+    !
+    allowed = (this%iexgmvr == 0)
+  end function mvr_rs_allowed
+
+  !> @brief Take the rate of each mover in Rust from its provider
+  !! (update_provider of each mover)
+  !<
+  subroutine mvr_rs_provide(this)
+    class(GwfMvrType) :: this
+    !
+    call gwf_mvr_rs_provide(this%rs)
+  end subroutine mvr_rs_provide
+
+  !> @brief Add the rate of each mover in Rust to its receiver
+  !! (update_receiver of each mover)
+  !<
+  subroutine mvr_rs_receive(this)
+    class(GwfMvrType) :: this
+    !
+    call gwf_mvr_rs_receive(this%rs)
+  end subroutine mvr_rs_receive
+
+  !> @brief Copy the rates the movers in Rust found available and moved
+  !! into the movers
+  !<
+  subroutine mvr_rs_copy_moved(this)
+    class(GwfMvrType) :: this
+    integer(I4B) :: i
+    real(DP), dimension(:), allocatable :: qavailable, qpactual
+    !
+    if (.not. c_associated(this%rs)) return
+    allocate (qavailable(max(this%nmvr, 1)), qpactual(max(this%nmvr, 1)))
+    call gwf_mvr_rs_moved(this%rs, this%nmvr, qavailable, qpactual)
+    do i = 1, this%nmvr
+      this%mvr(i)%qavailable = qavailable(i)
+      this%mvr(i)%qpactual = qpactual(i)
+    end do
+  end subroutine mvr_rs_copy_moved
+
   !> @brief Extra convergence check for mover
   !<
   subroutine mvr_cc(this, innertot, kiter, iend, icnvgmod, cpak, ipak, dpak)
@@ -543,20 +600,9 @@ contains
   subroutine mvr_bd(this)
     ! -- dummy
     class(GwfMvrType) :: this
-    ! -- locals
-    integer(I4B) :: i
-    real(DP), dimension(:), allocatable :: qavailable, qpactual
-    ! -- formats
     !
     ! -- get the rates the movers in Rust found available and moved
-    if (c_associated(this%rs)) then
-      allocate (qavailable(max(this%nmvr, 1)), qpactual(max(this%nmvr, 1)))
-      call gwf_mvr_rs_moved(this%rs, this%nmvr, qavailable, qpactual)
-      do i = 1, this%nmvr
-        this%mvr(i)%qavailable = qavailable(i)
-        this%mvr(i)%qpactual = qpactual(i)
-      end do
-    end if
+    call this%mvr_rs_copy_moved()
     !
     ! -- set the feature maps; for performance reasons,
     !    this should only be called for the first time
@@ -658,7 +704,7 @@ contains
     integer(I4B), allocatable, dimension(:) :: ipaksrc, ipaktgt
     !
     ! -- Rust fills the budget of a model's own movers
-    if (c_associated(this%rs)) then
+    if (c_associated(this%rs) .and. this%iexgmvr == 0) then
       if (gwf_mvr_rs_bdsummary(this%rs, this%budget%rs, delt) /= 0) then
         if (ibudfl /= 0) then
           call this%budget%budget_ot(kstp, kper, this%iout)

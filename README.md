@@ -557,13 +557,16 @@ the mover arrays of each package; and `gwf_mvr.rs` keeps a model's own
 movers (`GwfMvr`): each mover's type, value, provider, and receiver, given
 when a period block is read, with the mover arrays of each package read
 from the memory store by its memory path. Rust moves the water one mover
-at a time in order, since movers that share a provider draw on it in
-turn, as the GWF model's `MVR_FC` stage, and fills the mover budget with
-the rate each package provides and receives. The Fortran copies the
-rates found available and moved into its movers for the mover budget
-object and flow table. The exchange mover keeps its movers in the
-Fortran, which passes the elements of the arrays they point at to the
-same updates.
+at a time in order, since movers that share a provider draw on it in turn,
+as the GWF model's `MVR_FC` stage, and fills the mover budget with the
+rate each package provides and receives. The Fortran copies the rates
+found available and moved into its movers for the mover budget object and
+flow table. An exchange mover whose two models are on the process keeps
+its movers in a `GwfMvr` too (GwfExchangeMover.f90), which takes the rates
+from the providers in the exchange's cf stage and adds them to the
+receivers in its fc stage; its budget object takes their rates the same
+way. Otherwise the Fortran keeps them, passing the elements of the arrays
+they point at to the same updates.
 
 UZF: `uzf_cell_group.rs` holds the unsaturated-zone cells of a UZF
 package and solves each cell for a time step: infiltration rejected near
@@ -983,38 +986,40 @@ their residual norm, while the Fortran writes the PTC file; a distributed
 system keeps the Fortran preparation. For a serial solution of GWF, GWT,
 and GWE models, with or without exchanges, `driver.rs` walks each outer
 iteration: it resets the system and the movers of the GWF models' packages,
-runs the cf and fc stages of each GWF-GWF exchange with no mover (the fc
-stage with its ghost nodes, the cf stage only when neither model rewets
-cells), each model connection (GWF-GWF, GWT-GWT, and GWE-GWE) with no
-exchange mover (it zeroes the connection's system, runs the interface
-model's cf and fc stages on it, through the handle of a GWF interface model
-or the stage arguments of a GWT or GWE one, and adds the rows of the model
-that owns the connection to the solution,
-`model/connection/spatial_model_connection.rs`), each GWF model's cf and fc
-stages through the model's handle and the calculate-coefficients stage (the
-SRC and ESL loading, but on the highest saturated cell), the reset (when no
-boundary package has a mover), and the fill-coefficients stages of each GWT
-and GWE model (`tsp.rs`): FMI, the storage (MST or EST), MVT, ADV, the
-dispersion (DSP or CND, without XT3D), and SSM, with those of the SRC and
-ESL packages (without a mover), the CNC and CTP packages, and the advanced
-transport packages (LKT, SFT, MWT, UZT, LKE, SFE, MWE, and UZE) that add
-rows to the matrix, and runs the scaling, the under-relaxation, the
-dependent-variable change, the largest change and closure of the
-convergence check, the preparation of the system for the linear solve, the
-Newton under-relaxation of models whose packages add no equations of their
-own (NPF's, with the closure it may give), and the pseudo-transient
-continuation factor (the largest residual per unit volume of the active
-cells of a steady-state Newton model), handing the Fortran the stages it
-must run itself (the synchronization, the other exchanges, the interface
-model stages Rust does not run, the mover of an exchange, the advanced
-transport packages that solve their features explicitly, and other packages
-of the transport models, the stages of packages the handle does not run,
-the linear solver call and the PTC file line, the package convergence
-checks, and the tables); other solutions get every stage from it, as
-before. The Fortran otherwise rebuilds the system, computes the other
-residual norms (with the matrix and vector classes PETSc also implements),
-calls the models and exchanges, and writes the tables; the parallel
-solution's reductions stay in its overrides of the convergence routines.
+runs the cf and fc stages of each GWF-GWF exchange (the fc stage with its
+ghost nodes, the cf stage only when neither model rewets cells), each model
+connection (GWF-GWF, GWT-GWT, and GWE-GWE; it zeroes the connection's
+system, runs the interface model's cf and fc stages on it, through the
+handle of a GWF interface model or the stage arguments of a GWT or GWE one,
+and adds the rows of the model that owns the connection to the solution,
+`model/connection/spatial_model_connection.rs`), and the movers of these
+exchanges (the water movers, kept in Rust like a model's own when both
+models are on the process, and the transport movers: the providers in the
+exchange's cf stage and the receivers in its fc stage), each GWF model's cf
+and fc stages through the model's handle and the calculate-coefficients
+stage (the SRC and ESL loading, but on the highest saturated cell), the
+reset (when no boundary package has a mover), and the fill-coefficients
+stages of each GWT and GWE model (`tsp.rs`): FMI, the storage (MST or EST),
+MVT, ADV, the dispersion (DSP or CND, without XT3D), and SSM, with those of
+the SRC and ESL packages (without a mover), the CNC and CTP packages, and
+the advanced transport packages (LKT, SFT, MWT, UZT, LKE, SFE, MWE, and
+UZE) that add rows to the matrix, and runs the scaling, the
+under-relaxation, the dependent-variable change, the largest change and
+closure of the convergence check, the preparation of the system for the
+linear solve, the Newton under-relaxation of models whose packages add no
+equations of their own (NPF's, with the closure it may give), and the
+pseudo-transient continuation factor (the largest residual per unit volume
+of the active cells of a steady-state Newton model), handing the Fortran
+the stages it must run itself (the synchronization, the other exchanges,
+the interface model stages Rust does not run, the advanced transport
+packages that solve their features explicitly, and other packages of the
+transport models, the stages of packages the handle does not run, the
+linear solver call and the PTC file line, the package convergence checks,
+and the tables); other solutions get every stage from it, as before. The
+Fortran otherwise rebuilds the system, computes the other residual norms
+(with the matrix and vector classes PETSc also implements), calls the
+models and exchanges, and writes the tables; the parallel solution's
+reductions stay in its overrides of the convergence routines.
 
 Timing: `rust/src/timing/tdis.rs` advances the period and step counters,
 sets the length of each time step (the geometric series of a period, with
