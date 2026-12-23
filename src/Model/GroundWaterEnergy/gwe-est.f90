@@ -14,6 +14,7 @@ module GweEstModule
 
   use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
   use KindModule, only: DP, I4B
+  use BudgetModule, only: BudgetTermArgsType, budget_term_args
   use ConstantsModule, only: DONE, IZERO, DZERO, DTWO, DHALF, LENBUDTXT, DEP3
   use SimVariablesModule, only: errmsg, warnmsg
   use SimModule, only: store_error, count_errors, &
@@ -80,6 +81,7 @@ module GweEstModule
     procedure :: est_fc
     procedure :: est_cq
     procedure :: est_bd
+    procedure :: est_bd_terms
     procedure :: est_ot_flow
     procedure :: est_da
     procedure :: allocate_scalars
@@ -318,6 +320,29 @@ contains
       end if
     end if
   end subroutine est_bd
+
+  !> @brief The budget terms of the package that est_bd adds, for Rust
+  !<
+  function est_bd_terms(this) result(terms)
+    class(GweEstType), target :: this !< GweEstType object
+    type(BudgetTermArgsType), dimension(:), allocatable :: terms
+    !
+    allocate (terms(0))
+    terms = [terms, budget_term_args(budtxt(1), this%packName, &
+                                     size(this%ratesto), c_loc(this%ratesto))]
+    if (this%idcy == DECAY_ZERO_ORDER) then
+      if (this%idcysrc == DECAY_WATER .or. this%idcysrc == DECAY_BOTH) then
+        terms = [terms, budget_term_args(budtxt(2), this%packName, &
+                                         size(this%ratedcyw), &
+                                         c_loc(this%ratedcyw))]
+      end if
+      if (this%idcysrc == DECAY_SOLID .or. this%idcysrc == DECAY_BOTH) then
+        terms = [terms, budget_term_args(budtxt(3), this%packName, &
+                                         size(this%ratedcys), &
+                                         c_loc(this%ratedcys))]
+      end if
+    end if
+  end function est_bd_terms
 
   !> @brief Output flow terms for package
   !!

@@ -941,6 +941,23 @@ feature value, or the value of the provider's cell), adds the moved mass or
 energy to the receiving feature, and computes the mover rates for the
 budget. The Fortran finds the provider and receiver models and packages.
 
+Time-step stages: the flow, budget, and output stages of a GWT or GWE model
+(`tsp_cq`, `tsp_bd`, and `tsp_ot` in `tsp.f90`, which the two models share)
+get their order from Rust (`tsp_rs_cq_next`, `tsp_rs_bd_next`, and
+`tsp_rs_ot_next` in `transport_model/tsp/ffi.rs`), with the fc stage
+arguments built with no matrix and the budget terms the packages give
+(`BudgetTermArgsType`: each term's rates and texts). Rust zeroes the flows,
+runs ADV, the dispersion without XT3D, the storage (MST or EST), SSM, and
+the FMI flow correction, each boundary package's cf stage as in the fill-
+coefficients stage, the flows of the SRC and ESL packages (from their
+terms) and of the CNC and CTP packages (from the flows of each constant
+cell's connections), and adds the flows of each row to its diagonal; it
+resets the budget and adds the storage, SSM, FMI, SRC, ESL, CNC, and CTP
+terms; and it adds the time step's volumes to the budget. The Fortran runs
+the XT3D dispersion flows, the IST and advanced transport packages' flows
+and terms, the MVT terms, any term whose name does not match the budget's,
+which it reports, and the output control, files, and tables.
+
 ## IMS
 
 `rust/src/solution/linear_methods/ims_linear_base.rs` holds the conjugate

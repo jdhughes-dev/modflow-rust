@@ -7,7 +7,8 @@ module GwtSrcModule
   use SimModule, only: count_errors, store_error, store_error_filename
   use TspFmiModule, only: TspFmiType
   use BndModule, only: BndArgsType, BndFcArgsType, BndCfArgsType, &
-                       BND_CF_SRC, BND_CF_FORTRAN
+                       BND_CF_SRC, BND_CF_FORTRAN, BndFlowArgsType, &
+                       BND_FLOW_SIMRATE
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
@@ -47,6 +48,7 @@ module GwtSrcModule
     procedure :: bnd_fc => src_fc
     procedure :: bnd_fc_args => src_fc_args
     procedure :: bnd_cf_args => src_cf_args
+    procedure :: bnd_flow_args => src_flow_args
     procedure :: bnd_da => src_da
     procedure :: define_listlabel
     procedure :: set_nodesontop
@@ -297,6 +299,17 @@ contains
       a%rate = c_loc(this%smassrate)
     end if
   end function src_cf_args
+
+  !> @brief Arguments of the flow and budget stages for Rust: the flows
+  !! of the boundary terms, as bnd_cq and bnd_bd, without a mover
+  !<
+  function src_flow_args(this) result(a)
+    class(GwtSrcType), target :: this
+    type(BndFlowArgsType) :: a
+    !
+    a = this%BndType%bnd_flow_args()
+    if (this%imover == 0) a%kind = BND_FLOW_SIMRATE
+  end function src_flow_args
 
   !> @brief Arguments of the fc stage for Rust: without a mover, the
   !! terms are copied into the solution, as src_fc does

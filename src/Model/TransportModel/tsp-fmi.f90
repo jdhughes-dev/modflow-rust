@@ -2,6 +2,7 @@ module TspFmiModule
 
   use iso_c_binding, only: c_int, c_double, c_ptr, c_loc
   use KindModule, only: DP, I4B, LGP
+  use BudgetModule, only: BudgetTermArgsType, budget_term_args
   use ConstantsModule, only: DONE, DZERO, DHALF, DNODATA, LINELENGTH, &
                              LENBUDTXT, LENPACKAGENAME, LENVARNAME
   use SimModule, only: store_error, count_errors, store_error_filename
@@ -59,6 +60,7 @@ module TspFmiModule
     procedure :: fmi_fc
     procedure :: fmi_cq
     procedure :: fmi_bd
+    procedure :: fmi_bd_terms
     procedure :: fmi_ot_flow
     procedure :: fmi_da => gwtfmi_da
     procedure :: gwfsatold
@@ -336,6 +338,20 @@ contains
       call model_budget%addentry(rin, rout, delt, budtxt(2), isuppress_output)
     end if
   end subroutine fmi_bd
+
+  !> @brief The budget terms that fmi_bd adds, for Rust: the flow
+  !! correction, when applied
+  !<
+  function fmi_bd_terms(this) result(terms)
+    class(TspFmiType), target :: this
+    type(BudgetTermArgsType), dimension(:), allocatable :: terms
+    !
+    allocate (terms(0))
+    if (this%iflowerr /= 0) then
+      terms = [terms, budget_term_args(budtxt(2), n=size(this%flowcorrect), &
+                                       rate=c_loc(this%flowcorrect))]
+    end if
+  end function fmi_bd_terms
 
   !> @brief Save budget terms associated with FMI object
   !<

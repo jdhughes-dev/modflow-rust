@@ -12,7 +12,7 @@
 #![allow(clippy::missing_safety_doc)]
 #![allow(clippy::too_many_arguments)]
 
-use super::{Budget, rate_accumulator};
+use super::{Budget, LENBUDROWLABEL, LENBUDTXT, rate_accumulator};
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
 
@@ -28,6 +28,50 @@ unsafe fn put(s: &str, buf: *mut u8, cap: i32) -> i32 {
         unsafe { values_mut(buf, n).copy_from_slice(s.as_bytes()) };
     }
     n as i32
+}
+
+/// A budget term that Rust adds (BudgetTermArgsType): the `n` rates it
+/// accumulates, if any, its budget text, and its row label, when
+/// `labeled` is 1.
+#[repr(C)]
+pub struct BudgetTermArgs {
+    n: i32,
+    rate: *const f64,
+    labeled: i32,
+    text: [u8; LENBUDTXT],
+    rowlabel: [u8; LENBUDROWLABEL],
+}
+
+impl BudgetTermArgs {
+    /// The budget text.
+    pub fn text(&self) -> &str {
+        std::str::from_utf8(&self.text).unwrap_or("")
+    }
+
+    /// The row label, if the term has one.
+    pub fn rowlabel(&self) -> Option<&str> {
+        (self.labeled != 0).then(|| std::str::from_utf8(&self.rowlabel).unwrap_or(""))
+    }
+
+    /// Add the term with the rates in and out of its rates to the budget.
+    pub unsafe fn add_rates(&self, budget: &mut Budget) {
+        let (rin, rout) = rate_accumulator(unsafe { values(self.rate, size(self.n)) });
+        budget.add_entry(rin, rout, self.text(), self.rowlabel());
+    }
+}
+
+/// Add each term with the rates in and out of its rates to the budget
+/// (rate_accumulator, addentry); false, with none added, when their texts
+/// do not match the budget's, which the Fortran reports.
+pub unsafe fn add_rate_terms(budget: &mut Budget, terms: &[BudgetTermArgs]) -> bool {
+    let names: Vec<&str> = terms.iter().map(|t| t.text()).collect();
+    if !budget.names_match(&names) {
+        return false;
+    }
+    for t in terms {
+        unsafe { t.add_rates(budget) };
+    }
+    true
 }
 
 /// Sum of the inflows and of the outflows of `n` flows.

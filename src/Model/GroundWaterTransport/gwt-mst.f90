@@ -11,6 +11,7 @@ module GwtMstModule
 
   use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
   use KindModule, only: DP, I4B
+  use BudgetModule, only: BudgetTermArgsType, budget_term_args
   use ConstantsModule, only: DONE, DZERO, IZERO, DTWO, DHALF, LENBUDTXT, &
                              MAXCHARLEN, MNORMAL, LINELENGTH, DHNOFLO
   use SimVariablesModule, only: errmsg, warnmsg
@@ -86,6 +87,7 @@ module GwtMstModule
     procedure :: mst_fc
     procedure :: mst_cq
     procedure :: mst_bd
+    procedure :: mst_bd_terms
     procedure :: mst_ot_flow
     procedure :: mst_ot_dv
     procedure :: mst_da
@@ -345,6 +347,32 @@ contains
                                  isuppress_output, rowlabel=this%packName)
     end if
   end subroutine mst_bd
+
+  !> @brief The budget terms of the package that mst_bd adds, for Rust
+  !<
+  function mst_bd_terms(this) result(terms)
+    class(GwtMstType), target :: this !< GwtMstType object
+    type(BudgetTermArgsType), dimension(:), allocatable :: terms
+    !
+    allocate (terms(0))
+    terms = [terms, budget_term_args(budtxt(1), this%packName, &
+                                     size(this%ratesto), c_loc(this%ratesto))]
+    if (this%idcy /= DECAY_OFF) then
+      terms = [terms, budget_term_args(budtxt(2), this%packName, &
+                                       size(this%ratedcy), &
+                                       c_loc(this%ratedcy))]
+    end if
+    if (this%isrb /= SORPTION_OFF) then
+      terms = [terms, budget_term_args(budtxt(3), this%packName, &
+                                       size(this%ratesrb), &
+                                       c_loc(this%ratesrb))]
+    end if
+    if (this%isrb /= SORPTION_OFF .and. this%idcy /= DECAY_OFF) then
+      terms = [terms, budget_term_args(budtxt(4), this%packName, &
+                                       size(this%ratedcys), &
+                                       c_loc(this%ratedcys))]
+    end if
+  end function mst_bd_terms
 
   !> @brief Output flow terms for package
   !!

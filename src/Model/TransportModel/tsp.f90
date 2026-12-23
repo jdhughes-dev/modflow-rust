@@ -12,7 +12,8 @@ module TransportModelModule
                              LENMEMPATH, LENVARNAME
   use SimVariablesModule, only: errmsg
   use NumericalModelModule, only: NumericalModelType
-  use BndModule, only: BndType, GetBndFromList, BndFcArgsType, BndCfArgsType
+  use BndModule, only: BndType, GetBndFromList, BndFcArgsType, BndCfArgsType, &
+                       BndFlowArgsType
   use TspIcModule, only: TspIcType
   use TspFmiModule, only: TspFmiType, FmiArgsType
   use TspAdvModule, only: TspAdvType, AdvArgsType
@@ -21,7 +22,7 @@ module TransportModelModule
   use TspAptModule, only: TspAptType, AptFcArgsType
   use TspOcModule, only: TspOcType
   use TspObsModule, only: TspObsType
-  use BudgetModule, only: BudgetType
+  use BudgetModule, only: BudgetType, BudgetTermArgsType, budget_term_args
   use MatrixBaseModule
 
   implicit none
@@ -30,8 +31,10 @@ module TransportModelModule
 
   public :: TransportModelType
   public :: TspStageArgsType
+  public :: TspOutputFlagsType
   public :: TSP_FMI_FC, TSP_MVT_FC, TSP_STO_FC, TSP_ADV_FC, TSP_DSP_FC, &
             TSP_SSM_FC, TSP_BND_FC, TSP_BND_CF, TSP_STO_MST, TSP_STO_EST
+  public :: TSP_DSP_CQ, TSP_STO_CQ, TSP_STO_BD, TSP_STO_SAVE, TSP_STO_DV
 
   ! -- the fill-coefficients stages of a transport model (gwt_fc, gwe_fc),
   !    shared with rust/src/model/transport_model/tsp.rs; the storage
@@ -46,6 +49,45 @@ module TransportModelModule
   ! -- the calculate-coefficients stage of a boundary package (bnd_cf)
   integer(I4B), parameter :: TSP_BND_CF = 8
   ! -- the storage package of TspStageArgsType
+  ! -- the flow (cq), budget (bd), and output (ot) stages of a time step,
+  !    shared with Rust (transport_model/tsp.rs)
+  integer(I4B), parameter :: TSP_FLOWJA_ZERO = 11
+  integer(I4B), parameter :: TSP_ADV_CQ = 12
+  integer(I4B), parameter :: TSP_DSP_CQ = 13
+  integer(I4B), parameter :: TSP_STO_CQ = 14
+  integer(I4B), parameter :: TSP_SSM_CQ = 15
+  integer(I4B), parameter :: TSP_FMI_CQ = 16
+  integer(I4B), parameter :: TSP_BND_CQ = 17
+  integer(I4B), parameter :: TSP_FLOWJA_DIAGSUM = 18
+  integer(I4B), parameter :: TSP_BUDGET_RESET = 21
+  integer(I4B), parameter :: TSP_STO_BD = 22
+  integer(I4B), parameter :: TSP_SSM_BD = 23
+  integer(I4B), parameter :: TSP_FMI_BD = 24
+  integer(I4B), parameter :: TSP_MVT_BD = 25
+  integer(I4B), parameter :: TSP_BND_BD = 26
+  integer(I4B), parameter :: TSP_OBS_OT = 31
+  integer(I4B), parameter :: TSP_BND_OBS_OT = 32
+  integer(I4B), parameter :: TSP_STO_SAVE = 33
+  integer(I4B), parameter :: TSP_FLOWJA_SAVE = 34
+  integer(I4B), parameter :: TSP_FMI_SAVE = 35
+  integer(I4B), parameter :: TSP_SSM_SAVE = 36
+  integer(I4B), parameter :: TSP_BND_SAVE_MODEL = 37
+  integer(I4B), parameter :: TSP_BND_SAVE_PACKAGE = 38
+  integer(I4B), parameter :: TSP_MVT_SAVE = 39
+  integer(I4B), parameter :: TSP_SSM_PRINT = 40
+  integer(I4B), parameter :: TSP_BND_PRINT_MODEL = 41
+  integer(I4B), parameter :: TSP_BND_PRINT_PACKAGE = 42
+  integer(I4B), parameter :: TSP_MVT_PRINT = 43
+  integer(I4B), parameter :: TSP_STO_DV = 44
+  integer(I4B), parameter :: TSP_BND_DV = 45
+  integer(I4B), parameter :: TSP_OC_OT = 46
+  integer(I4B), parameter :: TSP_BND_BDSUMMARY = 47
+  integer(I4B), parameter :: TSP_MVT_BDSUMMARY = 48
+  integer(I4B), parameter :: TSP_BUDGET_FINALIZE = 49
+  integer(I4B), parameter :: TSP_BUDGET_PRINT = 50
+  integer(I4B), parameter :: TSP_BUDGET_CSV = 51
+  integer(I4B), parameter :: TSP_TIMES_PRINT = 52
+  integer(I4B), parameter :: TSP_NOT_CONVERGED = 53
   integer(I4B), parameter :: TSP_STO_MST = 1
   integer(I4B), parameter :: TSP_STO_EST = 2
 
@@ -100,6 +142,63 @@ module TransportModelModule
     type(c_ptr) :: zero
   end type TspStageArgsType
 
+  !> @brief The flow, budget, and output stage arguments of a transport
+  !! model run from Rust: the fc stage arguments (TspStageArgsType, with no
+  !! matrix), the model flows (nja), the FMI flow correction (null unless
+  !! applied), the EST rates (null for MST), and the budget terms of the
+  !! storage package, of FMI, of each SSM flow package (texts only), and of
+  !! each boundary package (texts only), with each boundary package's flow
+  !! arguments
+  type, bind(C) :: TspFlowArgsType
+    type(c_ptr) :: stage
+    integer(c_int) :: nja, infmi
+    type(c_ptr) :: flowja, flowcorrect
+    type(c_ptr) :: ratesto, ratedcyw, ratedcys
+    integer(c_int) :: nstoterm, nfmiterm
+    type(c_ptr) :: stoterm, fmiterm, ssmterm, bndterm, bnd
+  end type TspFlowArgsType
+
+  !> @brief The flags of the flow, budget, and output stages of a time step
+  type :: TspOutputFlagsType
+    integer(I4B) :: isuppress_output = 0
+    integer(I4B) :: idvsave = 0
+    integer(I4B) :: idvprint = 0
+    integer(I4B) :: icbcfl = 0
+    integer(I4B) :: icbcun = 0
+    integer(I4B) :: ibudfl = 0
+    integer(I4B) :: ipflag = 0
+  end type TspOutputFlagsType
+
+  interface
+    function tsp_rs_cq_next(f, next, code, ip) result(more) &
+      bind(C, name='tsp_rs_cq_next')
+      import :: c_int, TspFlowArgsType
+      type(TspFlowArgsType), intent(in) :: f
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function tsp_rs_cq_next
+    function tsp_rs_bd_next(f, budget, next, code, ip) result(more) &
+      bind(C, name='tsp_rs_bd_next')
+      import :: c_int, c_ptr, TspFlowArgsType
+      type(TspFlowArgsType), intent(in) :: f
+      type(c_ptr), value :: budget
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function tsp_rs_bd_next
+    function tsp_rs_ot_next(f, budget, ibudfl, icnvg, ipflag, next, code, &
+                            ip) result(more) bind(C, name='tsp_rs_ot_next')
+      import :: c_int, c_ptr, TspFlowArgsType
+      type(TspFlowArgsType), intent(in) :: f
+      type(c_ptr), value :: budget
+      integer(c_int), value :: ibudfl, icnvg, ipflag
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function tsp_rs_ot_next
+  end interface
+
   type, extends(NumericalModelType) :: TransportModelType
 
     ! Generalized transport package types common to either GWT or GWE
@@ -134,6 +233,12 @@ module TransportModelModule
     type(BndCfArgsType), dimension(:), allocatable :: rsbndcf !< boundary package cf arguments of a solution run from Rust
     type(TspZeroArgsType), dimension(:), allocatable :: rszero !< arrays the reset of a solution run from Rust zeroes
     type(AptFcArgsType), dimension(:), allocatable :: rsaptfc !< advanced transport package fc arguments of a solution run from Rust
+    type(TspFlowArgsType) :: rsflow !< flow, budget, and output stage arguments
+    type(BudgetTermArgsType), dimension(:), allocatable :: rsstoterm !< storage package budget terms
+    type(BudgetTermArgsType), dimension(:), allocatable :: rsfmiterm !< FMI budget terms
+    type(BudgetTermArgsType), dimension(:), allocatable :: rsssmterm !< SSM budget texts of each flow package
+    type(BudgetTermArgsType), dimension(:), allocatable :: rsbndterm !< budget texts of each boundary package
+    type(BndFlowArgsType), dimension(:), allocatable :: rsbndflow !< flow arguments of each boundary package
 
   contains
 
@@ -148,11 +253,11 @@ module TransportModelModule
     procedure, public :: tsp_ad
     procedure, public :: tsp_fc
     procedure, public :: tsp_cc
-    procedure, public :: tsp_cq
-    procedure, public :: tsp_bd
+    procedure, public :: model_cq => tsp_cq
+    procedure, public :: model_bd => tsp_bd
     procedure, public :: model_ot => tsp_ot
-    procedure, public :: tsp_ot_flow
-    procedure, public :: tsp_ot_dv
+    procedure, public :: tsp_rs_flow_args
+    procedure, public :: tsp_flow_stage
     procedure, public :: allocate_tsp_scalars
     procedure, public :: set_tsp_labels
     procedure, public :: ftype_check
@@ -160,9 +265,7 @@ module TransportModelModule
     procedure, public :: tsp_rs_stage_args
     procedure, public :: tsp_fc_stage
     ! -- private
-    procedure, private :: tsp_ot_obs
     procedure, private :: tsp_ot_flowja
-    procedure, private :: tsp_ot_bdsummary
     procedure, private :: create_tsp_packages
     procedure, private :: log_namfile_options
 
@@ -333,167 +436,259 @@ contains
 
   !> @brief Generalized transport model calculate flows
   !!
-  !! This subroutine extended by either GWT or GWE.  This routine calculates
-  !! intercell flows (flowja)
+  !! Construct the flowja array.  Flowja is calculated each time, even if
+  !! output is suppressed.  (flowja is positive into a cell.)  The diagonal
+  !! position of the flowja array will contain the flow residual after these
+  !! routines are called, so each package is responsible for adding its flow
+  !! to this diagonal position.  Each boundary package's cf routine runs
+  !! first to regenerate non-linear terms to be consistent with the final
+  !! solution.  The package routines run in the order Rust gives; Rust runs
+  !! the stages it can itself.
   !<
   subroutine tsp_cq(this, icnvg, isuppress_output)
     ! -- dummy
     class(TransportModelType) :: this
     integer(I4B), intent(in) :: icnvg
     integer(I4B), intent(in) :: isuppress_output
+    ! -- local
+    type(TspOutputFlagsType) :: o
+    integer(I4B) :: next, code, ip
+    !
+    call this%tsp_rs_flow_args()
+    o%isuppress_output = isuppress_output
+    next = 0
+    do while (tsp_rs_cq_next(this%rsflow, next, code, ip) /= 0)
+      call this%tsp_flow_stage(code, ip, o)
+    end do
   end subroutine tsp_cq
 
   !> @brief Generalized transport model budget
   !!
-  !! This subroutine extended by either GWT or GWE. This routine calculates
-  !! package contributions to model budget
+  !! Add the ins and outs of each package to the model budget, after
+  !! resetting it.  In a subsequent exchange call, exchange flows might
+  !! also be added.  The package routines run in the order Rust gives; Rust
+  !! runs the stages it can itself.
   !<
   subroutine tsp_bd(this, icnvg, isuppress_output)
     ! -- dummy
     class(TransportModelType) :: this
     integer(I4B), intent(in) :: icnvg
     integer(I4B), intent(in) :: isuppress_output
+    ! -- local
+    type(TspOutputFlagsType) :: o
+    integer(I4B) :: next, code, ip
+    !
+    ! -- Save the solution convergence flag
+    this%icnvg = icnvg
+    !
+    call this%tsp_rs_flow_args()
+    o%isuppress_output = isuppress_output
+    next = 0
+    do while (tsp_rs_bd_next(this%rsflow, this%budget%rs, next, code, ip) /= 0)
+      call this%tsp_flow_stage(code, ip, o)
+    end do
   end subroutine tsp_bd
 
   !> @brief Generalized transport model output routine
   !!
-  !! Generalized transport model output
+  !! Calculate and save observations, save and print flows, save and print
+  !! dependent variables, and print budget summaries.  The package routines
+  !! run in the order Rust gives; Rust runs the stages it can itself.
   !<
   subroutine tsp_ot(this)
     ! -- modules
-    use TdisModule, only: kstp, kper, tdis_ot, endofperiod
+    use TdisModule, only: endofperiod
     ! -- dummy
     class(TransportModelType) :: this
     ! -- local
-    integer(I4B) :: idvsave
-    integer(I4B) :: idvprint
-    integer(I4B) :: icbcfl
-    integer(I4B) :: icbcun
-    integer(I4B) :: ibudfl
-    integer(I4B) :: ipflag
+    type(TspOutputFlagsType) :: o
+    integer(I4B) :: next, code, ip
+    !
+    ! -- Set write and print flags
+    if (this%oc%oc_save(trim(this%depvartype))) o%idvsave = 1
+    if (this%oc%oc_print(trim(this%depvartype))) o%idvprint = 1
+    if (this%oc%oc_save('BUDGET')) o%icbcfl = 1
+    if (this%oc%oc_print('BUDGET')) o%ibudfl = 1
+    o%icbcun = this%oc%oc_save_unit('BUDGET')
+    !
+    ! -- Override ibudfl and idvprint flags for nonconvergence
+    !    and end of period
+    o%ibudfl = this%oc%set_print_flag('BUDGET', this%icnvg, endofperiod)
+    o%idvprint = this%oc%set_print_flag(trim(this%depvartype), &
+                                        this%icnvg, endofperiod)
+    !
+    call this%tsp_rs_flow_args()
+    next = 0
+    do while (tsp_rs_ot_next(this%rsflow, this%budget%rs, o%ibudfl, &
+                             this%icnvg, o%ipflag, next, code, ip) /= 0)
+      call this%tsp_flow_stage(code, ip, o)
+    end do
+  end subroutine tsp_ot
+
+  !> @brief The flow, budget, and output stage arguments of the model, in
+  !! rsflow, for the fc stage arguments in rsstage, which the GWT or GWE
+  !! model sets first with no matrix, and then its storage package terms
+  !<
+  subroutine tsp_rs_flow_args(this)
+    class(TransportModelType), target :: this
+    type(TspFlowArgsType), pointer :: f
+    class(BndType), pointer :: packobj
+    integer(I4B) :: ip, n
+    !
+    f => this%rsflow
+    f%stage = c_loc(this%rsstage)
+    f%nja = this%nja
+    f%infmi = this%infmi
+    f%flowja = c_loc(this%flowja)
+    f%flowcorrect = c_null_ptr
+    if (this%fmi%iflowerr /= 0) f%flowcorrect = c_loc(this%fmi%flowcorrect)
+    f%ratesto = c_null_ptr
+    f%ratedcyw = c_null_ptr
+    f%ratedcys = c_null_ptr
+    f%nstoterm = 0
+    f%stoterm = c_null_ptr
+    !
+    ! -- FMI budget terms
+    this%rsfmiterm = this%fmi%fmi_bd_terms()
+    f%nfmiterm = size(this%rsfmiterm)
+    f%fmiterm = c_null_ptr
+    if (f%nfmiterm > 0) f%fmiterm = c_loc(this%rsfmiterm)
+    !
+    ! -- SSM budget text of each flow package
+    n = this%rsstage%nflowpack
+    if (allocated(this%rsssmterm)) then
+      if (size(this%rsssmterm) /= n) deallocate (this%rsssmterm)
+    end if
+    if (.not. allocated(this%rsssmterm)) allocate (this%rsssmterm(n))
+    do ip = 1, n
+      this%rsssmterm(ip) = &
+        budget_term_args(this%fmi%gwfpackages(ip)%budtxt, &
+                         'SSM_'//adjustl(trim(this%fmi%flowpacknamearray(ip))))
+    end do
+    f%ssmterm = c_null_ptr
+    if (n > 0) f%ssmterm = c_loc(this%rsssmterm)
+    !
+    ! -- budget text and flow arguments of each boundary package
+    n = this%rsstage%nbnd
+    if (allocated(this%rsbndterm)) then
+      if (size(this%rsbndterm) /= n) deallocate (this%rsbndterm)
+    end if
+    if (.not. allocated(this%rsbndterm)) allocate (this%rsbndterm(n))
+    if (allocated(this%rsbndflow)) then
+      if (size(this%rsbndflow) /= n) deallocate (this%rsbndflow)
+    end if
+    if (.not. allocated(this%rsbndflow)) allocate (this%rsbndflow(n))
+    do ip = 1, n
+      packobj => GetBndFromList(this%bndlist, ip)
+      this%rsbndterm(ip) = budget_term_args(packobj%text, packobj%packName)
+      this%rsbndflow(ip) = packobj%bnd_flow_args()
+    end do
+    f%bndterm = c_null_ptr
+    f%bnd = c_null_ptr
+    if (n > 0) then
+      f%bndterm = c_loc(this%rsbndterm)
+      f%bnd = c_loc(this%rsbndflow)
+    end if
+  end subroutine tsp_rs_flow_args
+
+  !> @brief Run one flow, budget, or output stage of the model that Rust
+  !! hands back, for the package numbered ip when a boundary package's;
+  !! the GWT or GWE model runs its storage and dispersion stages
+  !<
+  subroutine tsp_flow_stage(this, code, ip, o)
+    ! -- modules
+    use TdisModule, only: kstp, kper, totim, delt, tdis_ot
+    use SparseModule, only: csr_diagsum
+    ! -- dummy
+    class(TransportModelType) :: this
+    integer(I4B), intent(in) :: code
+    integer(I4B), intent(in) :: ip
+    type(TspOutputFlagsType), intent(inout) :: o
+    ! -- local
+    class(BndType), pointer :: packobj
+    integer(I4B) :: i
     ! -- formats
     character(len=*), parameter :: fmtnocnvg = &
       "(1X,/9X,'****FAILED TO MEET SOLVER CONVERGENCE CRITERIA IN TIME STEP ', &
       &I0,' OF STRESS PERIOD ',I0,'****')"
     !
-    ! -- Set write and print flags
-    idvsave = 0
-    idvprint = 0
-    icbcfl = 0
-    ibudfl = 0
-    if (this%oc%oc_save(trim(this%depvartype))) idvsave = 1
-    if (this%oc%oc_print(trim(this%depvartype))) idvprint = 1
-    if (this%oc%oc_save('BUDGET')) icbcfl = 1
-    if (this%oc%oc_print('BUDGET')) ibudfl = 1
-    icbcun = this%oc%oc_save_unit('BUDGET')
-    !
-    ! -- Override ibudfl and idvprint flags for nonconvergence
-    !    and end of period
-    ibudfl = this%oc%set_print_flag('BUDGET', this%icnvg, endofperiod)
-    idvprint = this%oc%set_print_flag(trim(this%depvartype), &
-                                      this%icnvg, endofperiod)
-    !
-    ! -- Calculate and save observations
-    call this%tsp_ot_obs()
-    !
-    ! -- Save and print flows
-    call this%tsp_ot_flow(icbcfl, ibudfl, icbcun)
-    !
-    ! -- Save and print dependent variables
-    call this%tsp_ot_dv(idvsave, idvprint, ipflag)
-    !
-    ! -- Print budget summaries
-    call this%tsp_ot_bdsummary(ibudfl, ipflag)
-    !
-    ! -- Timing Output; if any dependent variables or budgets
-    !    are printed, then ipflag is set to 1.
-    if (ipflag == 1) call tdis_ot(this%iout)
-    !
-    ! -- Write non-convergence message
-    if (this%icnvg == 0) then
-      write (this%iout, fmtnocnvg) kstp, kper
-    end if
-  end subroutine tsp_ot
-
-  !> @brief Generalized transport model output routine
-  !!
-  !! Calculate and save observations
-  !<
-  subroutine tsp_ot_obs(this)
-    class(TransportModelType) :: this
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
-    ! -- Calculate and save observations
-    call this%obs%obs_bd()
-    call this%obs%obs_ot()
-    !
-    ! -- Calculate and save package obserations
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
+    if (ip > 0) packobj => GetBndFromList(this%bndlist, ip)
+    select case (code)
+    case (TSP_FLOWJA_ZERO)
+      do i = 1, this%nja
+        this%flowja(i) = DZERO
+      end do
+    case (TSP_ADV_CQ)
+      call this%adv%adv_cq(this%x, this%flowja)
+    case (TSP_SSM_CQ)
+      call this%ssm%ssm_cq(this%flowja)
+    case (TSP_FMI_CQ)
+      call this%fmi%fmi_cq(this%x, this%flowja)
+    case (TSP_BND_CF)
+      call packobj%bnd_cf()
+    case (TSP_BND_CQ)
+      call packobj%bnd_cq(this%x, this%flowja)
+    case (TSP_FLOWJA_DIAGSUM)
+      call csr_diagsum(this%dis%con%ia, this%flowja)
+    case (TSP_BUDGET_RESET)
+      call this%budget%reset()
+    case (TSP_SSM_BD)
+      call this%ssm%ssm_bd(o%isuppress_output, this%budget)
+    case (TSP_FMI_BD)
+      call this%fmi%fmi_bd(o%isuppress_output, this%budget)
+    case (TSP_MVT_BD)
+      call this%mvt%mvt_bd()
+    case (TSP_BND_BD)
+      call packobj%bnd_bd(this%budget)
+    case (TSP_OBS_OT)
+      call this%obs%obs_bd()
+      call this%obs%obs_ot()
+    case (TSP_BND_OBS_OT)
       call packobj%bnd_bd_obs()
       call packobj%bnd_ot_obs()
-    end do
-    !
-  end subroutine tsp_ot_obs
-
-  !> @brief Generalized transport model output routine
-  !!
-  !! Save and print flows
-  !<
-  subroutine tsp_ot_flow(this, icbcfl, ibudfl, icbcun)
-    ! -- dummy
-    class(TransportModelType) :: this
-    integer(I4B), intent(in) :: icbcfl
-    integer(I4B), intent(in) :: ibudfl
-    integer(I4B), intent(in) :: icbcun
-    ! -- local
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
-    !
-    ! -- Save TSP flows
-    call this%tsp_ot_flowja(this%nja, this%flowja, icbcfl, icbcun)
-    if (this%infmi > 0) call this%fmi%fmi_ot_flow(icbcfl, icbcun)
-    if (this%inssm > 0) then
-      call this%ssm%ssm_ot_flow(icbcfl=icbcfl, ibudfl=0, icbcun=icbcun)
-    end if
-    !
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_model_flows(icbcfl=icbcfl, ibudfl=0, icbcun=icbcun)
-    end do
-    !
-    ! -- Save advanced package flows
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_package_flows(icbcfl=icbcfl, ibudfl=0)
-    end do
-    if (this%inmvt > 0) then
-      call this%mvt%mvt_ot_saveflow(icbcfl, ibudfl)
-    end if
-    !
-    ! -- Print Model (GWT or GWE) flows
-    !    no need to print flowja
-    !    no need to print mst
-    !    no need to print fmi
-    if (this%inssm > 0) then
-      call this%ssm%ssm_ot_flow(icbcfl=icbcfl, ibudfl=ibudfl, icbcun=0)
-    end if
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_model_flows(icbcfl=icbcfl, ibudfl=ibudfl, icbcun=0)
-    end do
-    !
-    ! -- Print advanced package flows
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_package_flows(icbcfl=0, ibudfl=ibudfl)
-    end do
-    !
-    if (this%inmvt > 0) then
-      call this%mvt%mvt_ot_printflow(icbcfl, ibudfl)
-    end if
-    !
-  end subroutine tsp_ot_flow
+    case (TSP_FLOWJA_SAVE)
+      call this%tsp_ot_flowja(this%nja, this%flowja, o%icbcfl, o%icbcun)
+    case (TSP_FMI_SAVE)
+      call this%fmi%fmi_ot_flow(o%icbcfl, o%icbcun)
+    case (TSP_SSM_SAVE)
+      call this%ssm%ssm_ot_flow(icbcfl=o%icbcfl, ibudfl=0, icbcun=o%icbcun)
+    case (TSP_BND_SAVE_MODEL)
+      call packobj%bnd_ot_model_flows(icbcfl=o%icbcfl, ibudfl=0, &
+                                      icbcun=o%icbcun)
+    case (TSP_BND_SAVE_PACKAGE)
+      call packobj%bnd_ot_package_flows(icbcfl=o%icbcfl, ibudfl=0)
+    case (TSP_MVT_SAVE)
+      call this%mvt%mvt_ot_saveflow(o%icbcfl, o%ibudfl)
+    case (TSP_SSM_PRINT)
+      call this%ssm%ssm_ot_flow(icbcfl=o%icbcfl, ibudfl=o%ibudfl, icbcun=0)
+    case (TSP_BND_PRINT_MODEL)
+      call packobj%bnd_ot_model_flows(icbcfl=o%icbcfl, ibudfl=o%ibudfl, &
+                                      icbcun=0)
+    case (TSP_BND_PRINT_PACKAGE)
+      call packobj%bnd_ot_package_flows(icbcfl=0, ibudfl=o%ibudfl)
+    case (TSP_MVT_PRINT)
+      call this%mvt%mvt_ot_printflow(o%icbcfl, o%ibudfl)
+    case (TSP_BND_DV)
+      call packobj%bnd_ot_dv(o%idvsave, o%idvprint)
+    case (TSP_OC_OT)
+      call this%oc%oc_ot(o%ipflag, this%icnvg)
+    case (TSP_BND_BDSUMMARY)
+      call packobj%bnd_ot_bdsummary(kstp, kper, this%iout, o%ibudfl)
+    case (TSP_MVT_BDSUMMARY)
+      call this%mvt%mvt_ot_bdsummary(o%ibudfl)
+    case (TSP_BUDGET_FINALIZE)
+      call this%budget%finalize_step(delt)
+    case (TSP_BUDGET_PRINT)
+      o%ipflag = 1
+      call this%budget%budget_ot(kstp, kper, this%iout)
+    case (TSP_BUDGET_CSV)
+      call this%budget%writecsv(totim)
+    case (TSP_TIMES_PRINT)
+      call tdis_ot(this%iout)
+    case (TSP_NOT_CONVERGED)
+      write (this%iout, fmtnocnvg) kstp, kper
+    end select
+  end subroutine tsp_flow_stage
 
   !> @brief Generalized transport model output routine
   !!
@@ -525,62 +720,6 @@ contains
       call this%dis%record_connection_array(flowja, ibinun, this%iout)
     end if
   end subroutine tsp_ot_flowja
-
-  !> @brief Generalized transport model output routine
-  !!
-  !! Loop through attached packages saving and printing dependent variables
-  !<
-  subroutine tsp_ot_dv(this, idvsave, idvprint, ipflag)
-    class(TransportModelType) :: this
-    integer(I4B), intent(in) :: idvsave
-    integer(I4B), intent(in) :: idvprint
-    integer(I4B), intent(inout) :: ipflag
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
-    !
-    ! -- Print advanced package dependent variables
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_dv(idvsave, idvprint)
-    end do
-    !
-    ! -- Save head and print head
-    call this%oc%oc_ot(ipflag, this%icnvg)
-  end subroutine tsp_ot_dv
-
-  !> @brief Generalized transport model output budget summary
-  !!
-  !! Loop through attached packages and write budget summaries
-  !<
-  subroutine tsp_ot_bdsummary(this, ibudfl, ipflag)
-    use TdisModule, only: kstp, kper, totim, delt
-    class(TransportModelType) :: this
-    integer(I4B), intent(in) :: ibudfl
-    integer(I4B), intent(inout) :: ipflag
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
-    !
-    ! -- Package budget summary
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ot_bdsummary(kstp, kper, this%iout, ibudfl)
-    end do
-    !
-    ! -- Mover budget summary
-    if (this%inmvt > 0) then
-      call this%mvt%mvt_ot_bdsummary(ibudfl)
-    end if
-    !
-    ! -- Model budget summary
-    call this%budget%finalize_step(delt)
-    if (ibudfl /= 0) then
-      ipflag = 1
-      call this%budget%budget_ot(kstp, kper, this%iout)
-    end if
-    !
-    ! -- Write to budget csv
-    call this%budget%writecsv(totim)
-  end subroutine tsp_ot_bdsummary
 
   !> @brief Allocate scalar variables for transport model
   !!
@@ -870,7 +1009,9 @@ contains
   !> @brief The fc stage arguments of the transport model for a solution
   !! run from Rust, in rsstage: those of FMI, ADV, SSM, and the boundary
   !! packages, with no storage or dispersion package, which the GWT or
-  !! GWE model sets
+  !! GWE model sets.  With no matrix (for the flow, budget, and output
+  !! stages) there are no matrix values, mover terms, or boundary package
+  !! fc arguments.
   !<
   subroutine tsp_rs_stage_args(this, matrix_sln)
     class(TransportModelType), target :: this
@@ -881,10 +1022,15 @@ contains
     integer(I4B) :: ip
     !
     a => this%rsstage
-    amat => matrix_sln%get_values()
     a%nodes = this%dis%nodes
     a%nja = size(this%idxglo)
-    a%namat = size(amat)
+    a%namat = 0
+    a%amat = c_null_ptr
+    if (associated(matrix_sln)) then
+      amat => matrix_sln%get_values()
+      a%namat = size(amat)
+      a%amat = c_loc(amat)
+    end if
     a%iflowerr = this%fmi%iflowerr
     a%inmvt = this%inmvt
     a%insto = 0
@@ -896,7 +1042,6 @@ contains
     a%xold = c_loc(this%xold)
     a%rhs = c_loc(this%rhs)
     a%idxglo = c_loc(this%idxglo)
-    a%amat = c_loc(amat)
     a%isto = 0
     a%nsto = 0
     a%sto = c_null_ptr
@@ -921,7 +1066,7 @@ contains
     a%nmvt = 0
     a%mvtscale = DZERO
     a%mvt = c_null_ptr
-    if (this%inmvt > 0) then
+    if (this%inmvt > 0 .and. associated(matrix_sln)) then
       call this%mvt%mvt_fc_args(this%x, this%x, a%nmvt)
       a%mvtscale = this%mvt%eqnsclfac
       if (a%nmvt > 0) a%mvt = c_loc(this%mvt%rsterms)
@@ -937,8 +1082,9 @@ contains
     if (.not. allocated(this%rsaptfc)) allocate (this%rsaptfc(a%nbnd))
     do ip = 1, a%nbnd
       packobj => GetBndFromList(this%bndlist, ip)
-      this%rsbndfc(ip) = packobj%bnd_fc_args()
       this%rsaptfc(ip)%active = 0
+      if (.not. associated(matrix_sln)) cycle
+      this%rsbndfc(ip) = packobj%bnd_fc_args()
       select type (packobj)
       class is (TspAptType)
         if (packobj%imatrows /= 0) then

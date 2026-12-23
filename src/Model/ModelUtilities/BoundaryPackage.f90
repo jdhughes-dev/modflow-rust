@@ -37,7 +37,7 @@ module BndModule
 
   private
   public :: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, AddBndToList, &
-            GetBndFromList
+            GetBndFromList, BndFlowArgsType
   public :: save_print_model_flows
   private :: CastAsBndClass
 
@@ -135,6 +135,22 @@ module BndModule
                                      BND_CF_SFR = 10, BND_CF_UZF = 11, &
                                      BND_CF_SRC = 12, BND_CF_NONE = 13
 
+  !> @brief Arguments of a transport boundary package's flow and budget
+  !! stages run from Rust: its kind, the flow of each boundary, and for a
+  !! constant concentration or temperature the flows into and out of each
+  !! constant cell
+  type, bind(C) :: BndFlowArgsType
+    integer(c_int) :: kind !< BND_FLOW_ kind, 0 when the Fortran runs the stages
+    type(c_ptr) :: simvals, ratein, rateout
+  end type BndFlowArgsType
+
+  ! -- transport boundary package kinds whose flow and budget stages Rust
+  !    runs: the flows from the boundary terms (bnd_cq, bnd_bd) and the flows
+  !    of a constant concentration or temperature (cnc_cq, cnc_bd)
+  integer(I4B), parameter, public :: BND_FLOW_FORTRAN = 0, &
+                                     BND_FLOW_SIMRATE = 1, &
+                                     BND_FLOW_CONSTANT = 2
+
   type, extends(NumericalPackageType) :: BndType
     ! -- characters
     character(len=LENLISTLABEL), pointer :: listlabel => null() !< title of table written for RP
@@ -217,6 +233,7 @@ module BndModule
     procedure :: bnd_fc_rs
     procedure :: bnd_fc_args
     procedure :: bnd_cf_args
+    procedure :: bnd_flow_args
     procedure :: cf_args_rs
     procedure :: fc_args_rs
     procedure :: bnd_add_diagonal_rs
@@ -630,6 +647,24 @@ contains
     !
     a = this%cf_args_rs(BND_CF_FORTRAN)
   end function bnd_cf_args
+
+  !> @brief Arguments of the transport flow and budget stages for Rust
+  !!
+  !! A package whose cq and bd Rust can run overrides this; by default the
+  !! Fortran runs the stages.
+  !<
+  function bnd_flow_args(this) result(a)
+    class(BndType), target :: this !< BndType object
+    type(BndFlowArgsType) :: a
+    !
+    a%kind = BND_FLOW_FORTRAN
+    a%simvals = c_null_ptr
+    a%ratein = c_null_ptr
+    a%rateout = c_null_ptr
+    if (associated(this%simvals)) then
+      if (size(this%simvals) > 0) a%simvals = c_loc(this%simvals)
+    end if
+  end function bnd_flow_args
 
   !> @brief Arguments of a cf stage run from Rust, without the package's
   !! own arrays, which the package sets

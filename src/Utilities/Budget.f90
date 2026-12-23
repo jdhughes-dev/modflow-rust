@@ -27,6 +27,18 @@ module BudgetModule
   public :: budget_cr
   public :: rate_accumulator
   public :: value_to_string
+  public :: BudgetTermArgsType
+  public :: budget_term_args
+
+  !> @brief A budget term that Rust adds: the n rates it accumulates, if
+  !! any, its budget text, and its row label, when labeled is 1
+  type, bind(C) :: BudgetTermArgsType
+    integer(c_int) :: n
+    type(c_ptr) :: rate
+    integer(c_int) :: labeled
+    character(kind=c_char) :: text(LENBUDTXT)
+    character(kind=c_char) :: rowlabel(LENBUDROWLABEL)
+  end type BudgetTermArgsType
 
   interface
     subroutine budget_rs_rate_accumulator(n, flow, rin, rout) &
@@ -495,5 +507,37 @@ contains
       end if
     end do
   end subroutine write_lines
+
+  !> @brief The budget term with budget text text, row label rowlabel,
+  !! if present, and the n rates at rate, if present
+  !<
+  function budget_term_args(text, rowlabel, n, rate) result(t)
+    character(len=*), intent(in) :: text !< budget text
+    character(len=*), optional, intent(in) :: rowlabel !< row label
+    integer(I4B), optional, intent(in) :: n !< number of rates
+    type(c_ptr), optional, intent(in) :: rate !< rates
+    type(BudgetTermArgsType) :: t
+    character(len=LENBUDTXT) :: ctext
+    character(len=LENBUDROWLABEL) :: clabel
+    integer(I4B) :: j
+    !
+    t%n = 0
+    t%rate = c_null_ptr
+    if (present(n)) t%n = n
+    if (present(rate)) t%rate = rate
+    t%labeled = 0
+    clabel = ''
+    if (present(rowlabel)) then
+      t%labeled = 1
+      clabel = rowlabel
+    end if
+    ctext = text
+    do j = 1, LENBUDTXT
+      t%text(j) = ctext(j:j)
+    end do
+    do j = 1, LENBUDROWLABEL
+      t%rowlabel(j) = clabel(j:j)
+    end do
+  end function budget_term_args
 
 end module BudgetModule

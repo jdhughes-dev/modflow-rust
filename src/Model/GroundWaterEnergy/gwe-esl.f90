@@ -5,7 +5,8 @@ module GweEslModule
   use ConstantsModule, only: DZERO, DEM1, DONE, LENFTYPE
   use SimVariablesModule, only: warnmsg
   use SimModule, only: store_warning
-  use BndModule, only: BndArgsType, BndFcArgsType, BndCfArgsType, BND_CF_SRC
+  use BndModule, only: BndArgsType, BndFcArgsType, BndCfArgsType, BND_CF_SRC, &
+                       BndFlowArgsType, BND_FLOW_SIMRATE
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use GweInputDataModule, only: GweInputDataType
@@ -42,6 +43,7 @@ module GweEslModule
     procedure :: bnd_fc => esl_fc
     procedure :: bnd_fc_args => esl_fc_args
     procedure :: bnd_cf_args => esl_cf_args
+    procedure :: bnd_flow_args => esl_flow_args
     procedure :: bnd_da => esl_da
     procedure :: define_listlabel
     procedure :: bound_value => esl_bound_value
@@ -215,6 +217,17 @@ contains
     a = this%cf_args_rs(BND_CF_SRC)
     a%rate = c_loc(this%senerrate)
   end function esl_cf_args
+
+  !> @brief Arguments of the flow and budget stages for Rust: the flows
+  !! of the boundary terms, as bnd_cq and bnd_bd, without a mover
+  !<
+  function esl_flow_args(this) result(a)
+    class(GweEslType), target :: this
+    type(BndFlowArgsType) :: a
+    !
+    a = this%BndType%bnd_flow_args()
+    if (this%imover == 0) a%kind = BND_FLOW_SIMRATE
+  end function esl_flow_args
 
   !> @brief Arguments of the fc stage for Rust: without a mover, the
   !! terms are copied into the solution, as esl_fc does

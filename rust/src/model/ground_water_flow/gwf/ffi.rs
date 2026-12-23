@@ -116,16 +116,16 @@ const CF_NONE: i32 = 13;
 /// or ESL loading rates.
 #[repr(C)]
 pub struct BndCfArgs {
-    kind: i32,
-    args: BoundaryArgs,
+    pub(crate) kind: i32,
+    pub(crate) args: BoundaryArgs,
     cond: *const f64,
     head: *const f64,
     rbot: *const f64,
     iauxddrncol: i32,
     icubic_scaling: i32,
     wel: *const WellArgs,
-    hcof: *mut f64,
-    rhs: *mut f64,
+    pub(crate) hcof: *mut f64,
+    pub(crate) rhs: *mut f64,
     grid: GridArgs,
     nodesontop: *const i32,
     recharge: *const f64,

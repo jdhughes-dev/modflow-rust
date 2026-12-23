@@ -1,6 +1,6 @@
 module GweCtpModule
   !
-  use iso_c_binding, only: c_int, c_double
+  use iso_c_binding, only: c_int, c_double, c_loc, c_null_ptr
   use KindModule, only: DP, I4B
   use ConstantsModule, only: DZERO, DONE, NAMEDBOUNDFLAG, LENFTYPE, &
                              LENPACKAGENAME, LENVARNAME
@@ -8,7 +8,7 @@ module GweCtpModule
   use SimModule, only: count_errors, store_error, store_error_filename
   use ObsModule, only: DefaultObsIdProcessor
   use BndModule, only: BndType, BndArgsType, BndFcArgsType, BndCfArgsType, &
-                       BND_CF_NONE
+                       BND_CF_NONE, BndFlowArgsType, BND_FLOW_CONSTANT
   use BndExtModule, only: BndExtType
   use ObserveModule, only: ObserveType
   use TimeSeriesLinkModule, only: TimeSeriesLinkType, &
@@ -54,6 +54,7 @@ module GweCtpModule
     procedure :: bnd_fc => ctp_fc
     procedure :: bnd_fc_args => ctp_fc_args
     procedure :: bnd_cf_args => ctp_cf_args
+    procedure :: bnd_flow_args => ctp_flow_args
     procedure :: bnd_cq => ctp_cq
     procedure :: bnd_bd => ctp_bd
     procedure :: bnd_da => ctp_da
@@ -254,6 +255,23 @@ contains
     !
     a = this%cf_args_rs(BND_CF_NONE)
   end function ctp_cf_args
+
+  !> @brief Arguments of the flow and budget stages for Rust: the flows
+  !! into and out of each constant cell, as ctp_cq and ctp_bd
+  !<
+  function ctp_flow_args(this) result(a)
+    class(GweCtpType), target :: this
+    type(BndFlowArgsType) :: a
+    !
+    a = this%BndType%bnd_flow_args()
+    a%kind = BND_FLOW_CONSTANT
+    a%ratein = c_null_ptr
+    a%rateout = c_null_ptr
+    if (size(this%ratectpin) > 0) then
+      a%ratein = c_loc(this%ratectpin)
+      a%rateout = c_loc(this%ratectpout)
+    end if
+  end function ctp_flow_args
 
   !> @brief Override bnd_fc and do nothing
   !!

@@ -53,9 +53,8 @@ module GweModule
     procedure :: model_cf => gwe_cf
     procedure :: model_fc => gwe_fc
     procedure :: model_cc => gwe_cc
-    procedure :: model_cq => gwe_cq
-    procedure :: model_bd => gwe_bd
-    procedure :: tsp_ot_flow => gwe_ot_flow
+    procedure :: tsp_rs_flow_args => gwe_rs_flow_args
+    procedure :: tsp_flow_stage => gwe_flow_stage
     procedure :: model_da => gwe_da
     procedure :: model_bdentry => gwe_bdentry
     procedure :: allocate_scalars
@@ -536,101 +535,50 @@ contains
     if (this%inmvt > 0) call this%mvt%mvt_cc(kiter, iend, icnvgmod, cpak, dpak)
   end subroutine gwe_cc
 
-  !> @brief GWE Model calculate flow
-  !!
-  !! This subroutine calls the attached packages' intercell flows (flow ja)
+  !> @brief The flow, budget, and output stage arguments of the model: those
+  !! of the transport model, with EST's rates and budget terms
   !<
-  subroutine gwe_cq(this, icnvg, isuppress_output)
-    ! -- modules
-    use SparseModule, only: csr_diagsum
-    ! -- dummy
-    class(GweModelType) :: this
-    integer(I4B), intent(in) :: icnvg
-    integer(I4B), intent(in) :: isuppress_output
-    ! -- local
-    integer(I4B) :: i
-    integer(I4B) :: ip
-    class(BndType), pointer :: packobj
+  subroutine gwe_rs_flow_args(this)
+    class(GweModelType), target :: this
+    class(MatrixBaseType), pointer :: nomatrix
+    type(c_ptr) :: sargs
     !
-    ! -- Construct the flowja array.  Flowja is calculated each time, even if
-    !    output is suppressed.  (flowja is positive into a cell.)  The diagonal
-    !    position of the flowja array will contain the flow residual after
-    !    these routines are called, so each package is responsible for adding
-    !    its flow to this diagonal position.
-    do i = 1, this%nja
-      this%flowja(i) = DZERO
-    end do
-    if (this%inadv > 0) call this%adv%adv_cq(this%x, this%flowja)
-    if (this%incnd > 0) call this%cnd%cnd_cq(this%x, this%flowja)
-    if (this%inest > 0) call this%est%est_cq(this%dis%nodes, this%x, this%xold, &
-                                             this%flowja)
-    if (this%inssm > 0) call this%ssm%ssm_cq(this%flowja)
-    if (this%infmi > 0) call this%fmi%fmi_cq(this%x, this%flowja)
-    !
-    ! -- Go through packages and call cq routines.  cf() routines are called
-    !    first to regenerate non-linear terms to be consistent with the final
-    !    conc solution.
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_cf()
-      call packobj%bnd_cq(this%x, this%flowja)
-    end do
-    !
-    ! -- Finalize calculation of flowja by adding face flows to the diagonal.
-    !    This results in the flow residual being stored in the diagonal
-    !    position for each cell.
-    call csr_diagsum(this%dis%con%ia, this%flowja)
-  end subroutine gwe_cq
+    nullify (nomatrix)
+    call this%gwe_rs_solve_args(nomatrix, sargs)
+    call this%TransportModelType%tsp_rs_flow_args()
+    if (this%inest > 0) then
+      this%rsflow%ratesto = c_loc(this%est%ratesto)
+      this%rsflow%ratedcyw = c_loc(this%est%ratedcyw)
+      this%rsflow%ratedcys = c_loc(this%est%ratedcys)
+      this%rsstoterm = this%est%est_bd_terms()
+      this%rsflow%nstoterm = size(this%rsstoterm)
+      this%rsflow%stoterm = c_loc(this%rsstoterm)
+    end if
+  end subroutine gwe_rs_flow_args
 
-  !> @brief GWE Model Budget
-  !!
-  !! This subroutine:
-  !!   - calculates intercell flows (flowja)
-  !!   - calculates package contributions to the model budget
+  !> @brief Run one flow, budget, or output stage of the model that Rust
+  !! hands back: EST and CND here, the others as the transport model runs
+  !! them
   !<
-  subroutine gwe_bd(this, icnvg, isuppress_output)
-    ! -- dummy
+  subroutine gwe_flow_stage(this, code, ip, o)
     class(GweModelType) :: this
-    integer(I4B), intent(in) :: icnvg
-    integer(I4B), intent(in) :: isuppress_output
-    ! -- local
-    integer(I4B) :: ip
-    class(BndType), pointer :: packobj
+    integer(I4B), intent(in) :: code
+    integer(I4B), intent(in) :: ip
+    type(TspOutputFlagsType), intent(inout) :: o
     !
-    ! -- Save the solution convergence flag
-    this%icnvg = icnvg
-    !
-    ! -- Budget routines (start by resetting).  Sole purpose of this section
-    !    is to add in and outs to model budget.  All ins and out for a model
-    !    should be added here to this%budget.  In a subsequent exchange call,
-    !    exchange flows might also be added.
-    call this%budget%reset()
-    if (this%inest > 0) call this%est%est_bd(isuppress_output, this%budget)
-    if (this%inssm > 0) call this%ssm%ssm_bd(isuppress_output, this%budget)
-    if (this%infmi > 0) call this%fmi%fmi_bd(isuppress_output, this%budget)
-    if (this%inmvt > 0) call this%mvt%mvt_bd()
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_bd(this%budget)
-    end do
-  end subroutine gwe_bd
-
-  !> @brief GWE model output routine
-  !!
-  !! Save and print flows
-  !<
-  subroutine gwe_ot_flow(this, icbcfl, ibudfl, icbcun)
-    ! dummy
-    class(GweModelType) :: this
-    integer(I4B), intent(in) :: icbcfl
-    integer(I4B), intent(in) :: ibudfl
-    integer(I4B), intent(in) :: icbcun
-    ! local
-
-    if (this%inest > 0) call this%est%est_ot_flow(icbcfl, icbcun)
-    call this%TransportModelType%tsp_ot_flow(icbcfl, ibudfl, icbcun)
-
-  end subroutine gwe_ot_flow
+    select case (code)
+    case (TSP_DSP_CQ)
+      call this%cnd%cnd_cq(this%x, this%flowja)
+    case (TSP_STO_CQ)
+      call this%est%est_cq(this%dis%nodes, this%x, this%xold, this%flowja)
+    case (TSP_STO_BD)
+      call this%est%est_bd(o%isuppress_output, this%budget)
+    case (TSP_STO_SAVE)
+      call this%est%est_ot_flow(o%icbcfl, o%icbcun)
+    case default
+      call this%TransportModelType%tsp_flow_stage(code, ip, o)
+    end select
+  end subroutine gwe_flow_stage
 
   !> @brief Deallocate
   !!

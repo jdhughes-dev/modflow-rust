@@ -55,10 +55,8 @@ module GwtModule
     procedure :: model_cf => gwt_cf
     procedure :: model_fc => gwt_fc
     procedure :: model_cc => gwt_cc
-    procedure :: model_cq => gwt_cq
-    procedure :: model_bd => gwt_bd
-    procedure :: tsp_ot_flow => gwt_ot_flow
-    procedure :: tsp_ot_dv => gwt_ot_dv
+    procedure :: tsp_rs_flow_args => gwt_rs_flow_args
+    procedure :: tsp_flow_stage => gwt_flow_stage
     procedure :: model_da => gwt_da
     procedure :: model_bdentry => gwt_bdentry
     procedure :: allocate_scalars
@@ -555,121 +553,49 @@ contains
     if (this%inmvt > 0) call this%mvt%mvt_cc(kiter, iend, icnvgmod, cpak, dpak)
   end subroutine gwt_cc
 
-  !> @brief GWT Model calculate flow
-  !!
-  !! Call the intercell flows (flow ja) subroutine
+  !> @brief The flow, budget, and output stage arguments of the model: those
+  !! of the transport model, with MST's budget terms
   !<
-  subroutine gwt_cq(this, icnvg, isuppress_output)
-    ! -- modules
-    use SparseModule, only: csr_diagsum
-    ! -- dummy
-    class(GwtModelType) :: this
-    integer(I4B), intent(in) :: icnvg
-    integer(I4B), intent(in) :: isuppress_output
-    ! -- local
-    integer(I4B) :: i
-    integer(I4B) :: ip
-    class(BndType), pointer :: packobj
+  subroutine gwt_rs_flow_args(this)
+    class(GwtModelType), target :: this
+    class(MatrixBaseType), pointer :: nomatrix
+    type(c_ptr) :: sargs
     !
-    ! -- Construct the flowja array.  Flowja is calculated each time, even if
-    !    output is suppressed.  (flowja is positive into a cell.)  The diagonal
-    !    position of the flowja array will contain the flow residual after
-    !    these routines are called, so each package is responsible for adding
-    !    its flow to this diagonal position.
-    do i = 1, this%nja
-      this%flowja(i) = DZERO
-    end do
-    if (this%inadv > 0) call this%adv%adv_cq(this%x, this%flowja)
-    if (this%indsp > 0) call this%dsp%dsp_cq(this%x, this%flowja)
-    if (this%inmst > 0) call this%mst%mst_cq(this%dis%nodes, this%x, this%xold, &
-                                             this%flowja)
-    if (this%inssm > 0) call this%ssm%ssm_cq(this%flowja)
-    if (this%infmi > 0) call this%fmi%fmi_cq(this%x, this%flowja)
-    !
-    ! -- Go through packages and call cq routines.  cf() routines are called
-    !    first to regenerate non-linear terms to be consistent with the final
-    !    conc solution.
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_cf()
-      call packobj%bnd_cq(this%x, this%flowja)
-    end do
-    !
-    ! -- Finalize calculation of flowja by adding face flows to the diagonal.
-    !    This results in the flow residual being stored in the diagonal
-    !    position for each cell.
-    call csr_diagsum(this%dis%con%ia, this%flowja)
-  end subroutine gwt_cq
+    nullify (nomatrix)
+    call this%gwt_rs_solve_args(nomatrix, sargs)
+    call this%TransportModelType%tsp_rs_flow_args()
+    if (this%inmst > 0) then
+      this%rsstoterm = this%mst%mst_bd_terms()
+      this%rsflow%nstoterm = size(this%rsstoterm)
+      this%rsflow%stoterm = c_loc(this%rsstoterm)
+    end if
+  end subroutine gwt_rs_flow_args
 
-  !> @brief GWT Model Budget
-  !!
-  !! This subroutine:
-  !!  (1) calculates intercell flows (flowja)
-  !!  (2) calculates package contributions to the model budget
+  !> @brief Run one flow, budget, or output stage of the model that Rust
+  !! hands back: MST and DSP here, the others as the transport model runs
+  !! them
   !<
-  subroutine gwt_bd(this, icnvg, isuppress_output)
-    use ConstantsModule, only: DZERO
-    ! -- dummy
+  subroutine gwt_flow_stage(this, code, ip, o)
     class(GwtModelType) :: this
-    integer(I4B), intent(in) :: icnvg
-    integer(I4B), intent(in) :: isuppress_output
-    ! -- local
-    integer(I4B) :: ip
-    class(BndType), pointer :: packobj
+    integer(I4B), intent(in) :: code
+    integer(I4B), intent(in) :: ip
+    type(TspOutputFlagsType), intent(inout) :: o
     !
-    ! -- Save the solution convergence flag
-    this%icnvg = icnvg
-    !
-    ! -- Budget routines (start by resetting).  Sole purpose of this section
-    !    is to add in and outs to model budget.  All ins and out for a model
-    !    should be added here to this%budget.  In a subsequent exchange call,
-    !    exchange flows might also be added.
-    call this%budget%reset()
-    if (this%inmst > 0) call this%mst%mst_bd(isuppress_output, this%budget)
-    if (this%inssm > 0) call this%ssm%ssm_bd(isuppress_output, this%budget)
-    if (this%infmi > 0) call this%fmi%fmi_bd(isuppress_output, this%budget)
-    if (this%inmvt > 0) call this%mvt%mvt_bd()
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_bd(this%budget)
-    end do
-  end subroutine gwt_bd
-
-  !> @brief GWT model output routine
-  !!
-  !! Save and print flows
-  !<
-  subroutine gwt_ot_flow(this, icbcfl, ibudfl, icbcun)
-    ! dummy
-    class(GwtModelType) :: this
-    integer(I4B), intent(in) :: icbcfl
-    integer(I4B), intent(in) :: ibudfl
-    integer(I4B), intent(in) :: icbcun
-    ! local
-
-    ! call GWT flow output routines
-    if (this%inmst > 0) call this%mst%mst_ot_flow(icbcfl, icbcun)
-
-    ! call general transport model flow output routines
-    call this%TransportModelType%tsp_ot_flow(icbcfl, ibudfl, icbcun)
-
-  end subroutine gwt_ot_flow
-
-  !> @brief GWT model dependent variable output
-  !<
-  subroutine gwt_ot_dv(this, idvsave, idvprint, ipflag)
-    class(GwtModelType) :: this
-    integer(I4B), intent(in) :: idvsave
-    integer(I4B), intent(in) :: idvprint
-    integer(I4B), intent(inout) :: ipflag
-
-    ! call GWT dependent variable output routines
-    if (this%inmst > 0) call this%mst%mst_ot_dv(idvsave)
-
-    ! call general transport model dependent variable output routines
-    call this%TransportModelType%tsp_ot_dv(idvsave, idvprint, ipflag)
-
-  end subroutine gwt_ot_dv
+    select case (code)
+    case (TSP_DSP_CQ)
+      call this%dsp%dsp_cq(this%x, this%flowja)
+    case (TSP_STO_CQ)
+      call this%mst%mst_cq(this%dis%nodes, this%x, this%xold, this%flowja)
+    case (TSP_STO_BD)
+      call this%mst%mst_bd(o%isuppress_output, this%budget)
+    case (TSP_STO_SAVE)
+      call this%mst%mst_ot_flow(o%icbcfl, o%icbcun)
+    case (TSP_STO_DV)
+      call this%mst%mst_ot_dv(o%idvsave)
+    case default
+      call this%TransportModelType%tsp_flow_stage(code, ip, o)
+    end select
+  end subroutine gwt_flow_stage
 
   !> @brief Deallocate
   !!
