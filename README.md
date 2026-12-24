@@ -947,14 +947,15 @@ get their order from Rust (`tsp_rs_cq_next`, `tsp_rs_bd_next`, and
 `tsp_rs_ot_next` in `transport_model/tsp/ffi.rs`), with the fc stage
 arguments built with no matrix and the budget terms the packages give
 (`BudgetTermArgsType`: each term's rates and texts). Rust zeroes the flows,
-runs ADV, the dispersion without XT3D, the storage (MST or EST), SSM, and
+runs ADV, the dispersion (with XT3D as in the fill-coefficients stage), the
+storage (MST or EST), SSM, and
 the FMI flow correction, each boundary package's cf stage as in the fill-
 coefficients stage, the flows of the SRC and ESL packages (from their
 terms) and of the CNC and CTP packages (from the flows of each constant
 cell's connections), and adds the flows of each row to its diagonal; it
 resets the budget and adds the storage, SSM, FMI, SRC, ESL, CNC, and CTP
 terms; and it adds the time step's volumes to the budget. The Fortran runs
-the XT3D dispersion flows, the IST and advanced transport packages' flows
+the IST and advanced transport packages' flows
 and terms, the MVT terms, any term whose name does not match the budget's,
 which it reports, and the output control, files, and tables.
 
@@ -1017,7 +1018,8 @@ and fc stages through the model's handle and the calculate-coefficients
 stage (the SRC and ESL loading, but on the highest saturated cell), the
 reset (when no boundary package has a mover), and the fill-coefficients
 stages of each GWT and GWE model (`tsp.rs`): FMI, the storage (MST or EST),
-MVT, ADV, the dispersion (DSP or CND, without XT3D), and SSM, with those of
+MVT, ADV, the dispersion (DSP or CND, with XT3D through the dispersion
+package's `xt3d_stage_args` once `xt3d_ar` has run), and SSM, with those of
 the SRC and ESL packages (without a mover), the CNC and CTP packages, and
 the advanced transport packages (LKT, SFT, MWT, UZT, LKE, SFE, MWE, and
 UZE) that add rows to the matrix, and runs the scaling, the

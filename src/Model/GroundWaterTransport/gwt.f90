@@ -491,8 +491,9 @@ contains
     this%rsstage%indsp = this%indsp
     if (this%indsp > 0) then
       if (this%dsp%ixt3d > 0) then
-        ! -- the Fortran runs the XT3D terms
-        this%rsstage%indsp = -1
+        ! -- the XT3D terms, which the Fortran runs before xt3d_ar
+        if (.not. this%tsp_rs_xt3d_args(this%dsp%xt3d)) &
+          this%rsstage%indsp = -1
       else
         this%rsdsp = this%dsp%dsp_args()
         this%rsstage%dsp = c_loc(this%rsdsp)

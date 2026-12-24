@@ -25,6 +25,9 @@ use crate::model::model_utilities::boundary_package::ffi::{BndFcArgs, run_fc_sta
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::GridArgs;
 use crate::model::model_utilities::discretization_base::ffi::grid;
+use crate::model::model_utilities::xt3d_interface::ffi::{
+    Xt3dStageArgs, run_cq_stage as run_xt3d_cq, run_fc_stage as run_xt3d_fc,
+};
 use crate::model::transport_model::tsp_adv::ffi::{AdvArgs, tsp_adv_rs_cq, tsp_adv_rs_fc};
 use crate::model::transport_model::tsp_apt::ffi::{AptFcArgs, run_fc_stage as run_apt_fc_stage};
 use crate::model::transport_model::tsp_fmi::ffi::{FmiArgs, tsp_fmi_rs_cq, tsp_fmi_rs_fc};
@@ -58,14 +61,16 @@ pub struct SsmPackageArgs {
 
 /// The fill-coefficients stage arguments of a transport model
 /// (TspStageArgsType of tsp.f90): the packages in use (`indsp` below 0
-/// when the Fortran runs dispersion, with XT3D), the model's dependent
+/// when the Fortran runs dispersion, with XT3D before its arrays are
+/// allocated), the model's dependent
 /// variable, its previous values, and the right-hand side (`nodes`), the
 /// solution positions of its connections (`nja`), the solution's matrix
 /// values (`namat`), the storage package (`isto`, MST or EST, its
 /// arguments at `sto`) and the dispersion arguments (DSP's or CND's, of
 /// one layout), with the matrix addition buffers of each package (`nsto`,
 /// `ndsp`, and `nadv` values; none for EST), and the FMI, ADV, SSM, and
-/// boundary package arguments.
+/// boundary package arguments; with XT3D, the dispersion package's XT3D
+/// stage arguments at `xt3d` (null without).
 #[repr(C)]
 pub struct TspStageArgs {
     nodes: i32,
@@ -119,6 +124,7 @@ pub struct TspStageArgs {
     ireset: i32,
     nzero: i32,
     zero: *const ZeroArgs,
+    xt3d: *const Xt3dStageArgs,
 }
 
 /// An array the model reset zeroes (TspZeroArgsType): `n` values at `x`.
@@ -191,6 +197,18 @@ impl TspStageArgs {
                         self.nadv,
                     );
                     self.add(nadd, self.advpos, self.advval);
+                    true
+                }
+                // dsp_fc with XT3D (xt3d_fc)
+                DSP_FC if self.indsp > 0 && !self.xt3d.is_null() => {
+                    let n = self.nodes.max(0) as usize;
+                    run_xt3d_fc(
+                        &*self.xt3d,
+                        values(self.x, n),
+                        values_mut(self.rhs, n),
+                        values(self.idxglo, self.nja.max(0) as usize),
+                        values_mut(self.amat, self.namat.max(0) as usize),
+                    );
                     true
                 }
                 DSP_FC if self.indsp > 0 => {
@@ -440,6 +458,12 @@ impl TspFlowArgs {
             match code {
                 FLOWJA_ZERO => values_mut(self.flowja, nja).fill(0.0),
                 ADV_CQ => tsp_adv_rs_cq(&a.grid, &a.adv, a.x, self.flowja),
+                // dsp_cq with XT3D (xt3d_flowja)
+                DSP_CQ if a.indsp > 0 && !a.xt3d.is_null() => run_xt3d_cq(
+                    &*a.xt3d,
+                    values(a.x, a.nodes.max(0) as usize),
+                    values_mut(self.flowja, nja),
+                ),
                 DSP_CQ if a.indsp > 0 => gwt_dsp_rs_cq(&a.grid, a.dsp, a.x, self.flowja),
                 STO_CQ if a.isto == STO_MST => {
                     gwt_mst_rs_cq(a.sto as *const MstArgs, a.x, a.xold, self.flowja, self.nja)

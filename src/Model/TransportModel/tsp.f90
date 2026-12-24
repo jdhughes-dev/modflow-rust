@@ -24,6 +24,7 @@ module TransportModelModule
   use TspObsModule, only: TspObsType
   use BudgetModule, only: BudgetType, BudgetTermArgsType, budget_term_args
   use MatrixBaseModule
+  use Xt3dModule, only: Xt3dType, Xt3dStageArgsType
 
   implicit none
 
@@ -108,8 +109,8 @@ module TransportModelModule
   end type SsmPackageArgsType
 
   !> The fill-coefficients stage arguments of a transport model for a
-  !! solution run from Rust: the packages in use (indsp -1 with XT3D,
-  !! which the Fortran runs), the model arrays and the solution's matrix
+  !! solution run from Rust: the packages in use (indsp -1 when the
+  !! Fortran runs XT3D, before xt3d_ar), the model arrays and the solution's matrix
   !! values, the storage package (isto, its arguments at sto) and the
   !! dispersion arguments, which the GWT or GWE model sets, with the
   !! matrix addition buffers of each package (none for EST), and the FMI,
@@ -117,7 +118,9 @@ module TransportModelModule
   !! advanced transport packages (apt), and the mover terms (nmvt at mvt,
   !! with the mover's scale factor mvtscale), the cf arguments of each
   !! boundary package (bndcf), and the model reset: ireset 1 when it only
-  !! zeroes the nzero arrays at zero (apt_reset), 0 when the Fortran runs it
+  !! zeroes the nzero arrays at zero (apt_reset), 0 when the Fortran runs it,
+  !! and the XT3D stage arguments of the dispersion package (xt3d, null
+  !! without XT3D)
   type, bind(C) :: TspStageArgsType
     integer(c_int) :: nodes, nja, namat
     integer(c_int) :: iflowerr, inmvt, insto, inadv, indsp, inssm, nbnd
@@ -140,6 +143,7 @@ module TransportModelModule
     type(c_ptr) :: bndcf
     integer(c_int) :: ireset, nzero
     type(c_ptr) :: zero
+    type(c_ptr) :: xt3d
   end type TspStageArgsType
 
   !> @brief The flow, budget, and output stage arguments of a transport
@@ -228,6 +232,7 @@ module TransportModelModule
     integer(I4B), pointer :: idv_scale => null() ! x and rhs scaling flag
 
     type(TspStageArgsType) :: rsstage !< fc stage arguments of a solution run from Rust
+    type(Xt3dStageArgsType) :: rsxt3d !< XT3D stage arguments of the dispersion package
     type(SsmPackageArgsType), dimension(:), allocatable :: rsssm !< SSM flow packages of a solution run from Rust
     type(BndFcArgsType), dimension(:), allocatable :: rsbndfc !< boundary package fc arguments of a solution run from Rust
     type(BndCfArgsType), dimension(:), allocatable :: rsbndcf !< boundary package cf arguments of a solution run from Rust
@@ -263,6 +268,7 @@ module TransportModelModule
     procedure, public :: ftype_check
     procedure, public :: get_idv_scale => tsp_get_idv_scale
     procedure, public :: tsp_rs_stage_args
+    procedure, public :: tsp_rs_xt3d_args
     procedure, public :: tsp_fc_stage
     ! -- private
     procedure, private :: tsp_ot_flowja
@@ -1051,6 +1057,7 @@ contains
     a%dsp = c_null_ptr
     a%dsppos = c_null_ptr
     a%dspval = c_null_ptr
+    a%xt3d = c_null_ptr
     a%grid = this%dis%rs_args()
     a%fmi = this%fmi%fmi_args()
     a%nadv = 0
@@ -1101,6 +1108,23 @@ contains
       a%apt = c_loc(this%rsaptfc)
     end if
   end subroutine tsp_rs_stage_args
+
+  !> @brief Set the XT3D stage arguments of the dispersion package for a
+  !! solution run from Rust, once XT3D has its arrays (xt3d_ar, at the
+  !! first time step); false before, when the Fortran runs the XT3D terms
+  !<
+  function tsp_rs_xt3d_args(this, xt3d) result(lrust)
+    ! -- dummy
+    class(TransportModelType), target :: this
+    type(Xt3dType), pointer, intent(in) :: xt3d !< XT3D of DSP or CND
+    ! -- return
+    logical :: lrust
+    !
+    lrust = associated(xt3d%k11)
+    if (.not. lrust) return
+    this%rsxt3d = xt3d%xt3d_stage_args()
+    this%rsstage%xt3d = c_loc(this%rsxt3d)
+  end function tsp_rs_xt3d_args
 
   !> @brief The cf arguments of each boundary package and the model reset
   !! of the stage arguments a: Rust zeroes each advanced transport
