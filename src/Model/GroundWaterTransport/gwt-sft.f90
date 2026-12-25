@@ -33,7 +33,7 @@
 module GwtSftModule
 
   use, intrinsic :: iso_c_binding, only: c_loc
-  use KindModule, only: DP, I4B, LGP
+  use KindModule, only: DP, I4B
   use ConstantsModule, only: DZERO, DONE, LINELENGTH, DNODATA, LENVARNAME
   use SimModule, only: store_error, store_error_filename
   use MemoryManagerModule, only: mem_setptr
@@ -44,7 +44,8 @@ module GwtSftModule
   use ObserveModule, only: ObserveType
   use TspAptModule, only: TspAptType, apt_process_obsID, apt_process_obsID12, &
                           AptTermType, APT_EVAP, APT_FEATURE, APT_SPEC, &
-                          AptArgsType
+                          AptArgsType, &
+                          APT_BUDOBJ_TERMS
 
   implicit none
 
@@ -85,7 +86,7 @@ module GwtSftModule
     procedure :: pak_get_nbudterms => sft_get_nbudterms
     procedure :: pak_setup_budobj => sft_setup_budobj
     procedure :: pak_fill_budobj => sft_fill_budobj
-    procedure :: pak_budobj_from_terms => sft_budobj_from_terms
+    procedure :: pak_budobj_kind => sft_budobj_kind
     procedure :: sft_rain_term
     procedure :: sft_evap_term
     procedure :: sft_roff_term
@@ -476,12 +477,14 @@ contains
   !> @brief The SFT budget object's package terms are its fc terms in
   !! order, which Rust fills
   !<
-  function sft_budobj_from_terms(this) result(l)
+  function sft_budobj_kind(this, idxcbud) result(kind)
     class(GwtSftType) :: this
-    logical(LGP) :: l
+    integer(I4B), intent(out) :: idxcbud
+    integer(I4B) :: kind
     !
-    l = .true.
-  end function sft_budobj_from_terms
+    idxcbud = 0
+    kind = APT_BUDOBJ_TERMS
+  end function sft_budobj_kind
 
   !> @brief Copy flow terms into this%budobj
   !<

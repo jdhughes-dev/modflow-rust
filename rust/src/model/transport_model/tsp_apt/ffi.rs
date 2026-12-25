@@ -9,7 +9,7 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{Apt, BudObjPositions, BudObjTerm, BudTerm, Term};
+use super::{Apt, BudObjPositions, BudObjTerm, BudTerm, COND_NONE, Term};
 use crate::model::model_utilities::boundary_package::cq_simrate;
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
@@ -129,6 +129,23 @@ unsafe fn bud(b: &BudTermArgs) -> BudTerm<'_> {
             flow: values(b.flow, maxlist),
             auxvar: values(b.auxvar, naux * maxlist),
         }
+    }
+}
+
+/// A flow budget term, with no entries when absent.
+unsafe fn bud_or_empty(b: &BudTermArgs) -> BudTerm<'_> {
+    if b.id1.is_null() {
+        BudTerm {
+            nlist: 0,
+            maxlist: 0,
+            naux: 0,
+            id1: &[],
+            id2: &[],
+            flow: &[],
+            auxvar: &[],
+        }
+    } else {
+        unsafe { bud(b) }
     }
 }
 
@@ -325,7 +342,9 @@ pub struct BudObjTermArgs {
 /// auxiliary variables (`naux * ncv`), the auxiliary variables of the flow
 /// package (`nfpauxvar`, `fpnaux` to a connection, the feature values going
 /// to `iauxfpconc`, 0 for none), and the `nbudterm` terms of its budget
-/// object, whose package terms follow `idxprepak`, with its budget table.
+/// object, whose package terms follow `idxprepak` with the conduction
+/// term of kind `icond` (COND_) after them, from the flow budget term
+/// `cbud` for LKE and MWE, with its budget table.
 #[repr(C)]
 pub struct AptCqArgs {
     nbound: i32,
@@ -338,8 +357,10 @@ pub struct AptCqArgs {
     nbudterm: i32,
     idxprepak: i32,
     idxlastpak: i32,
+    icond: i32,
     a: AptArgs,
     terms: [TermArgs; MAXTERM],
+    cbud: BudTermArgs,
     hcof: *mut f64,
     rhs: *mut f64,
     qsto: *mut f64,
@@ -418,7 +439,7 @@ pub unsafe fn run_cq_stage(
             })
             .collect();
         let naux = size(c.naux);
-        m.fill_budobj(
+        let idx = m.fill_budobj(
             &terms,
             hcof,
             rhs,
@@ -438,6 +459,19 @@ pub unsafe fn run_cq_stage(
             },
             &mut bud,
         );
+        if c.icond != COND_NONE {
+            m.fill_conduction(
+                c.icond,
+                &bud_or_empty(&c.cbud),
+                x,
+                size(c.maxbound),
+                ia,
+                &mut bud[idx],
+                values_mut(c.ccterm, ncv),
+                simvals,
+                flowja,
+            );
+        }
         // the budget table of the step (accumulate_terms)
         for (b, t) in budargs.iter().zip(&bud) {
             *b.nlist = t.nlist as i32;

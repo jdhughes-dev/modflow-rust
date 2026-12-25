@@ -74,6 +74,8 @@ module TspAptModule
   public :: APT_SPEC, APT_FEATURE, APT_SPEC_HCOF, APT_RATE, APT_EVAP, &
             APT_LATENT, APT_FJF, APT_COND
   public :: APT_LAYOUT_FEATURE, APT_LAYOUT_COND, APT_LAYOUT_UZE
+  public :: APT_BUDOBJ_FORTRAN, APT_BUDOBJ_TERMS, APT_BUDOBJ_LKE, &
+            APT_BUDOBJ_MWE, APT_BUDOBJ_SFE
 
   ! -- kinds of package terms
   integer(I4B), parameter :: APT_SPEC = 1 !< inflow at a specified value
@@ -89,6 +91,13 @@ module TspAptModule
   integer(I4B), parameter :: APT_LAYOUT_COND = 1 !< feature rows with conduction
   integer(I4B), parameter :: APT_LAYOUT_UZE = 2 !< features in the cell rows
   integer(I4B), parameter :: APT_MAXTERM = 8 !< maximum number of package terms
+  ! -- budget objects Rust fills: none, the package terms (the fc terms in
+  !    order), or those followed by the conduction term of LKE, MWE, or SFE
+  integer(I4B), parameter :: APT_BUDOBJ_FORTRAN = 0
+  integer(I4B), parameter :: APT_BUDOBJ_TERMS = 1
+  integer(I4B), parameter :: APT_BUDOBJ_LKE = 2
+  integer(I4B), parameter :: APT_BUDOBJ_MWE = 3
+  integer(I4B), parameter :: APT_BUDOBJ_SFE = 4
 
   !> @brief Budget term arrays passed to Rust
   type, bind(C) :: BudTermArgsType
@@ -135,9 +144,10 @@ module TspAptModule
   !> @brief Arguments of the flow stage of a package run from Rust
   type, bind(C) :: AptCqArgsType
     integer(c_int) :: nbound, nterm, maxbound, naux, iauxfpconc, fpnaux, &
-                      nfpauxvar, nbudterm, idxprepak, idxlastpak
+                      nfpauxvar, nbudterm, idxprepak, idxlastpak, icond
     type(AptArgsType) :: a
     type(AptTermType), dimension(APT_MAXTERM) :: terms
+    type(BudTermArgsType) :: cbud
     type(c_ptr) :: hcof, rhs, qsto, ccterm, featureauxvar, fpauxvar, &
                    budterms, budtable
   end type AptCqArgsType
@@ -274,7 +284,7 @@ module TspAptModule
     procedure :: bnd_reset => apt_reset
     procedure :: bnd_cf_args => apt_cf_args
     procedure :: bnd_flow_args => apt_flow_args
-    procedure :: pak_budobj_from_terms
+    procedure :: pak_budobj_kind
     procedure :: bnd_fc => apt_fc
     procedure, public :: apt_fc_expanded ! Made public for uze
     procedure, public :: apt_fc_args
@@ -819,20 +829,20 @@ contains
   !> @brief Arguments of the flow and budget stages for Rust
   !!
   !! Rust runs apt_cq, and bnd_bd after it, for a package with matrix rows,
-  !! no mover of its own, and a budget object whose package terms are its
-  !! fc terms in order.
+  !! no mover of its own, and a budget object Rust fills (pak_budobj_kind).
   !<
   function apt_flow_args(this) result(a)
     class(TspAptType), target :: this
     type(BndFlowArgsType) :: a
     ! -- local
     type(AptCqArgsType), pointer :: c
-    integer(I4B) :: i, j, n
+    integer(I4B) :: i, j, n, kind, idxcbud
     character(len=LENBUDTXT) :: flowtype
     !
     a = this%BndType%bnd_flow_args()
     if (this%imatrows == 0 .or. this%imover /= 0 .or. this%nbound == 0) return
-    if (.not. this%pak_budobj_from_terms()) return
+    kind = this%pak_budobj_kind(idxcbud)
+    if (kind == APT_BUDOBJ_FORTRAN) return
     if (.not. associated(this%budobj)) return
     !
     c => this%rscq
@@ -894,20 +904,26 @@ contains
     c%budtable = this%budobj%budtable%rs
     c%idxprepak = this%idxprepak
     c%idxlastpak = this%idxlastpak
+    c%icond = kind - APT_BUDOBJ_TERMS
+    c%cbud = this%apt_bud_args(idxcbud)
     !
     a%kind = BND_FLOW_APT
     a%apt = c_loc(this%rscq)
   end function apt_flow_args
 
-  !> @brief Whether the package terms of the budget object are the fc terms
-  !! in order, so that Rust can fill them; packages override this
+  !> @brief How Rust fills the package terms of the budget object
+  !! (APT_BUDOBJ_), with the flow budget term of the LKE or MWE conduction
+  !! term, 0 for none; by default the Fortran fills them, and packages
+  !! override this
   !<
-  function pak_budobj_from_terms(this) result(l)
+  function pak_budobj_kind(this, idxcbud) result(kind)
     class(TspAptType) :: this
-    logical(LGP) :: l
+    integer(I4B), intent(out) :: idxcbud
+    integer(I4B) :: kind
     !
-    l = .false.
-  end function pak_budobj_from_terms
+    idxcbud = 0
+    kind = APT_BUDOBJ_FORTRAN
+  end function pak_budobj_kind
 
   subroutine apt_fc(this, rhs, ia, idxglo, matrix_sln)
     ! -- modules

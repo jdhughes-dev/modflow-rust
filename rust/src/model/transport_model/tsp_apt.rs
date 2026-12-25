@@ -31,6 +31,15 @@ pub const LAYOUT_FEATURE: i32 = 0;
 pub const LAYOUT_COND: i32 = 1;
 pub const LAYOUT_UZE: i32 = 2;
 
+/// Conduction terms that follow the package terms of the budget object:
+/// none, LKE's (the cells of its LAKEBED-COND term, the flows of the
+/// features' boundaries corrected by feature), MWE's (by entry), and SFE's
+/// (the GWF term's cells, written for active reaches only).
+pub const COND_NONE: i32 = 0;
+pub const COND_LKE: i32 = 1;
+pub const COND_MWE: i32 = 2;
+pub const COND_SFE: i32 = 3;
+
 /// A flow budget term; `id1` and `id2` are 1-based and `auxvar` is
 /// (naux, maxlist).
 pub struct BudTerm<'a> {
@@ -427,7 +436,7 @@ impl Apt<'_> {
         ccterm: &mut [f64],
         p: &BudObjPositions,
         bud: &mut [BudObjTerm],
-    ) {
+    ) -> usize {
         ccterm.fill(DZERO);
         let mut idx = 0;
         // flow between features, a term even with no connections
@@ -518,6 +527,80 @@ impl Apt<'_> {
                 b.update(v.n1, v.n2, v.rrate, None);
                 add_cc(ccterm, self.iboundpak, v.n1, v.rrate);
             }
+        }
+        idx
+    }
+
+    /// Fill the conduction term `b` of the budget object after the package
+    /// terms (lke_fill_budobj, mwe_fill_budobj, sfe_fill_budobj): the heat
+    /// conducted from each cell into its feature, taken from the cell's
+    /// boundary flow `simvals` and diagonal of `flowja` (`ia` 1-based).
+    /// LKE and MWE take the cells from `cbud`, their conduction term of the
+    /// flow budget.
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_conduction(
+        &self,
+        kind: i32,
+        cbud: &BudTerm,
+        x: &[f64],
+        maxbound: usize,
+        ia: &[i32],
+        b: &mut BudObjTerm,
+        ccterm: &mut [f64],
+        simvals: &mut [f64],
+        flowja: &mut [f64],
+    ) {
+        match kind {
+            COND_LKE | COND_MWE => {
+                b.reset(maxbound);
+                let gwf = &self.gwf;
+                for j in 0..cbud.nlist {
+                    let n1 = cbud.id1[j] as usize - 1;
+                    let igwfnode = cbud.id2[j] as usize - 1;
+                    let mut q = DZERO;
+                    if self.iboundpak[n1] != 0 {
+                        // the wetted area is the GWF term's last auxiliary
+                        let wa = gwf.auxvar[j * gwf.naux + gwf.naux - 1];
+                        let ctherm = self.ktf[n1] * wa / self.rfeatthk[n1];
+                        q = ctherm * (x[igwfnode] - self.xnewpak[n1]);
+                    }
+                    b.update(n1, igwfnode, q, None);
+                    add_cc(ccterm, self.iboundpak, n1, q);
+                    if self.iboundpak[n1] != 0 {
+                        let i = if kind == COND_LKE { n1 } else { j };
+                        simvals[i] -= q;
+                        flowja[ia[igwfnode] as usize - 1] -= q;
+                    }
+                }
+            }
+            COND_SFE => {
+                let gwf = &self.gwf;
+                b.reset(gwf.nlist);
+                let t = Term {
+                    kind: TERM_COND,
+                    bud: BudTerm {
+                        nlist: gwf.nlist,
+                        maxlist: gwf.maxlist,
+                        naux: gwf.naux,
+                        id1: gwf.id1,
+                        id2: gwf.id2,
+                        flow: gwf.flow,
+                        auxvar: gwf.auxvar,
+                    },
+                    conc: &[],
+                    heatlat: DZERO,
+                };
+                for (j, &id1) in gwf.id1[..gwf.nlist].iter().enumerate() {
+                    if self.iboundpak[id1 as usize - 1] != 0 {
+                        let v = self.term(&t, j);
+                        b.update(v.n1, v.n2, v.rrate, None);
+                        add_cc(ccterm, self.iboundpak, v.n1, v.rrate);
+                        simvals[v.n1] -= v.rrate;
+                        flowja[ia[v.n2] as usize - 1] -= v.rrate;
+                    }
+                }
+            }
+            _ => {}
         }
     }
 

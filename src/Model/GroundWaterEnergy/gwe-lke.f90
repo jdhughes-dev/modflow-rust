@@ -48,7 +48,8 @@ module GweLkeModule
   use ObserveModule, only: ObserveType
   use TspAptModule, only: TspAptType, apt_process_obsID, apt_process_obsID12, &
                           AptTermType, APT_FEATURE, APT_LATENT, APT_SPEC, &
-                          APT_LAYOUT_COND, AptArgsType
+                          APT_LAYOUT_COND, AptArgsType, &
+                          APT_BUDOBJ_LKE
   use GweInputDataModule, only: GweInputDataType
 
   implicit none
@@ -93,6 +94,7 @@ module GweLkeModule
     procedure :: pak_get_nbudterms => lke_get_nbudterms
     procedure :: pak_setup_budobj => lke_setup_budobj
     procedure :: pak_fill_budobj => lke_fill_budobj
+    procedure :: pak_budobj_kind => lke_budobj_kind
     procedure :: lke_rain_term
     procedure :: lke_evap_term
     procedure :: lke_roff_term
@@ -545,6 +547,18 @@ contains
       call this%budobj%budterm(idx)%update_term(n1, n2, q)
     end do
   end subroutine lke_setup_budobj
+
+  !> @brief The LKE budget object's package terms are its fc terms in
+  !! order and its lakebed conduction, which Rust fills
+  !<
+  function lke_budobj_kind(this, idxcbud) result(kind)
+    class(GweLkeType) :: this
+    integer(I4B), intent(out) :: idxcbud
+    integer(I4B) :: kind
+    !
+    idxcbud = this%idxbudlbcd
+    kind = APT_BUDOBJ_LKE
+  end function lke_budobj_kind
 
   !> @brief Copy flow terms into this%budobj
   !<

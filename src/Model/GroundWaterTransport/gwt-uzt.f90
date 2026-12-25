@@ -26,7 +26,7 @@
 
 module GwtUztModule
 
-  use KindModule, only: DP, I4B, LGP
+  use KindModule, only: DP, I4B
   use ConstantsModule, only: DZERO, DONE, LINELENGTH, DNODATA, LENVARNAME
   use SimModule, only: store_error, store_error_filename
   use MemoryManagerModule, only: mem_setptr
@@ -36,7 +36,8 @@ module GwtUztModule
   use UzfModule, only: UzfType
   use ObserveModule, only: ObserveType
   use TspAptModule, only: TspAptType, apt_process_obsID, apt_process_obsID12, &
-                          AptTermType, APT_EVAP, APT_RATE, APT_SPEC_HCOF
+                          AptTermType, APT_EVAP, APT_RATE, APT_SPEC_HCOF, &
+                          APT_BUDOBJ_TERMS
   implicit none
 
   public uzt_create
@@ -67,7 +68,7 @@ module GwtUztModule
     procedure :: pak_get_nbudterms => uzt_get_nbudterms
     procedure :: pak_setup_budobj => uzt_setup_budobj
     procedure :: pak_fill_budobj => uzt_fill_budobj
-    procedure :: pak_budobj_from_terms => uzt_budobj_from_terms
+    procedure :: pak_budobj_kind => uzt_budobj_kind
     procedure :: uzt_infl_term
     procedure :: uzt_rinf_term
     procedure :: uzt_uzet_term
@@ -443,12 +444,14 @@ contains
   !> @brief The UZT budget object's package terms are its fc terms in
   !! order, which Rust fills
   !<
-  function uzt_budobj_from_terms(this) result(l)
+  function uzt_budobj_kind(this, idxcbud) result(kind)
     class(GwtUztType) :: this
-    logical(LGP) :: l
+    integer(I4B), intent(out) :: idxcbud
+    integer(I4B) :: kind
     !
-    l = .true.
-  end function uzt_budobj_from_terms
+    idxcbud = 0
+    kind = APT_BUDOBJ_TERMS
+  end function uzt_budobj_kind
 
   !> @brief Copy flow terms into this%budobj
   subroutine uzt_fill_budobj(this, idx, x, flowja, ccratin, ccratout)

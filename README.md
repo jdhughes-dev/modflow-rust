@@ -953,18 +953,20 @@ the FMI flow correction, each boundary package's cf stage as in the fill-
 coefficients stage, the flows of the SRC and ESL packages (from their
 terms) and of the CNC and CTP packages (from the flows of each constant
 cell's connections), and adds the flows of each row to its diagonal. For
-LKT, SFT, MWT, and UZT (`apt_flow_args`, when the package has matrix rows
-and no mover of its own) it runs `apt_cq`: the feature-cell coefficients,
-the boundary flows, the storage rates, the feature concentrations copied to
-the flow package, and the package budget object, whose package terms are
-the package's fc terms in order, with its table (`run_cq_stage` in
-`transport_model/tsp_apt/ffi.rs`). It resets the budget and adds the
-storage, SSM, FMI, SRC, ESL, CNC, CTP, and those advanced packages' terms;
-and it adds the time step's volumes to the budget. The Fortran runs the
-IST flows and terms, those of LKE, SFE, MWE, and UZE (whose budget objects
-add conduction terms), the MVT terms, any term whose name does not match
-the budget's, which it reports, and the output control, files, and
-tables.
+LKT, SFT, MWT, UZT, LKE, SFE, and MWE (`apt_flow_args`, when the package
+has matrix rows and no mover of its own) it runs `apt_cq`: the
+feature-cell coefficients, the boundary flows, the storage rates, the
+feature values copied to the flow package, and the package budget object
+with its table (`run_cq_stage` in `transport_model/tsp_apt/ffi.rs`). The
+budget object's package terms are the package's fc terms in order, and
+for LKE, SFE, and MWE the conduction term after them, which also corrects
+the boundary flows and the cells' diagonal flows (`pak_budobj_kind`). It
+resets the budget and adds the storage, SSM, FMI, SRC, ESL, CNC, CTP, and
+those advanced packages' terms; and it adds the time step's volumes to the
+budget. The Fortran runs the IST flows and terms, those of UZE (whose
+thermal equilibrium term comes from the residual of the others), the MVT
+terms, any term whose name does not match the budget's, which it reports,
+and the output control, files, and tables.
 
 ## IMS
 

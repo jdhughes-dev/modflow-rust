@@ -49,7 +49,8 @@ module GweMweModule
   use ObserveModule, only: ObserveType
   use TspAptModule, only: TspAptType, apt_process_obsID, apt_process_obsID12, &
                           AptTermType, APT_FEATURE, APT_RATE, APT_LAYOUT_COND, &
-                          AptArgsType
+                          AptArgsType, &
+                          APT_BUDOBJ_MWE
   use GweInputDataModule, only: GweInputDataType
 
   implicit none
@@ -88,6 +89,7 @@ module GweMweModule
     procedure :: pak_get_nbudterms => mwe_get_nbudterms
     procedure :: pak_setup_budobj => mwe_setup_budobj
     procedure :: pak_fill_budobj => mwe_fill_budobj
+    procedure :: pak_budobj_kind => mwe_budobj_kind
     procedure :: mwe_rate_term
     procedure :: mwe_fwrt_term
     procedure :: mwe_rtmv_term
@@ -480,6 +482,18 @@ contains
       call this%budobj%budterm(idx)%update_term(n1, n2, q)
     end do
   end subroutine mwe_setup_budobj
+
+  !> @brief The MWE budget object's package terms are its fc terms in
+  !! order and its wellbore conduction, which Rust fills
+  !<
+  function mwe_budobj_kind(this, idxcbud) result(kind)
+    class(GweMweType) :: this
+    integer(I4B), intent(out) :: idxcbud
+    integer(I4B) :: kind
+    !
+    idxcbud = this%idxbudmwcd
+    kind = APT_BUDOBJ_MWE
+  end function mwe_budobj_kind
 
   !> @brief Copy flow terms into this%budobj
   !<

@@ -34,7 +34,7 @@
 !
 module GwtMwtModule
 
-  use KindModule, only: DP, I4B, LGP
+  use KindModule, only: DP, I4B
   use ConstantsModule, only: DZERO, LINELENGTH, DNODATA, LENVARNAME
   use SimModule, only: store_error, store_error_filename
   use MemoryManagerModule, only: mem_setptr
@@ -44,7 +44,8 @@ module GwtMwtModule
   use MawModule, only: MawType
   use ObserveModule, only: ObserveType
   use TspAptModule, only: TspAptType, apt_process_obsID, apt_process_obsID12, &
-                          AptTermType, APT_FEATURE, APT_RATE
+                          AptTermType, APT_FEATURE, APT_RATE, &
+                          APT_BUDOBJ_TERMS
 
   implicit none
 
@@ -75,7 +76,7 @@ module GwtMwtModule
     procedure :: pak_get_nbudterms => mwt_get_nbudterms
     procedure :: pak_setup_budobj => mwt_setup_budobj
     procedure :: pak_fill_budobj => mwt_fill_budobj
-    procedure :: pak_budobj_from_terms => mwt_budobj_from_terms
+    procedure :: pak_budobj_kind => mwt_budobj_kind
     procedure :: mwt_rate_term
     procedure :: mwt_fwrt_term
     procedure :: mwt_rtmv_term
@@ -429,12 +430,14 @@ contains
   !> @brief The MWT budget object's package terms are its fc terms in
   !! order, which Rust fills
   !<
-  function mwt_budobj_from_terms(this) result(l)
+  function mwt_budobj_kind(this, idxcbud) result(kind)
     class(GwtMwtType) :: this
-    logical(LGP) :: l
+    integer(I4B), intent(out) :: idxcbud
+    integer(I4B) :: kind
     !
-    l = .true.
-  end function mwt_budobj_from_terms
+    idxcbud = 0
+    kind = APT_BUDOBJ_TERMS
+  end function mwt_budobj_kind
 
   !> @brief Copy flow terms into this%budobj
   !<

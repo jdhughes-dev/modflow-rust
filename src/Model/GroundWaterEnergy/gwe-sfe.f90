@@ -50,7 +50,8 @@ module GweSfeModule
   use ObserveModule, only: ObserveType
   use TspAptModule, only: TspAptType, apt_process_obsID, apt_process_obsID12, &
                           AptTermType, APT_COND, APT_FEATURE, APT_LATENT, &
-                          APT_SPEC, APT_LAYOUT_COND, AptArgsType
+                          APT_SPEC, APT_LAYOUT_COND, AptArgsType, &
+                          APT_BUDOBJ_SFE
   use GweInputDataModule, only: GweInputDataType
   !
   implicit none
@@ -97,6 +98,7 @@ module GweSfeModule
     procedure :: pak_get_nbudterms => sfe_get_nbudterms
     procedure :: pak_setup_budobj => sfe_setup_budobj
     procedure :: pak_fill_budobj => sfe_fill_budobj
+    procedure :: pak_budobj_kind => sfe_budobj_kind
     procedure :: sfe_rain_term
     procedure :: sfe_evap_term
     procedure :: sfe_roff_term
@@ -525,6 +527,18 @@ contains
       call this%budobj%budterm(idx)%update_term(n1, n2, q)
     end do
   end subroutine sfe_setup_budobj
+
+  !> @brief The SFE budget object's package terms are its fc terms in
+  !! order and its streambed conduction, which Rust fills
+  !<
+  function sfe_budobj_kind(this, idxcbud) result(kind)
+    class(GweSfeType) :: this
+    integer(I4B), intent(out) :: idxcbud
+    integer(I4B) :: kind
+    !
+    idxcbud = 0
+    kind = APT_BUDOBJ_SFE
+  end function sfe_budobj_kind
 
   !> @brief Copy flow terms into this%budobj
   !<
