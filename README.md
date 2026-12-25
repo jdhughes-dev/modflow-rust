@@ -963,11 +963,12 @@ for LKE, SFE, and MWE the conduction term after them, and for UZE the
 thermal equilibrium term (minus the other terms' entries of each
 connection; UZE is left to the Fortran when a term holds fewer entries
 than there are connections), which also correct the boundary flows and
-the cells' diagonal flows (`pak_budobj_kind`). It
-resets the budget and adds the storage, SSM, FMI, SRC, ESL, CNC, CTP, and
-those advanced packages' terms; and it adds the time step's volumes to the
-budget. The Fortran runs the IST flows and terms, the MVT terms, any term whose name does not match the budget's, which it reports,
-and the output control, files, and tables.
+the cells' diagonal flows (`pak_budobj_kind`). It runs IST's flows with
+its kernel (`gwt_ist_rs_cq`). It resets the budget and adds the storage,
+SSM, FMI, SRC, ESL, CNC, CTP, IST (its immobile domain rates), and the
+advanced packages' terms; and it adds the time step's volumes to the
+budget. The Fortran runs the MVT terms, any term whose name does not match
+the budget's, which it reports, and the output control, files, and tables.
 
 ## IMS
 

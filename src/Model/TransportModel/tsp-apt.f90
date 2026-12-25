@@ -910,7 +910,7 @@ contains
     c%cbud = this%apt_bud_args(idxcbud)
     !
     a%kind = BND_FLOW_APT
-    a%apt = c_loc(this%rscq)
+    a%pak = c_loc(this%rscq)
   end function apt_flow_args
 
   !> @brief How Rust fills the package terms of the budget object

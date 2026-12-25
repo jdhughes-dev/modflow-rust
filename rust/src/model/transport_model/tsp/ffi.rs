@@ -15,10 +15,15 @@ use super::{
     STO_CQ, STO_EST, STO_FC, STO_MST, TIMES_PRINT, TspPackages, bd_stages, cq_stages, fc_stages,
     ot_stages,
 };
+use std::ffi::c_void;
+
 use crate::model::ground_water_energy::gwe_est::ffi::{EstArgs, gwe_est_rs_cq, gwe_est_rs_fc};
 use crate::model::ground_water_flow::gwf::ffi::{BndCfArgs, run_bnd_cf};
 use crate::model::ground_water_flow::gwf_chd::ffi::gwf_chd_rate;
 use crate::model::ground_water_transport::gwt_dsp::ffi::{DspArgs, gwt_dsp_rs_cq, gwt_dsp_rs_fc};
+use crate::model::ground_water_transport::gwt_ist::ffi::{
+    IstFlowArgs, rates as ist_rates, run_cq_stage as run_ist_cq_stage,
+};
 use crate::model::ground_water_transport::gwt_mst::ffi::{MstArgs, gwt_mst_rs_cq, gwt_mst_rs_fc};
 use crate::model::model_utilities::boundary_package::cq_simrate;
 use crate::model::model_utilities::boundary_package::ffi::{BndFcArgs, run_fc_stage};
@@ -397,19 +402,20 @@ pub unsafe fn tsp_rs_fc_next(
 const BND_FLOW_SIMRATE: i32 = 1;
 const BND_FLOW_CONSTANT: i32 = 2;
 const BND_FLOW_APT: i32 = 3;
+const BND_FLOW_IST: i32 = 4;
 
 /// The flow and budget stage arguments of a transport boundary package
 /// (BndFlowArgsType): its kind (0 when the Fortran runs the stages), the
 /// flow of each boundary, for a constant concentration or temperature the
 /// flows into and out of each constant cell, and for an advanced transport
-/// package its flow stage arguments.
+/// package (AptCqArgs) or IST (IstFlowArgs) its own flow stage arguments.
 #[repr(C)]
 pub struct BndFlowArgs {
     kind: i32,
     simvals: *mut f64,
     ratein: *mut f64,
     rateout: *mut f64,
-    apt: *const AptCqArgs,
+    pak: *const c_void,
 }
 
 /// The flow, budget, and output stage arguments of a transport model
@@ -533,7 +539,7 @@ impl TspFlowArgs {
                 // apt_cq
                 BND_FLOW_APT => {
                     return run_apt_cq_stage(
-                        &*f.apt,
+                        &*(f.pak as *const AptCqArgs),
                         values(b.args.nodelist, nb),
                         values(b.args.ibound, nodes),
                         grid.ia,
@@ -541,6 +547,10 @@ impl TspFlowArgs {
                         values_mut(self.flowja, self.nja.max(0) as usize),
                         values_mut(f.simvals, nb),
                     );
+                }
+                // ist_cq
+                BND_FLOW_IST => {
+                    run_ist_cq_stage(&*(f.pak as *const IstFlowArgs), a.x, self.flowja, self.nja)
                 }
                 BND_FLOW_CONSTANT => {
                     if nb > 0 {
@@ -639,6 +649,8 @@ impl TspFlowArgs {
             let nb = (*a.bndcf.add(i)).args.nbound.max(0) as usize;
             let (rin, rout) = match f.kind {
                 BND_FLOW_SIMRATE | BND_FLOW_APT => rate_accumulator(values(f.simvals, nb)),
+                // ist_bd
+                BND_FLOW_IST => rate_accumulator(ist_rates(&*(f.pak as *const IstFlowArgs))),
                 BND_FLOW_CONSTANT => (
                     rate_accumulator(values(f.ratein, nb)).0,
                     rate_accumulator(values(f.rateout, nb)).0,

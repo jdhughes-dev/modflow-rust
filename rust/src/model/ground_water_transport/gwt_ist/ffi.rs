@@ -127,3 +127,31 @@ pub unsafe extern "C" fn gwt_ist_rs_cq(
         );
     }
 }
+
+/// Arguments of the flow and budget stages of the package for a model run
+/// from Rust (IstFlowArgsType): its kernel arguments, the immobile domain
+/// rate of each cell (`strg`, `nodes`), and its budget items.
+#[repr(C)]
+pub struct IstFlowArgs {
+    a: IstArgs,
+    strg: *mut f64,
+    budterm: *mut [f64; 2],
+}
+
+/// Run the flow stage of the package (ist_cq) with the model values `x`
+/// and flows `flowja` (`nja`).
+///
+/// # Safety
+/// `x` holds the model cells and `flowja` `nja` values.
+pub unsafe fn run_cq_stage(f: &IstFlowArgs, x: *const f64, flowja: *mut f64, nja: i32) {
+    unsafe { gwt_ist_rs_cq(&f.a, x, flowja, nja, f.strg, f.budterm) }
+}
+
+/// The immobile domain rate of each cell, which the budget stage adds to
+/// the model budget (ist_bd).
+///
+/// # Safety
+/// The arguments are those of the package.
+pub unsafe fn rates(f: &IstFlowArgs) -> &[f64] {
+    unsafe { values(f.strg, size(f.a.nodes)) }
+}

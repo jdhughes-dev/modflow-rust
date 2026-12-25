@@ -137,11 +137,11 @@ module BndModule
   !> @brief Arguments of a transport boundary package's flow and budget
   !! stages run from Rust: its kind, the flow of each boundary, and for a
   !! constant concentration or temperature the flows into and out of each
-  !! constant cell, and for an advanced transport package its flow stage
-  !! arguments
+  !! constant cell, and for an advanced transport package or IST its own flow
+  !! stage arguments
   type, bind(C) :: BndFlowArgsType
     integer(c_int) :: kind !< BND_FLOW_ kind, 0 when the Fortran runs the stages
-    type(c_ptr) :: simvals, ratein, rateout, apt
+    type(c_ptr) :: simvals, ratein, rateout, pak
   end type BndFlowArgsType
 
   ! -- transport boundary package kinds whose flow and budget stages Rust
@@ -150,7 +150,8 @@ module BndModule
   integer(I4B), parameter, public :: BND_FLOW_FORTRAN = 0, &
                                      BND_FLOW_SIMRATE = 1, &
                                      BND_FLOW_CONSTANT = 2, &
-                                     BND_FLOW_APT = 3
+                                     BND_FLOW_APT = 3, &
+                                     BND_FLOW_IST = 4
 
   type, extends(NumericalPackageType) :: BndType
     ! -- characters
@@ -662,7 +663,7 @@ contains
     a%simvals = c_null_ptr
     a%ratein = c_null_ptr
     a%rateout = c_null_ptr
-    a%apt = c_null_ptr
+    a%pak = c_null_ptr
     if (associated(this%simvals)) then
       if (size(this%simvals) > 0) a%simvals = c_loc(this%simvals)
     end if

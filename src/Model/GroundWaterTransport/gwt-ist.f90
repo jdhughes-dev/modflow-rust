@@ -17,7 +17,7 @@ module GwtIstModule
   use KindModule, only: DP, I4B
   use ConstantsModule, only: DZERO, LENFTYPE, LENPACKAGENAME, LINELENGTH, &
                              LENBUDTXT, DHNOFLO
-  use BndModule, only: BndType
+  use BndModule, only: BndType, BndFlowArgsType, BND_FLOW_IST
   use BudgetModule, only: BudgetType
   use TspFmiModule, only: TspFmiType
   use GwtMstModule, only: GwtMstType
@@ -39,6 +39,23 @@ module GwtIstModule
   data budtxt/' STORAGE-AQUEOUS', '  STORAGE-SORBED', &
     '   DECAY-AQUEOUS', '    DECAY-SORBED', &
     '   MOBILE-DOMAIN'/
+
+  !> @brief Arrays of the Rust immobile domain kernels
+  !<
+  type, bind(C) :: IstArgsType
+    integer(c_int) :: nodes, idcy, isrb, ndecay, nsrb, nsp2, ndcys, ndsorbed
+    real(c_double) :: delt
+    type(c_ptr) :: area, top, bot, ia, ibound, gwfsat, volfrac, porosity, &
+                   zetaim, bulk_density, distcoef, sp2, decay, decay_sorbed, &
+                   cimold, cimnew, decaylast, decayslast, cimsrb
+  end type IstArgsType
+
+  !> @brief Arguments of the flow and budget stages run from Rust
+  !<
+  type, bind(C) :: IstFlowArgsType
+    type(IstArgsType) :: a
+    type(c_ptr) :: strg, budterm
+  end type IstFlowArgsType
 
   !> @brief Immobile storage and transfer
   !!
@@ -80,6 +97,7 @@ module GwtIstModule
     real(DP), pointer, contiguous :: decay_sorbed(:) => null() !< first or zero order rate constant for sorbed mass
     real(DP), pointer, contiguous :: strg(:) => null() !< mass transfer rate
     real(DP) :: budterm(2, NBDITEMS) !< immmobile domain mass summaries
+    type(IstFlowArgsType) :: rsflow !< flow and budget stage arguments for Rust
     class(IsothermType), pointer :: isotherm => null() !< pointer to isotherm object
 
   contains
@@ -106,18 +124,9 @@ module GwtIstModule
     procedure :: get_thetaim
     procedure, private :: ist_allocate_arrays
     procedure, private :: ist_args
+    procedure :: bnd_flow_args => ist_flow_args
 
   end type GwtIstType
-
-  !> @brief Arrays of the Rust immobile domain kernels
-  !<
-  type, bind(C) :: IstArgsType
-    integer(c_int) :: nodes, idcy, isrb, ndecay, nsrb, nsp2, ndcys, ndsorbed
-    real(c_double) :: delt
-    type(c_ptr) :: area, top, bot, ia, ibound, gwfsat, volfrac, porosity, &
-                   zetaim, bulk_density, distcoef, sp2, decay, decay_sorbed, &
-                   cimold, cimnew, decaylast, decayslast, cimsrb
-  end type IstArgsType
 
   interface
     function gwt_ist_rs_fc(a, kiter, rhs, ipos, val) result(count) &
@@ -343,6 +352,21 @@ contains
     call gwt_ist_rs_cq(this%ist_args(), x, flowja, size(flowja), this%strg, &
                        this%budterm)
   end subroutine ist_cq
+
+  !> @brief Arguments of the flow and budget stages for Rust, which runs
+  !! ist_cq and ist_bd
+  !<
+  function ist_flow_args(this) result(a)
+    class(GwtIstType), target :: this
+    type(BndFlowArgsType) :: a
+    !
+    a = this%BndType%bnd_flow_args()
+    this%rsflow%a = this%ist_args()
+    this%rsflow%strg = c_loc(this%strg)
+    this%rsflow%budterm = c_loc(this%budterm)
+    a%kind = BND_FLOW_IST
+    a%pak = c_loc(this%rsflow)
+  end function ist_flow_args
 
   !> @brief Arguments of the Rust immobile domain kernels
   !<
