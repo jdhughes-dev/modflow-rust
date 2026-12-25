@@ -329,6 +329,24 @@ static PARAMS: &[ParamDef] = &[
     },
     ParamDef {
         block: "SOLUTIONGROUP",
+        tag: "GROUP_NUM",
+        mf6var: "GROUP_NUM",
+        ptype: ParamType::Integer,
+        shape: &[],
+        index: IndexKind::None,
+        required: true,
+        in_record: true,
+        tagged: false,
+        preserve_case: false,
+        layered: false,
+        timeseries: false,
+        developmode: false,
+        block_qualified: false,
+        netcdf: false,
+        default: None,
+    },
+    ParamDef {
+        block: "SOLUTIONGROUP",
         tag: "MXITER",
         mf6var: "MXITER",
         ptype: ParamType::Integer,
@@ -459,11 +477,11 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "TIMING", required: true, aggregate: false, block_variable: false },
-    BlockDef { name: "MODELS", required: true, aggregate: true, block_variable: false },
-    BlockDef { name: "EXCHANGES", required: true, aggregate: true, block_variable: false },
-    BlockDef { name: "SOLUTIONGROUP", required: true, aggregate: true, block_variable: true },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "TIMING", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "MODELS", required: true, aggregate: true, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "EXCHANGES", required: true, aggregate: true, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "SOLUTIONGROUP", required: true, aggregate: true, block_variable: true, block_variable_tag: "GROUP_NUM" },
 ];
 
 pub static SIM_NAM: ComponentDef = ComponentDef {

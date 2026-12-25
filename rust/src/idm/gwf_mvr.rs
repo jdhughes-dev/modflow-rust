@@ -60,7 +60,7 @@ static PARAMS: &[ParamDef] = &[
     ParamDef {
         block: "OPTIONS",
         tag: "BUDGET_FILERECORD",
-        mf6var: "BUDGET_FILERECORD",
+        mf6var: "BUDFILEREC",
         ptype: ParamType::Record(&["BUDGET", "FILEOUT", "BUDGETFILE"]),
         shape: &[],
         index: IndexKind::None,
@@ -132,7 +132,7 @@ static PARAMS: &[ParamDef] = &[
     ParamDef {
         block: "OPTIONS",
         tag: "BUDGETCSV_FILERECORD",
-        mf6var: "BUDGETCSV_FILERECORD",
+        mf6var: "BUDCSVFILEREC",
         ptype: ParamType::Record(&["BUDGETCSV", "FILEOUT", "BUDGETCSVFILE"]),
         shape: &[],
         index: IndexKind::None,
@@ -186,7 +186,7 @@ static PARAMS: &[ParamDef] = &[
     ParamDef {
         block: "DIMENSIONS",
         tag: "MAXMVR",
-        mf6var: "MAXMVR",
+        mf6var: "MAXBOUND",
         ptype: ParamType::Integer,
         shape: &[],
         index: IndexKind::None,
@@ -441,10 +441,10 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "DIMENSIONS", required: true, aggregate: false, block_variable: false },
-    BlockDef { name: "PACKAGES", required: true, aggregate: true, block_variable: false },
-    BlockDef { name: "PERIOD", required: true, aggregate: true, block_variable: true },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "DIMENSIONS", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PACKAGES", required: true, aggregate: true, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PERIOD", required: true, aggregate: true, block_variable: true, block_variable_tag: "" },
 ];
 
 pub static GWF_MVR: ComponentDef = ComponentDef {
@@ -452,7 +452,7 @@ pub static GWF_MVR: ComponentDef = ComponentDef {
     subcomponent: "MVR",
     multi_package: false,
     advanced: false,
-    idm: false,
+    idm: true,
     subpackages: &[],
     blocks: BLOCKS,
     params: PARAMS,

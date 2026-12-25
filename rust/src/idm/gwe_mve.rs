@@ -60,7 +60,7 @@ static PARAMS: &[ParamDef] = &[
     ParamDef {
         block: "OPTIONS",
         tag: "BUDGET_FILERECORD",
-        mf6var: "BUDGET_FILERECORD",
+        mf6var: "BUDFILEREC",
         ptype: ParamType::Record(&["BUDGET", "FILEOUT", "BUDGETFILE"]),
         shape: &[],
         index: IndexKind::None,
@@ -132,7 +132,7 @@ static PARAMS: &[ParamDef] = &[
     ParamDef {
         block: "OPTIONS",
         tag: "BUDGETCSV_FILERECORD",
-        mf6var: "BUDGETCSV_FILERECORD",
+        mf6var: "BUDCSVFILEREC",
         ptype: ParamType::Record(&["BUDGETCSV", "FILEOUT", "BUDGETCSVFILE"]),
         shape: &[],
         index: IndexKind::None,
@@ -189,7 +189,7 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
 ];
 
 pub static GWE_MVE: ComponentDef = ComponentDef {
@@ -197,7 +197,7 @@ pub static GWE_MVE: ComponentDef = ComponentDef {
     subcomponent: "MVE",
     multi_package: false,
     advanced: false,
-    idm: false,
+    idm: true,
     subpackages: &[],
     blocks: BLOCKS,
     params: PARAMS,

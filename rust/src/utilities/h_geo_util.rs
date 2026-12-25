@@ -143,6 +143,21 @@ pub fn pseudo_skin(hwd: f64, hbd: &[f64], hpd: &[f64], sd: &[f64]) -> (f64, Vec<
     (sp, qd)
 }
 
+/// Pseudo-skin of a slanted well that crosses a confined layer of
+/// thickness `h` over the length `lw` (not less than `h`), with the well
+/// radius `rw` and the horizontal and vertical conductivities `kh` and `kv`:
+/// Besson (1990, eq. 39), which reduces to eq. 23 for kh = kv.
+pub fn slant_skin(h: f64, lw: f64, rw: f64, kh: f64, kv: f64) -> f64 {
+    let alpha = (kh / kv).sqrt();
+    let cos_theta = h / lw;
+    let alpha2 = alpha * alpha;
+    let gamma = (DONE / alpha2 + cos_theta * cos_theta * (DONE - DONE / alpha2)).sqrt();
+    (DFOUR * rw / (lw * alpha * gamma)).ln()
+        + cos_theta / gamma
+            * ((lw * h).sqrt() / (DFOUR * rw) * DTWO * alpha * gamma.sqrt() / (DONE + DONE / gamma))
+                .ln()
+}
+
 /// Ratio K0(z) / K1(z) of the modified Bessel functions, for z greater
 /// than zero; the asymptotic series of each function for z >= 15, where
 /// its error is about 1e-14.
@@ -172,6 +187,38 @@ mod tests {
         assert_eq!(hyeff(1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0), 1.0);
         assert_eq!(hyeff(1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0), 2.0);
         assert_eq!(hyeff(1.0, 2.0, 3.0, 0.0, 0.0, 0.0, 0.0, 0.0, 1.0, 1), 3.0);
+    }
+
+    #[test]
+    fn vertical_well_has_no_slant_skin() {
+        for kv in [1.0, 0.1, 0.01] {
+            assert!(slant_skin(100.0, 100.0, 1.0, 1.0, kv).abs() < 1e-12);
+        }
+    }
+
+    /// Besson (1990, Table 3), eq. 23 as printed, at h / rw of 100 and 1000
+    #[test]
+    fn slant_skin_matches_besson_table_3() {
+        let lh = [1.0, 1.5, 2.0, 3.0, 4.0, 5.0, 10.0, 20.0];
+        let s100 = [0.0, -1.34, -2.13, -3.06, -3.62, -4.02, -5.09, -5.98];
+        let s1000 = [0.0, -2.11, -3.28, -4.60, -5.35, -5.87, -7.16, -8.16];
+        for i in 0..lh.len() {
+            let sg = slant_skin(100.0, 100.0 * lh[i], 1.0, 1.0, 1.0);
+            assert!((sg - s100[i]).abs() <= 0.01, "L/H {} sg {sg}", lh[i]);
+            let sg = slant_skin(1000.0, 1000.0 * lh[i], 1.0, 1.0, 1.0);
+            assert!((sg - s1000[i]).abs() <= 0.01, "L/H {} sg {sg}", lh[i]);
+        }
+    }
+
+    #[test]
+    fn slant_skin_grows_with_anisotropy() {
+        let lw = 50.0 / (60.0f64).to_radians().cos();
+        let mut prev = f64::MIN;
+        for kv in [1.0, 1.0 / 3.0, 0.1, 0.01] {
+            let sg = slant_skin(50.0, lw, 0.1, 1.0, kv);
+            assert!(sg > prev, "kv {kv} sg {sg}");
+            prev = sg;
+        }
     }
 
     #[test]

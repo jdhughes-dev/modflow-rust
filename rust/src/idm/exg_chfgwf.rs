@@ -243,9 +243,9 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "DIMENSIONS", required: true, aggregate: false, block_variable: false },
-    BlockDef { name: "EXCHANGEDATA", required: true, aggregate: true, block_variable: false },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "DIMENSIONS", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "EXCHANGEDATA", required: true, aggregate: true, block_variable: false, block_variable_tag: "" },
 ];
 
 pub static EXG_CHFGWF: ComponentDef = ComponentDef {

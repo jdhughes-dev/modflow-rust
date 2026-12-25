@@ -765,9 +765,9 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "PACKAGEDATA", required: true, aggregate: true, block_variable: false },
-    BlockDef { name: "PERIOD", required: true, aggregate: true, block_variable: true },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PACKAGEDATA", required: true, aggregate: true, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PERIOD", required: true, aggregate: true, block_variable: true, block_variable_tag: "" },
 ];
 
 pub static GWT_UZT: ComponentDef = ComponentDef {
@@ -776,7 +776,7 @@ pub static GWT_UZT: ComponentDef = ComponentDef {
     multi_package: true,
     advanced: true,
     idm: true,
-    subpackages: &[],
+    subpackages: &["UTL-OBS"],
     blocks: BLOCKS,
     params: PARAMS,
     aggregates: AGGREGATES,

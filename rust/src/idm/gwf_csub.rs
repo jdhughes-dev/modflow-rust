@@ -1359,11 +1359,11 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "DIMENSIONS", required: true, aggregate: false, block_variable: false },
-    BlockDef { name: "GRIDDATA", required: true, aggregate: false, block_variable: false },
-    BlockDef { name: "PACKAGEDATA", required: false, aggregate: true, block_variable: false },
-    BlockDef { name: "PERIOD", required: true, aggregate: true, block_variable: true },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "DIMENSIONS", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "GRIDDATA", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PACKAGEDATA", required: false, aggregate: true, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PERIOD", required: true, aggregate: true, block_variable: true, block_variable_tag: "" },
 ];
 
 pub static GWF_CSUB: ComponentDef = ComponentDef {
@@ -1372,7 +1372,7 @@ pub static GWF_CSUB: ComponentDef = ComponentDef {
     multi_package: false,
     advanced: false,
     idm: true,
-    subpackages: &[],
+    subpackages: &["UTL-OBS"],
     blocks: BLOCKS,
     params: PARAMS,
     aggregates: AGGREGATES,

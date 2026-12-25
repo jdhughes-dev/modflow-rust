@@ -2,11 +2,13 @@
 
 pub mod ffi;
 
+use crate::utilities::constants::DSAME;
 use crate::utilities::constants::{
     DEIGHT, DEM4, DEM6, DEP20, DHALF, DNODATA, DONE, DP9, DPI, DPIO180, DQUARTER, DTWO, DTWOPI,
     DZERO,
 };
-use crate::utilities::h_geo_util::pseudo_skin;
+use crate::utilities::h_geo_util::{pseudo_skin, slant_skin};
+use crate::utilities::math_util::is_close;
 use crate::utilities::smoothing_functions::{
     s_q_saturation, s_q_saturation_derivative, s_quadratic_saturation,
     s_quadratic_saturation_derivative, s_quadratic0sp, s_quadratic0sp_derivative,
@@ -23,6 +25,8 @@ pub const CONDEQN_MEAN: i32 = 4;
 /// Error flags of a saturated conductance.
 pub const SATCOND_TCONTRAST: i32 = 1;
 pub const SATCOND_NEGATIVE: i32 = 2;
+/// a negative conductance from a slant skin larger than the other losses
+pub const SATCOND_NEGATIVE_SLANT: i32 = 4;
 
 /// The GWF cells the wells connect to. Arrays are indexed by reduced node.
 pub struct MawGwf<'a> {
@@ -57,6 +61,9 @@ pub struct Maw<'a> {
     pub imover: i32,
     /// 1 for the partial penetration correction of THIEM connections
     pub ipartpen: i32,
+    /// slant skin of non-vertical connections (PARTIAL_PENETRATION with
+    /// NON_VERTICAL_WELLS)
+    pub islantskin: i32,
     pub satomega: f64,
     pub theta: f64,
     pub kappa: f64,
@@ -208,6 +215,58 @@ pub fn partial_penetration_term(
     } else {
         DZERO
     }
+}
+
+/// Length of a slanted connection along the well, dz / cos(theta)
+/// (maw_slant_length): the specified connection length `connlen` when
+/// positive, otherwise from the tilt angle `angle` (degrees); zero for a
+/// vertical connection.
+pub fn slant_length(dz: f64, angle: f64, connlen: f64) -> f64 {
+    if connlen > DZERO {
+        connlen
+    } else if angle > DZERO {
+        dz / (angle * DPIO180).cos()
+    } else {
+        DZERO
+    }
+}
+
+/// Thickness and length of the run of slanted connections that includes
+/// connection `icon` (0-based) (maw_slant_run): consecutive slanted
+/// connections (`lslant` positive) whose screens from `botw` to `topw`
+/// meet, listed downward or upward.
+pub fn slant_run(icon: usize, topw: &[f64], botw: &[f64], lslant: &[f64]) -> (f64, f64) {
+    let meet = |a: usize, b: usize| {
+        is_close(botw[a], topw[b], DSAME, DZERO) || is_close(topw[a], botw[b], DSAME, DZERO)
+    };
+    let mut kfirst = icon;
+    while kfirst > 0 {
+        if lslant[kfirst - 1] <= DZERO || !meet(kfirst - 1, kfirst) {
+            break;
+        }
+        kfirst -= 1;
+    }
+    let mut klast = icon;
+    while klast + 1 < lslant.len() {
+        if lslant[klast + 1] <= DZERO || !meet(klast, klast + 1) {
+            break;
+        }
+        klast += 1;
+    }
+    let mut hrun = DZERO;
+    let mut lrun = DZERO;
+    for k in kfirst..=klast {
+        hrun += topw[k] - botw[k];
+        lrun += lslant[k];
+    }
+    (hrun, lrun)
+}
+
+/// Slant skin loss of a connection in a run of slanted connections of
+/// thickness `hrun` and length `lrun` (maw_slant_skin_term): the
+/// pseudo-skin of Besson (1990) divided by 2 pi Kh b (`t2pi`).
+pub fn slant_skin_term(hrun: f64, lrun: f64, radius: f64, kh: f64, kz: f64, t2pi: f64) -> f64 {
+    slant_skin(hrun, lrun, radius, kh, kz) / t2pi
 }
 
 /// Effective radius of a cell for the Thiem equation
@@ -414,9 +473,11 @@ impl Maw<'_> {
         if ieqn == CONDEQN_THIEM || ieqn == CONDEQN_CUMULATIVE {
             lc1 = thiem_term(eradius, self.radius[i], t2pi);
         }
-        // partial penetration loss of a partly screened THIEM connection
+        let thiem_or_cumulative = ieqn == CONDEQN_THIEM || ieqn == CONDEQN_CUMULATIVE;
+        // partial penetration loss of a partly screened THIEM or
+        // CUMULATIVE connection
         let mut lc3 = DZERO;
-        if self.ipartpen != 0 && ieqn == CONDEQN_THIEM {
+        if self.ipartpen != 0 && thiem_or_cumulative {
             lc3 = partial_penetration_term(
                 gwftop,
                 gwfbot,
@@ -428,9 +489,54 @@ impl Maw<'_> {
                 t2pi,
             );
         }
+        // slant skin of a non-vertical THIEM or CUMULATIVE connection, from
+        // its run of slanted connections, which replaces the scaling by the
+        // in-cell screen length
+        let dzw = topw - botw;
+        let mut lw = dzw;
+        if self.inonvert != 0 && dzw > DZERO {
+            lw = connection_length(dzw, self.radius[i], self.angle[jpos], self.connlen[jpos]);
+        }
+        let slant = self.islantskin != 0
+            && dzw > DZERO
+            && (self.angle[jpos] > DZERO || self.connlen[jpos] > DZERO)
+            && thiem_or_cumulative;
+        let mut lc4 = DZERO;
+        if slant {
+            let nc = self.ngwfnodes[i] as usize;
+            let mut topws = vec![DZERO; nc];
+            let mut botws = vec![DZERO; nc];
+            let mut lslant = vec![DZERO; nc];
+            for jj in 0..nc {
+                let jjpos = self.jpos(i, jj);
+                topws[jj] = self.topscrn[jjpos];
+                botws[jj] = self.botscrn[jjpos];
+                lslant[jj] = slant_length(
+                    topws[jj] - botws[jj],
+                    self.angle[jjpos],
+                    self.connlen[jjpos],
+                );
+            }
+            let (hrun, lrun) = slant_run(j, &topws, &botws, &lslant);
+            lc4 = slant_skin_term(hrun, lrun, self.radius[i], sqrtk11k22, kz, t2pi);
+        }
         if ieqn == CONDEQN_SKIN || ieqn == CONDEQN_CUMULATIVE {
             let hks = self.hk[jpos];
-            if tthkw * hks > DZERO {
+            if tthkw * hks > DZERO
+                && self.ipartpen != 0
+                && ieqn == CONDEQN_CUMULATIVE
+                && (topw < gwftop || botw > gwfbot)
+            {
+                // skin over the screen of a partly screened connection,
+                // (K / Ks - 1) ln(rs / rw) / (2 pi K bw)
+                tcontrast = transmissivity_contrast(sqrtk11k22, tthkw, hks, tthkw);
+                lc2 = skin_term(
+                    tcontrast,
+                    self.sradius[jpos],
+                    self.radius[i],
+                    DTWOPI * tthkw * sqrtk11k22,
+                );
+            } else if tthkw * hks > DZERO {
                 tcontrast = transmissivity_contrast(sqrtk11k22, tthka, hks, tthkw);
                 // the cumulative equation allows this (MNW2 compatibility)
                 if tcontrast <= 1.0 && ieqn == CONDEQN_SKIN {
@@ -439,23 +545,29 @@ impl Maw<'_> {
                     lc2 = skin_term(tcontrast, self.sradius[jpos], self.radius[i], t2pi);
                 }
             }
+            // the skin acts over the in-cell screen length of a slanted
+            // connection
+            if slant {
+                lc2 = lc2 * dzw / lw;
+            }
         }
         let c = if ieqn == CONDEQN_MEAN {
             mean_conductance(self.hk[jpos], self.radius[i], self.sradius[jpos], tthkw)
-        } else if lc1 + lc2 + lc3 != DZERO {
-            DONE / (lc1 + lc2 + lc3)
+        } else if lc1 + lc2 + lc3 + lc4 != DZERO {
+            DONE / (lc1 + lc2 + lc3 + lc4)
         } else {
             -DNODATA
         };
-        if c < DZERO && ierr & SATCOND_TCONTRAST == 0 {
+        if c < DZERO && ierr & SATCOND_TCONTRAST == 0 && lc4 < DZERO {
+            ierr |= SATCOND_NEGATIVE_SLANT;
+        } else if c < DZERO && ierr & SATCOND_TCONTRAST == 0 {
             ierr |= SATCOND_NEGATIVE;
         }
-        // scale the conductance of a slanted connection by the ratio of the
-        // in-cell screen length to the vertical screen extent
+        // scale the conductance of a slanted connection without the slant
+        // skin by the ratio of the in-cell screen length to the vertical
+        // screen extent (one for a vertical connection)
         let mut csat = c;
-        let dzw = topw - botw;
-        if self.inonvert != 0 && dzw > DZERO {
-            let lw = connection_length(dzw, self.radius[i], self.angle[jpos], self.connlen[jpos]);
+        if !slant && dzw > DZERO {
             csat *= lw / dzw;
         }
         self.satcond[jpos] = csat;

@@ -369,8 +369,8 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: true, aggregate: false, block_variable: false },
-    BlockDef { name: "PERIOD", required: true, aggregate: false, block_variable: true },
+    BlockDef { name: "OPTIONS", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PERIOD", required: true, aggregate: false, block_variable: true, block_variable_tag: "" },
 ];
 
 pub static GWF_EVTA: ComponentDef = ComponentDef {
@@ -379,7 +379,7 @@ pub static GWF_EVTA: ComponentDef = ComponentDef {
     multi_package: true,
     advanced: false,
     idm: true,
-    subpackages: &[],
+    subpackages: &["UTL-OBS"],
     blocks: BLOCKS,
     params: PARAMS,
     aggregates: AGGREGATES,

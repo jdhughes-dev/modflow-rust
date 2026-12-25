@@ -35,6 +35,31 @@ impl UtlObsOptions {
     }
 }
 
+/// Record OUTPUT.
+#[derive(Debug, Clone, PartialEq, Default)]
+pub struct UtlObsOutput {
+    pub fileout: bool,
+    pub obs_output_file_name: Option<String>,
+    pub binary: bool,
+}
+
+impl UtlObsOutput {
+    pub fn from_values(
+        values: &[(&'static ParamDef, Value)],
+    ) -> Result<Self> {
+        let mut s = Self::default();
+        for (p, v) in values {
+            match p.tag {
+                "FILEOUT" => s.fileout = convert::keyword(v)?,
+                "OBS_OUTPUT_FILE_NAME" => s.obs_output_file_name = Some(convert::string(v)?),
+                "BINARY" => s.binary = convert::keyword(v)?,
+                t => return Err(convert::unknown("UtlObsOutput", t)),
+            }
+        }
+        Ok(s)
+    }
+}
+
 /// List CONTINUOUS; columns not read are empty.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct UtlObsContinuousRows {
@@ -64,6 +89,7 @@ impl UtlObsContinuousRows {
 /// Block CONTINUOUS.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct UtlObsContinuous {
+    pub output: Vec<UtlObsOutput>,
     pub continuous: UtlObsContinuousRows,
 }
 
@@ -74,6 +100,7 @@ impl UtlObsContinuous {
         for (p, v) in &b.values {
             #[allow(unreachable_code, clippy::match_single_binding)]
             match p.tag {
+                "OUTPUT" => s.output.push(UtlObsOutput::from_values(convert::record(v)?)?),
                 "CONTINUOUS" => s.continuous = UtlObsContinuousRows::from_table(convert::table(v)?)?,
                 t => {
                     let _ = v;

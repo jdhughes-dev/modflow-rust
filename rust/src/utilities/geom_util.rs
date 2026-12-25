@@ -11,8 +11,26 @@ fn between(x: f64, a: f64, b: f64) -> bool {
 }
 
 /// Whether (x, y) is in the polygon `poly`, counting points on or within
-/// `tol` of an edge (point_in_polygon).
+/// `tol` of an edge or vertex (point_in_polygon).
 pub fn point_in_polygon(x: f64, y: f64, poly: &[[f64; 2]], tol: f64) -> bool {
+    // within tol of a vertex, the distance scaled by the polygon's extent
+    if tol > DZERO {
+        let (mut xmin, mut xmax) = (poly[0][0], poly[0][0]);
+        let (mut ymin, mut ymax) = (poly[0][1], poly[0][1]);
+        for &[px, py] in poly {
+            xmin = xmin.min(px);
+            xmax = xmax.max(px);
+            ymin = ymin.min(py);
+            ymax = ymax.max(py);
+        }
+        let extent = (xmax - xmin).max(ymax - ymin);
+        if poly
+            .iter()
+            .any(|&[px, py]| (px - x).hypot(py - y) * extent <= tol)
+        {
+            return true;
+        }
+    }
     let mut inside = false;
     let [mut xa, mut ya] = poly[poly.len() - 1];
     for &[xb, yb] in poly {

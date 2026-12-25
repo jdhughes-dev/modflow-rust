@@ -20,6 +20,9 @@ pub struct CellFlowsIn<'a> {
     pub facenbr: &'a [i32],
     /// whether the top face is an assigned boundary face
     pub top_is_boundary: bool,
+    /// whether a boundary package removes water from a dry cell directly
+    /// above (has_sink_above)
+    pub sink_above: bool,
     /// saturation status of the cell (CellDefnModule)
     pub isatstat: i32,
     pub source: f64,
@@ -61,11 +64,14 @@ pub fn load_cell_flows(c: &CellFlowsIn, faceflow: &mut [f64]) -> CellFlows {
         }
     }
 
-    // no upward flow through a water table that is not a boundary face
-    // (cap_cell_wt_flow)
-    if !c.top_is_boundary && c.isatstat == SATURATION_WATERTABLE {
-        let q = faceflow[nverts + 2];
-        faceflow[nverts + 2] = if q > DZERO { q } else { DZERO };
+    // no upward flow through a water table that is not a boundary face,
+    // unless a sink in a dry cell above draws it (cap_cell_wt_flow)
+    if !c.top_is_boundary
+        && c.isatstat == SATURATION_WATERTABLE
+        && faceflow[nverts + 2] < DZERO
+        && !c.sink_above
+    {
+        faceflow[nverts + 2] = DZERO;
     }
 
     // any face with outflow (load_cell_no_exit_face)
@@ -109,6 +115,7 @@ mod tests {
                 flowja: &flowja,
                 facenbr: &facenbr,
                 top_is_boundary: false,
+                sink_above: false,
                 isatstat: SATURATION_WATERTABLE,
                 source: 0.0,
                 sink: 0.5,

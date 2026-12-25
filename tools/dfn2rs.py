@@ -131,7 +131,8 @@ def make_module(path: Path, common, idm: bool) -> tuple[str, str]:
             f"    BlockDef {{ name: {_rs_str(b.name)}, "
             f"required: {str(b.required).lower()}, "
             f"aggregate: {str(b.aggregate).lower()}, "
-            f"block_variable: {str(b.block_var).lower()} }},"
+            f"block_variable: {str(b.block_var).lower()}, "
+            f"block_variable_tag: {_rs_str(b.block_var_tag)} }},"
         )
     lines.append("];")
     lines.append("")

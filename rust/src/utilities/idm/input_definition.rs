@@ -66,6 +66,9 @@ pub struct BlockDef {
     pub aggregate: bool,
     /// header carries a value, e.g. BEGIN PERIOD 1
     pub block_variable: bool,
+    /// the param a repeated block's header holds, e.g. OUTPUT in BEGIN
+    /// CONTINUOUS FILEOUT name; empty for a numbered or single block
+    pub block_variable_tag: &'static str,
 }
 
 /// Component (simulation, model, or package) definition.

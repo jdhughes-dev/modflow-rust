@@ -261,8 +261,8 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "GRIDDATA", required: true, aggregate: false, block_variable: false },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "GRIDDATA", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
 ];
 
 pub static CHF_DFW: ComponentDef = ComponentDef {
@@ -271,7 +271,7 @@ pub static CHF_DFW: ComponentDef = ComponentDef {
     multi_package: false,
     advanced: false,
     idm: true,
-    subpackages: &[],
+    subpackages: &["UTL-OBS"],
     blocks: BLOCKS,
     params: PARAMS,
     aggregates: AGGREGATES,

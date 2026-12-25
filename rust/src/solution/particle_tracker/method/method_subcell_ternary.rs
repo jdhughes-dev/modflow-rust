@@ -294,10 +294,6 @@ impl SubcellTri {
         } else {
             (lateral_face, e.lateral.texit)
         };
-        if dtexit < DZERO {
-            events[n] = terminate;
-            return n + 1;
-        }
         let mut texit = t0 + dtexit;
 
         // snap an exit within tolerance of the step end

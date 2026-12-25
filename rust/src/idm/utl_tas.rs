@@ -167,6 +167,24 @@ static PARAMS: &[ParamDef] = &[
     },
     ParamDef {
         block: "TIME",
+        tag: "TIME_FROM_MODEL_START",
+        mf6var: "TIME_FROM_MODEL_START",
+        ptype: ParamType::Double,
+        shape: &[],
+        index: IndexKind::None,
+        required: true,
+        in_record: true,
+        tagged: false,
+        preserve_case: false,
+        layered: false,
+        timeseries: false,
+        developmode: false,
+        block_qualified: false,
+        netcdf: false,
+        default: None,
+    },
+    ParamDef {
+        block: "TIME",
         tag: "TAS_ARRAY",
         mf6var: "TAS_ARRAY",
         ptype: ParamType::DoubleArray(1),
@@ -189,9 +207,9 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "ATTRIBUTES", required: true, aggregate: false, block_variable: false },
-    BlockDef { name: "TIME", required: true, aggregate: false, block_variable: true },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "ATTRIBUTES", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "TIME", required: true, aggregate: false, block_variable: true, block_variable_tag: "TIME_FROM_MODEL_START" },
 ];
 
 pub static UTL_TAS: ComponentDef = ComponentDef {

@@ -1,24 +1,22 @@
 module MethodDisModule
 
   use iso_c_binding, only: c_int, c_double
-  use KindModule, only: DP, I4B, LGP
-  use ConstantsModule, only: DONE
-  use MethodModule, only: MethodType, LEVEL_FEATURE
-  use MethodModelModule, only: MethodModelType, prt_mm_rs_map_z
-  use MethodCellPollockModule, only: MethodCellPollockType, &
-                                     create_method_cell_pollock
-  use MethodCellPassToBotModule, only: MethodCellPassToBotType, &
-                                       create_method_cell_ptb
+  use KindModule, only: DP, I4B
+  use ConstantsModule, only: DONE, DZERO
+  use MethodModule, only: MethodType
+  use MethodModelModule, only: MethodModelType
+  use MethodCellPollockModule, only: create_method_cell_pollock
+  use MethodCellPassToBotModule, only: create_method_cell_ptb
   use CellModule
   use CellDefnModule
   use CellRectModule
-  use CellUtilModule, only: PolyCellArgsType, CellRectArgsType, &
-                            poly_cell_args, set_cell_rect
   use ParticleModule
   use PrtFmiModule, only: PrtFmiType
   use DisModule, only: DisType
   use GeomUtilModule, only: get_ijk, get_jk
   use MathUtilModule, only: is_close
+  use CellUtilModule, only: PolyCellArgsType, CellRectArgsType, &
+                            poly_cell_args, set_cell_rect
   implicit none
 
   private
@@ -38,17 +36,10 @@ module MethodDisModule
 
   type, extends(MethodModelType) :: MethodDisType
     private
-    type(MethodCellPollockType), pointer :: method_cell_plck => null()
-    type(MethodCellPassToBotType), pointer :: method_cell_ptb => null()
   contains
     procedure, public :: apply => apply_dis !< apply the DIS tracking method
     procedure, public :: deallocate !< deallocate arrays and scalars
     procedure, public :: load => load_dis !< load the method
-    procedure, public :: pass => pass_dis !< pass the particle to the next domain
-    procedure :: get_top !< get cell top elevation
-    procedure :: update_flowja !< load intercell mass flows
-    procedure :: load_particle !< load particle properties
-    procedure :: load_cell_properties !< load basic cell properties
     procedure :: load_cell_neighbors !< load cell face neighbors
     procedure :: load_cell_defn !< load cell definition from the grid
     procedure :: load_cell !< load cell geometry and flows
@@ -87,7 +78,6 @@ contains
     deallocate (this%method_cell_ptb)
   end subroutine deallocate
 
-  !> @brief Load the cell's local geometry and face velocities
   subroutine load_cell(this, ic, cell)
     ! dummy
     class(MethodDisType), intent(inout) :: this
@@ -149,124 +139,6 @@ contains
     end select
   end subroutine load_dis
 
-  !> @brief Load cell properties into the particle, including
-  ! the z coordinate, entry face, and node and layer numbers.
-  subroutine load_particle(this, cell, particle)
-    use ParticleModule, only: TERM_BOUNDARY
-    use ParticleEventModule, only: TERMINATE
-    ! dummy
-    class(MethodDisType), intent(inout) :: this
-    type(CellRectType), pointer, intent(inout) :: cell
-    type(ParticleType), pointer, intent(inout) :: particle
-    ! local
-    integer(I4B) :: ic
-    integer(I4B) :: icu
-    integer(I4B) :: ilay
-    integer(I4B) :: irow
-    integer(I4B) :: icol
-    integer(I4B) :: inface
-    integer(I4B) :: idiag
-    integer(I4B) :: inbr
-    integer(I4B) :: ipos
-    real(DP) :: z
-
-    select type (dis => this%fmi%dis)
-    type is (DisType)
-      ! compute reduced/user node numbers and layer
-      inface = particle%iboundary(LEVEL_FEATURE)
-      inbr = cell%defn%facenbr(inface)
-      idiag = this%fmi%dis%con%ia(cell%defn%icell)
-      ipos = idiag + inbr
-      ic = dis%con%ja(ipos)
-      icu = dis%get_nodeuser(ic)
-      call get_ijk(icu, dis%nrow, dis%ncol, dis%nlay, irow, icol, ilay)
-
-      ! update node numbers and layer
-      particle%itrdomain(LEVEL_FEATURE) = ic
-      particle%icu = icu
-      particle%ilay = ilay
-
-      ! map/set particle entry face
-      if (inface .eq. 1) then
-        inface = 3
-      else if (inface .eq. 2) then
-        inface = 4
-      else if (inface .eq. 3) then
-        inface = 1
-      else if (inface .eq. 4) then
-        inface = 2
-      else if (inface .eq. 6) then
-        inface = 7
-      else if (inface .eq. 7) then
-        inface = 6
-      end if
-      particle%iboundary(LEVEL_FEATURE) = inface
-
-      ! map z between cells
-      z = particle%z
-      if (inface < 5) then
-        z = prt_mm_rs_map_z(z, cell%defn%top, cell%defn%bot, dis%top(ic), &
-                            dis%bot(ic), this%fmi%gwfsat(ic))
-      end if
-      particle%z = z
-    end select
-  end subroutine load_particle
-
-  !> @brief Update cell-cell flows of particle mass.
-  !! Every particle is currently assigned unit mass.
-  subroutine update_flowja(this, cell, particle)
-    ! dummy
-    class(MethodDisType), intent(inout) :: this
-    type(CellRectType), pointer, intent(inout) :: cell
-    type(ParticleType), pointer, intent(inout) :: particle
-    ! local
-    integer(I4B) :: idiag
-    integer(I4B) :: inbr
-    integer(I4B) :: inface
-    integer(I4B) :: ipos
-
-    inface = particle%iboundary(LEVEL_FEATURE)
-    inbr = cell%defn%facenbr(inface)
-    idiag = this%fmi%dis%con%ia(cell%defn%icell)
-    ipos = idiag + inbr
-
-    ! leaving old cell
-    this%flowja(ipos) = this%flowja(ipos) - DONE
-
-    ! entering new cell
-    this%flowja(this%fmi%dis%con%isym(ipos)) &
-      = this%flowja(this%fmi%dis%con%isym(ipos)) + DONE
-  end subroutine update_flowja
-
-  !> @brief Pass a particle to the next cell, if there is one
-  subroutine pass_dis(this, particle)
-    use ParticleModule, only: TERM_BOUNDARY
-    use ParticleEventModule, only: TERMINATE
-    ! dummy
-    class(MethodDisType), intent(inout) :: this
-    type(ParticleType), pointer, intent(inout) :: particle
-    ! local
-    type(CellRectType), pointer :: cell
-    integer(I4B) :: iface
-    logical(LGP) :: no_neighbors
-
-    select type (c => this%cell)
-    type is (CellRectType)
-      cell => c
-      iface = particle%iboundary(LEVEL_FEATURE)
-      no_neighbors = cell%defn%facenbr(iface) == 0
-
-      ! todo AMP: reconsider when multiple models supported
-      if (no_neighbors) then
-        call this%terminate(particle, status=TERM_BOUNDARY)
-        return
-      end if
-
-      call this%load_particle(cell, particle)
-      call this%update_flowja(cell, particle)
-    end select
-  end subroutine pass_dis
-
   !> @brief Apply the structured tracking method to a particle.
   subroutine apply_dis(this, particle, tmax)
     class(MethodDisType), intent(inout) :: this
@@ -276,19 +148,6 @@ contains
     call this%track(particle, 1, tmax)
   end subroutine apply_dis
 
-  !> @brief Returns a top elevation based on index iatop
-  function get_top(this, iatop) result(top)
-    class(MethodDisType), intent(inout) :: this
-    integer, intent(in) :: iatop
-    double precision :: top
-
-    if (iatop .lt. 0) then
-      top = this%fmi%dis%top(-iatop)
-    else
-      top = this%fmi%dis%bot(iatop)
-    end if
-  end function get_top
-
   !> @brief Loads cell definition from the grid
   subroutine load_cell_defn(this, ic, defn)
     ! dummy
@@ -297,6 +156,9 @@ contains
     type(CellDefnType), pointer, intent(inout) :: defn
 
     call this%load_cell_properties(ic, defn)
+    defn%npolyverts = 4 ! rectangular cell always has 4 vertices
+    defn%can_be_rect = .true.
+    defn%can_be_quad = .false.
     call this%fmi%dis%get_polyverts( &
       defn%icell, &
       defn%polyvert, &
@@ -307,37 +169,6 @@ contains
     call this%load_cell_flows(defn)
 
   end subroutine load_cell_defn
-
-  subroutine load_cell_properties(this, ic, defn)
-    ! dummy
-    class(MethodDisType), intent(inout) :: this
-    integer(I4B), intent(in) :: ic
-    type(CellDefnType), pointer, intent(inout) :: defn
-    ! local
-    integer(I4B) :: irow, icol, ilay, icu
-
-    defn%icell = ic
-    defn%npolyverts = 4 ! rectangular cell always has 4 vertices
-    defn%iatop = get_iatop(this%fmi%dis%get_ncpl(), &
-                           this%fmi%dis%get_nodeuser(ic))
-    defn%top = this%fmi%dis%bot(ic) + &
-               this%fmi%gwfsat(ic) * &
-               (this%fmi%dis%top(ic) - this%fmi%dis%bot(ic))
-    defn%bot = this%fmi%dis%bot(ic)
-    defn%sat = this%fmi%gwfsat(ic)
-    defn%porosity = this%porosity(ic)
-    defn%retfactor = this%retfactor(ic)
-    select type (dis => this%fmi%dis)
-    type is (DisType)
-      icu = dis%get_nodeuser(ic)
-      call get_ijk(icu, dis%nrow, dis%ncol, dis%nlay, irow, icol, ilay)
-      defn%ilay = ilay
-    end select
-    defn%izone = this%izone(ic)
-    defn%can_be_rect = .true.
-    defn%can_be_quad = .false.
-
-  end subroutine load_cell_properties
 
   !> @brief Loads face neighbors to cell definition from the grid.
   !! Assumes cell index and number of vertices are already loaded.

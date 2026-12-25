@@ -297,9 +297,9 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "GRIDDATA", required: true, aggregate: false, block_variable: false },
-    BlockDef { name: "PERIOD", required: false, aggregate: false, block_variable: true },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "GRIDDATA", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PERIOD", required: false, aggregate: false, block_variable: true, block_variable_tag: "" },
 ];
 
 pub static GWF_STO: ComponentDef = ComponentDef {

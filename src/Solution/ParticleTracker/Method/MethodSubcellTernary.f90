@@ -144,11 +144,9 @@ contains
     p%iboundary = particle%iboundary(LEVEL_SUBFEATURE)
     p%iexmeth = particle%iexmeth
 
-    ! Select user tracking times to solve. If this is the last time step
-    ! in the simulation, times falling after the simulation end time are
-    ! only included if the 'extend' option is on, otherwise only times in
-    ! the time step are included.
-    call this%tracktimes%advance()
+    ! Solve for user tracking times in this time step. In the last time
+    ! step of the simulation the selection includes all times after it
+    ! ends, which particles reach only if the 'extend' option is on.
     i0 = 1
     ntimes = 0
     if (this%tracktimes%any()) then

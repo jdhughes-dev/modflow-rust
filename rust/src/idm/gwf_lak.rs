@@ -1629,13 +1629,13 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "DIMENSIONS", required: true, aggregate: false, block_variable: false },
-    BlockDef { name: "PACKAGEDATA", required: true, aggregate: true, block_variable: false },
-    BlockDef { name: "CONNECTIONDATA", required: false, aggregate: true, block_variable: false },
-    BlockDef { name: "TABLES", required: false, aggregate: true, block_variable: false },
-    BlockDef { name: "OUTLETS", required: false, aggregate: true, block_variable: false },
-    BlockDef { name: "PERIOD", required: true, aggregate: true, block_variable: true },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "DIMENSIONS", required: true, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PACKAGEDATA", required: true, aggregate: true, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "CONNECTIONDATA", required: false, aggregate: true, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "TABLES", required: false, aggregate: true, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "OUTLETS", required: false, aggregate: true, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "PERIOD", required: true, aggregate: true, block_variable: true, block_variable_tag: "" },
 ];
 
 pub static GWF_LAK: ComponentDef = ComponentDef {
@@ -1644,7 +1644,7 @@ pub static GWF_LAK: ComponentDef = ComponentDef {
     multi_package: true,
     advanced: true,
     idm: true,
-    subpackages: &["UTL-LAKTAB"],
+    subpackages: &["UTL-LAKTAB", "UTL-OBS"],
     blocks: BLOCKS,
     params: PARAMS,
     aggregates: AGGREGATES,

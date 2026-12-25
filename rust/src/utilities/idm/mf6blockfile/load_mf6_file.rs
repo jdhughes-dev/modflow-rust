@@ -515,7 +515,11 @@ impl<'a> Loader<'a> {
             values.insert(0, (agg, Value::Table(table)));
             self.cur_marks.insert(0, Mark::default());
             Ok(values)
-        } else if let [p] = self.def.block_params(bdef.name).collect::<Vec<_>>()[..]
+        } else if let [p] = self
+            .def
+            .block_params(bdef.name)
+            .filter(|p| p.tag != bdef.block_variable_tag)
+            .collect::<Vec<_>>()[..]
             && !p.tagged
             && matches!(p.ptype, ParamType::DoubleArray(_))
         {
@@ -1097,6 +1101,10 @@ impl<'a> Loader<'a> {
             let p = self.member(block, m)?;
             if self.in_scope(p) {
                 cols.push(p);
+                // a string read to the end of the line is the last column
+                if p.ptype == ParamType::String && p.shape == ["LINELENGTH"] {
+                    break;
+                }
             }
         }
         Ok(cols)

@@ -41,6 +41,24 @@ static PARAMS: &[ParamDef] = &[
     },
     ParamDef {
         block: "CONTINUOUS",
+        tag: "OUTPUT",
+        mf6var: "OUTPUT",
+        ptype: ParamType::Record(&["FILEOUT", "OBS_OUTPUT_FILE_NAME", "BINARY"]),
+        shape: &[],
+        index: IndexKind::None,
+        required: true,
+        in_record: false,
+        tagged: true,
+        preserve_case: false,
+        layered: false,
+        timeseries: false,
+        developmode: false,
+        block_qualified: false,
+        netcdf: false,
+        default: None,
+    },
+    ParamDef {
+        block: "CONTINUOUS",
         tag: "FILEOUT",
         mf6var: "FILEOUT",
         ptype: ParamType::Keyword,
@@ -60,7 +78,7 @@ static PARAMS: &[ParamDef] = &[
     ParamDef {
         block: "CONTINUOUS",
         tag: "OBS_OUTPUT_FILE_NAME",
-        mf6var: "OBS_OUTPUT_FILE_NAME",
+        mf6var: "OBS_OUTPUT_FNAME",
         ptype: ParamType::String,
         shape: &[],
         index: IndexKind::None,
@@ -134,7 +152,7 @@ static PARAMS: &[ParamDef] = &[
         tag: "ID",
         mf6var: "ID",
         ptype: ParamType::String,
-        shape: &[],
+        shape: &["LINELENGTH"],
         index: IndexKind::Index,
         required: true,
         in_record: true,
@@ -175,7 +193,7 @@ static AGGREGATES: &[ParamDef] = &[
         ptype: ParamType::Recarray(&["OBSNAME", "OBSTYPE", "ID", "ID2"]),
         shape: &[],
         index: IndexKind::None,
-        required: true,
+        required: false,
         in_record: false,
         tagged: true,
         preserve_case: false,
@@ -189,8 +207,8 @@ static AGGREGATES: &[ParamDef] = &[
 ];
 
 static BLOCKS: &[BlockDef] = &[
-    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false },
-    BlockDef { name: "CONTINUOUS", required: true, aggregate: true, block_variable: true },
+    BlockDef { name: "OPTIONS", required: false, aggregate: false, block_variable: false, block_variable_tag: "" },
+    BlockDef { name: "CONTINUOUS", required: false, aggregate: true, block_variable: true, block_variable_tag: "OUTPUT" },
 ];
 
 pub static UTL_OBS: ComponentDef = ComponentDef {
@@ -198,7 +216,7 @@ pub static UTL_OBS: ComponentDef = ComponentDef {
     subcomponent: "OBS",
     multi_package: true,
     advanced: false,
-    idm: false,
+    idm: true,
     subpackages: &[],
     blocks: BLOCKS,
     params: PARAMS,
