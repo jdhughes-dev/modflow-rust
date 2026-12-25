@@ -75,7 +75,7 @@ module TspAptModule
             APT_LATENT, APT_FJF, APT_COND
   public :: APT_LAYOUT_FEATURE, APT_LAYOUT_COND, APT_LAYOUT_UZE
   public :: APT_BUDOBJ_FORTRAN, APT_BUDOBJ_TERMS, APT_BUDOBJ_LKE, &
-            APT_BUDOBJ_MWE, APT_BUDOBJ_SFE
+            APT_BUDOBJ_MWE, APT_BUDOBJ_SFE, APT_BUDOBJ_UZE
 
   ! -- kinds of package terms
   integer(I4B), parameter :: APT_SPEC = 1 !< inflow at a specified value
@@ -92,12 +92,14 @@ module TspAptModule
   integer(I4B), parameter :: APT_LAYOUT_UZE = 2 !< features in the cell rows
   integer(I4B), parameter :: APT_MAXTERM = 8 !< maximum number of package terms
   ! -- budget objects Rust fills: none, the package terms (the fc terms in
-  !    order), or those followed by the conduction term of LKE, MWE, or SFE
+  !    order), or those followed by the conduction term of LKE, MWE, or SFE,
+  !    or by UZE's thermal equilibrium term
   integer(I4B), parameter :: APT_BUDOBJ_FORTRAN = 0
   integer(I4B), parameter :: APT_BUDOBJ_TERMS = 1
   integer(I4B), parameter :: APT_BUDOBJ_LKE = 2
   integer(I4B), parameter :: APT_BUDOBJ_MWE = 3
   integer(I4B), parameter :: APT_BUDOBJ_SFE = 4
+  integer(I4B), parameter :: APT_BUDOBJ_UZE = 5
 
   !> @brief Budget term arrays passed to Rust
   type, bind(C) :: BudTermArgsType

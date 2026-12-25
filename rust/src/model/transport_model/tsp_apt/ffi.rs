@@ -9,7 +9,7 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{Apt, BudObjPositions, BudObjTerm, BudTerm, COND_NONE, Term};
+use super::{Apt, BudObjPositions, BudObjTerm, BudTerm, COND_NONE, COND_UZE, Term};
 use crate::model::model_utilities::boundary_package::cq_simrate;
 use crate::model::model_utilities::boundary_package::ffi::{values, values_mut};
 use crate::model::model_utilities::discretization_base::ffi::size;
@@ -376,7 +376,8 @@ pub struct AptCqArgs {
 /// diagonal of `flowja` (bnd_cq), the storage rates, the feature values
 /// copied to the flow package, and the budget object with its table.
 /// Returns false, having changed only the budget table, which it starts
-/// over, when the table's names do not match, for the Fortran to report.
+/// over, when the table's names do not match, for the Fortran to report,
+/// or when a UZE term is too short for its thermal equilibrium term.
 ///
 /// # Safety
 /// `nodelist`, `simvals` hold `nbound` values; `ibound` and `x` the model
@@ -414,14 +415,6 @@ pub unsafe fn run_cq_stage(
         let mut m = apt(&c.a);
         let targs = &c.terms[..size(c.nterm)];
         let terms: Vec<Term> = targs.iter().map(|t| term(t)).collect();
-        m.cfupdate(hcof, rhs);
-        cq_simrate(nodelist, ibound, ia, hcof, rhs, x, flowja, simvals);
-        m.storage_rates(qsto);
-        m.copy_to_flow_package(
-            size(c.iauxfpconc),
-            size(c.fpnaux),
-            values_mut(c.fpauxvar, size(c.nfpauxvar)),
-        );
         let mut bud: Vec<BudObjTerm> = budargs
             .iter()
             .map(|b| {
@@ -438,6 +431,19 @@ pub unsafe fn run_cq_stage(
                 }
             })
             .collect();
+        // UZE's thermal equilibrium term reads an entry of each term for
+        // each connection; a term with fewer is left to the Fortran
+        if c.icond == COND_UZE && !m.thermal_equilibrium_fits(&bud, size(c.idxlastpak) - 1) {
+            return false;
+        }
+        m.cfupdate(hcof, rhs);
+        cq_simrate(nodelist, ibound, ia, hcof, rhs, x, flowja, simvals);
+        m.storage_rates(qsto);
+        m.copy_to_flow_package(
+            size(c.iauxfpconc),
+            size(c.fpnaux),
+            values_mut(c.fpauxvar, size(c.nfpauxvar)),
+        );
         let naux = size(c.naux);
         let idx = m.fill_budobj(
             &terms,
@@ -466,7 +472,8 @@ pub unsafe fn run_cq_stage(
                 x,
                 size(c.maxbound),
                 ia,
-                &mut bud[idx],
+                &mut bud,
+                idx,
                 values_mut(c.ccterm, ncv),
                 simvals,
                 flowja,

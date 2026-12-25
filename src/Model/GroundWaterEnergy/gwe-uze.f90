@@ -37,7 +37,8 @@ module GweUzeModule
   use ObserveModule, only: ObserveType
   use TspAptModule, only: TspAptType, apt_process_obsID, apt_process_obsID12, &
                           AptTermType, APT_EVAP, APT_RATE, APT_SPEC_HCOF, &
-                          APT_LAYOUT_UZE, AptArgsType
+                          APT_LAYOUT_UZE, AptArgsType, &
+                          APT_BUDOBJ_UZE
   use GweInputDataModule, only: GweInputDataType
   use MatrixBaseModule
 
@@ -76,6 +77,7 @@ module GweUzeModule
     procedure :: pak_get_nbudterms => uze_get_nbudterms
     procedure :: pak_setup_budobj => uze_setup_budobj
     procedure :: pak_fill_budobj => uze_fill_budobj
+    procedure :: pak_budobj_kind => uze_budobj_kind
     procedure :: uze_infl_term
     procedure :: uze_rinf_term
     procedure :: uze_uzet_term
@@ -650,6 +652,18 @@ contains
                                              maxlist, .false., .false., &
                                              naux)
   end subroutine uze_setup_budobj
+
+  !> @brief The UZE budget object's package terms are its fc terms in
+  !! order and its thermal equilibrium term, which Rust fills
+  !<
+  function uze_budobj_kind(this, idxcbud) result(kind)
+    class(GweUzeType) :: this
+    integer(I4B), intent(out) :: idxcbud
+    integer(I4B) :: kind
+    !
+    idxcbud = 0
+    kind = APT_BUDOBJ_UZE
+  end function uze_budobj_kind
 
   !> @brief Fill UZE budget object
   !!

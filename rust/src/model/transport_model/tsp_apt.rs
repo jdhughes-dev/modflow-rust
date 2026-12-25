@@ -33,12 +33,14 @@ pub const LAYOUT_UZE: i32 = 2;
 
 /// Conduction terms that follow the package terms of the budget object:
 /// none, LKE's (the cells of its LAKEBED-COND term, the flows of the
-/// features' boundaries corrected by feature), MWE's (by entry), and SFE's
-/// (the GWF term's cells, written for active reaches only).
+/// features' boundaries corrected by feature), MWE's (by entry), SFE's
+/// (the GWF term's cells, written for active reaches only), and UZE's
+/// thermal equilibrium term.
 pub const COND_NONE: i32 = 0;
 pub const COND_LKE: i32 = 1;
 pub const COND_MWE: i32 = 2;
 pub const COND_SFE: i32 = 3;
+pub const COND_UZE: i32 = 4;
 
 /// A flow budget term; `id1` and `id2` are 1-based and `auxvar` is
 /// (naux, maxlist).
@@ -545,11 +547,17 @@ impl Apt<'_> {
         x: &[f64],
         maxbound: usize,
         ia: &[i32],
-        b: &mut BudObjTerm,
+        bud: &mut [BudObjTerm],
+        idx: usize,
         ccterm: &mut [f64],
         simvals: &mut [f64],
         flowja: &mut [f64],
     ) {
+        if kind == COND_UZE {
+            self.fill_thermal_equilibrium(ia, bud, idx, ccterm, simvals, flowja);
+            return;
+        }
+        let b = &mut bud[idx];
         match kind {
             COND_LKE | COND_MWE => {
                 b.reset(maxbound);
@@ -601,6 +609,51 @@ impl Apt<'_> {
                 }
             }
             _ => {}
+        }
+    }
+
+    /// Whether each term of the budget object but the thermal equilibrium
+    /// term at `idx` holds an entry for each feature-cell connection, which
+    /// fill_thermal_equilibrium reads.
+    pub fn thermal_equilibrium_fits(&self, bud: &[BudObjTerm], idx: usize) -> bool {
+        bud.iter()
+            .enumerate()
+            .all(|(i, b)| i == idx || b.flow.len() >= self.gwf.nlist)
+    }
+
+    /// Fill UZE's thermal equilibrium term at `idx` (uze_fill_budobj with
+    /// uze_theq_term): for each feature-cell connection `j` of an active
+    /// feature, minus the sum of entry `j` of every other term, taken from
+    /// the cell's boundary flow `simvals` (by feature) and diagonal of
+    /// `flowja` (`ia` 1-based).
+    pub fn fill_thermal_equilibrium(
+        &self,
+        ia: &[i32],
+        bud: &mut [BudObjTerm],
+        idx: usize,
+        ccterm: &mut [f64],
+        simvals: &mut [f64],
+        flowja: &mut [f64],
+    ) {
+        let gwf = &self.gwf;
+        bud[idx].reset(gwf.nlist);
+        for j in 0..gwf.nlist {
+            let n1 = gwf.id1[j] as usize - 1;
+            let igwfnode = gwf.id2[j] as usize - 1;
+            let mut q = DZERO;
+            if self.iboundpak[n1] != 0 {
+                for (i, b) in bud.iter().enumerate() {
+                    if i != idx {
+                        q -= b.flow[j];
+                    }
+                }
+            }
+            bud[idx].update(n1, igwfnode, q, None);
+            add_cc(ccterm, self.iboundpak, n1, q);
+            if self.iboundpak[n1] != 0 {
+                simvals[n1] -= q;
+                flowja[ia[igwfnode] as usize - 1] -= q;
+            }
         }
     }
 
@@ -801,5 +854,66 @@ mod tests {
         assert_eq!(bud[3].flow[..2], [0.0, -4.0]);
         assert_eq!(ccterm, [0.0, -6.0]);
         assert_eq!(bud[3].id1[..2], [1, 2]);
+    }
+
+    /// The thermal equilibrium term balances the other terms of each
+    /// active feature and moves that heat out of the cell's flows.
+    #[test]
+    fn thermal_equilibrium_balances_the_other_terms() {
+        let gid = [1, 2];
+        let gcell = [1, 2];
+        let gflow = [0.0, 0.0];
+        let mut vnew: [f64; 0] = [];
+        let m = Apt {
+            ncv: 2,
+            layout: LAYOUT_UZE,
+            eqnsclfac: 1.0,
+            delt: 1.0,
+            xnew: &[0.0, 0.0],
+            xnewpak: &[0.0, 0.0],
+            xoldpak: &[0.0, 0.0],
+            iboundpak: &[1, 0],
+            qmfrommvr: &[0.0, 0.0],
+            idxlocnode: &[],
+            idxpakdiag: &[],
+            idxdglo: &[],
+            idxoffdglo: &[],
+            idxsymdglo: &[],
+            idxsymoffdglo: &[],
+            idxfjfdglo: &[],
+            idxfjfoffdglo: &[],
+            gwf: bud_term(&gid, &gcell, &gflow, &[]),
+            sto: None,
+            tmvr: None,
+            fjf: None,
+            ifmvr: false,
+            vnew: &mut vnew,
+            vold: &[],
+            ktf: &[],
+            rfeatthk: &[],
+        };
+        let mut id1 = [[0; 2]; 3];
+        let mut id2 = [[0; 2]; 3];
+        let mut flows = [[1.0, 5.0], [2.0, 6.0], [0.0; 2]];
+        let mut bud: Vec<BudObjTerm> = Vec::new();
+        for ((i1, i2), f) in id1.iter_mut().zip(id2.iter_mut()).zip(flows.iter_mut()) {
+            bud.push(BudObjTerm {
+                nlist: 2,
+                naux: 0,
+                id1: i1,
+                id2: i2,
+                flow: f,
+                auxvar: &mut [],
+                count: 0,
+            });
+        }
+        assert!(m.thermal_equilibrium_fits(&bud, 2));
+        let mut ccterm = [0.0; 2];
+        let mut simvals = [10.0, 20.0];
+        let mut flowja = [0.0, 0.0];
+        m.fill_thermal_equilibrium(&[1, 2], &mut bud, 2, &mut ccterm, &mut simvals, &mut flowja);
+        assert_eq!(bud[2].flow[..2], [-3.0, 0.0]);
+        assert_eq!(simvals, [13.0, 20.0]);
+        assert_eq!(flowja, [3.0, 0.0]);
     }
 }
