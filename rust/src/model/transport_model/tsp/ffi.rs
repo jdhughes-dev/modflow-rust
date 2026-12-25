@@ -29,7 +29,9 @@ use crate::model::model_utilities::xt3d_interface::ffi::{
     Xt3dStageArgs, run_cq_stage as run_xt3d_cq, run_fc_stage as run_xt3d_fc,
 };
 use crate::model::transport_model::tsp_adv::ffi::{AdvArgs, tsp_adv_rs_cq, tsp_adv_rs_fc};
-use crate::model::transport_model::tsp_apt::ffi::{AptFcArgs, run_fc_stage as run_apt_fc_stage};
+use crate::model::transport_model::tsp_apt::ffi::{
+    AptCqArgs, AptFcArgs, run_cq_stage as run_apt_cq_stage, run_fc_stage as run_apt_fc_stage,
+};
 use crate::model::transport_model::tsp_fmi::ffi::{FmiArgs, tsp_fmi_rs_cq, tsp_fmi_rs_fc};
 use crate::model::transport_model::tsp_mvt::ffi::{MvtTermArgs, run_fc_stage as run_mvt_fc_stage};
 use crate::model::transport_model::tsp_ssm::{SsmTerm, ssm_term};
@@ -394,17 +396,20 @@ pub unsafe fn tsp_rs_fc_next(
 // runs (BND_FLOW_ of BoundaryPackage.f90)
 const BND_FLOW_SIMRATE: i32 = 1;
 const BND_FLOW_CONSTANT: i32 = 2;
+const BND_FLOW_APT: i32 = 3;
 
 /// The flow and budget stage arguments of a transport boundary package
 /// (BndFlowArgsType): its kind (0 when the Fortran runs the stages), the
-/// flow of each boundary, and for a constant concentration or temperature
-/// the flows into and out of each constant cell.
+/// flow of each boundary, for a constant concentration or temperature the
+/// flows into and out of each constant cell, and for an advanced transport
+/// package its flow stage arguments.
 #[repr(C)]
 pub struct BndFlowArgs {
     kind: i32,
     simvals: *mut f64,
     ratein: *mut f64,
     rateout: *mut f64,
+    apt: *const AptCqArgs,
 }
 
 /// The flow, budget, and output stage arguments of a transport model
@@ -525,6 +530,18 @@ impl TspFlowArgs {
                     values_mut(self.flowja, self.nja.max(0) as usize),
                     values_mut(f.simvals, nb),
                 ),
+                // apt_cq
+                BND_FLOW_APT => {
+                    return run_apt_cq_stage(
+                        &*f.apt,
+                        values(b.args.nodelist, nb),
+                        values(b.args.ibound, nodes),
+                        grid.ia,
+                        values(a.x, nodes),
+                        values_mut(self.flowja, self.nja.max(0) as usize),
+                        values_mut(f.simvals, nb),
+                    );
+                }
                 BND_FLOW_CONSTANT => {
                     if nb > 0 {
                         gwf_chd_rate(
@@ -621,7 +638,7 @@ impl TspFlowArgs {
             let t = &*self.bndterm.add(i);
             let nb = (*a.bndcf.add(i)).args.nbound.max(0) as usize;
             let (rin, rout) = match f.kind {
-                BND_FLOW_SIMRATE => rate_accumulator(values(f.simvals, nb)),
+                BND_FLOW_SIMRATE | BND_FLOW_APT => rate_accumulator(values(f.simvals, nb)),
                 BND_FLOW_CONSTANT => (
                     rate_accumulator(values(f.ratein, nb)).0,
                     rate_accumulator(values(f.rateout, nb)).0,

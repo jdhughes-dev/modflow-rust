@@ -33,7 +33,7 @@
 module GwtSftModule
 
   use, intrinsic :: iso_c_binding, only: c_loc
-  use KindModule, only: DP, I4B
+  use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: DZERO, DONE, LINELENGTH, DNODATA, LENVARNAME
   use SimModule, only: store_error, store_error_filename
   use MemoryManagerModule, only: mem_setptr
@@ -85,6 +85,7 @@ module GwtSftModule
     procedure :: pak_get_nbudterms => sft_get_nbudterms
     procedure :: pak_setup_budobj => sft_setup_budobj
     procedure :: pak_fill_budobj => sft_fill_budobj
+    procedure :: pak_budobj_from_terms => sft_budobj_from_terms
     procedure :: sft_rain_term
     procedure :: sft_evap_term
     procedure :: sft_roff_term
@@ -471,6 +472,16 @@ contains
                                              maxlist, .false., .false., &
                                              naux)
   end subroutine sft_setup_budobj
+
+  !> @brief The SFT budget object's package terms are its fc terms in
+  !! order, which Rust fills
+  !<
+  function sft_budobj_from_terms(this) result(l)
+    class(GwtSftType) :: this
+    logical(LGP) :: l
+    !
+    l = .true.
+  end function sft_budobj_from_terms
 
   !> @brief Copy flow terms into this%budobj
   !<

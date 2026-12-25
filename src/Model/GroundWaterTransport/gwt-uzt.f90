@@ -26,7 +26,7 @@
 
 module GwtUztModule
 
-  use KindModule, only: DP, I4B
+  use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: DZERO, DONE, LINELENGTH, DNODATA, LENVARNAME
   use SimModule, only: store_error, store_error_filename
   use MemoryManagerModule, only: mem_setptr
@@ -67,6 +67,7 @@ module GwtUztModule
     procedure :: pak_get_nbudterms => uzt_get_nbudterms
     procedure :: pak_setup_budobj => uzt_setup_budobj
     procedure :: pak_fill_budobj => uzt_fill_budobj
+    procedure :: pak_budobj_from_terms => uzt_budobj_from_terms
     procedure :: uzt_infl_term
     procedure :: uzt_rinf_term
     procedure :: uzt_uzet_term
@@ -438,6 +439,16 @@ contains
                                                naux)
     end if
   end subroutine uzt_setup_budobj
+
+  !> @brief The UZT budget object's package terms are its fc terms in
+  !! order, which Rust fills
+  !<
+  function uzt_budobj_from_terms(this) result(l)
+    class(GwtUztType) :: this
+    logical(LGP) :: l
+    !
+    l = .true.
+  end function uzt_budobj_from_terms
 
   !> @brief Copy flow terms into this%budobj
   subroutine uzt_fill_budobj(this, idx, x, flowja, ccratin, ccratout)

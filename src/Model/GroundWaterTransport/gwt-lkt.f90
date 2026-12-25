@@ -33,7 +33,7 @@
 !
 module GwtLktModule
 
-  use KindModule, only: DP, I4B
+  use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: DZERO, DONE, LINELENGTH, DNODATA, LENVARNAME
   use SimModule, only: store_error, store_error_filename
   use MemoryManagerModule, only: mem_setptr
@@ -80,6 +80,7 @@ module GwtLktModule
     procedure :: pak_get_nbudterms => lkt_get_nbudterms
     procedure :: pak_setup_budobj => lkt_setup_budobj
     procedure :: pak_fill_budobj => lkt_fill_budobj
+    procedure :: pak_budobj_from_terms => lkt_budobj_from_terms
     procedure :: lkt_rain_term
     procedure :: lkt_evap_term
     procedure :: lkt_roff_term
@@ -482,6 +483,16 @@ contains
                                              maxlist, .false., .false., &
                                              naux)
   end subroutine lkt_setup_budobj
+
+  !> @brief The LKT budget object's package terms are its fc terms in
+  !! order, which Rust fills
+  !<
+  function lkt_budobj_from_terms(this) result(l)
+    class(GwtLktType) :: this
+    logical(LGP) :: l
+    !
+    l = .true.
+  end function lkt_budobj_from_terms
 
   !> @brief Copy flow terms into this%budobj
   !<

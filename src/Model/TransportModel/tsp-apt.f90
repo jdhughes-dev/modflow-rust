@@ -36,9 +36,10 @@
 module TspAptModule
 
   use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr, c_loc, &
-                                                                        c_null_ptr
+                                                                c_null_ptr, c_char
   use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: DZERO, DONE, DEP20, LENFTYPE, LINELENGTH, &
+                             LENBUDTXT, &
                              LENBOUNDNAME, LENPACKAGENAME, NAMEDBOUNDFLAG, &
                              DNODATA, TABLEFT, TABCENTER, TABRIGHT, &
                              TABSTRING, TABUCSTRING, TABINTEGER, TABREAL, &
@@ -46,7 +47,8 @@ module TspAptModule
   use SimModule, only: store_error, store_error_unit, store_error_filename, &
                        count_errors
   use SimVariablesModule, only: errmsg
-  use BndModule, only: BndType, BndCfArgsType, BND_CF_NONE
+  use BndModule, only: BndType, BndCfArgsType, BND_CF_NONE, BndFlowArgsType, &
+                       BND_FLOW_APT
   use BndExtModule, only: BndExtType
   use TspFmiModule, only: TspFmiType
   use BudgetObjectModule, only: BudgetObjectType, budgetobject_cr
@@ -121,6 +123,24 @@ module TspAptModule
     type(AptTermType), dimension(APT_MAXTERM) :: terms
     type(c_ptr) :: addpos, addval
   end type AptFcArgsType
+
+  !> @brief A term of the package budget object passed to Rust; isfjf is 1
+  !! for FLOW-JA-FACE, which the budget table leaves out
+  type, bind(C) :: AptBudObjTermType
+    character(kind=c_char), dimension(LENBUDTXT) :: text
+    integer(c_int) :: isfjf, maxlist, naux
+    type(c_ptr) :: nlist, id1, id2, flow, auxvar
+  end type AptBudObjTermType
+
+  !> @brief Arguments of the flow stage of a package run from Rust
+  type, bind(C) :: AptCqArgsType
+    integer(c_int) :: nbound, nterm, maxbound, naux, iauxfpconc, fpnaux, &
+                      nfpauxvar, nbudterm, idxprepak, idxlastpak
+    type(AptArgsType) :: a
+    type(AptTermType), dimension(APT_MAXTERM) :: terms
+    type(c_ptr) :: hcof, rhs, qsto, ccterm, featureauxvar, fpauxvar, &
+                   budterms, budtable
+  end type AptCqArgsType
 
   interface
     function tsp_apt_rs_fc(a, terms, nterm, neq, rhs, maxadd, ipos, &
@@ -237,6 +257,10 @@ module TspAptModule
     ! -- matrix additions computed in Rust
     integer(I4B), dimension(:), allocatable :: addpos
     real(DP), dimension(:), allocatable :: addval
+    !
+    ! -- flow stage arguments for Rust
+    type(AptCqArgsType) :: rscq
+    type(AptBudObjTermType), dimension(:), allocatable :: rsbudterms
 
   contains
 
@@ -249,6 +273,8 @@ module TspAptModule
     procedure, public :: apt_ad_resync !< made public for sft/sfe
     procedure :: bnd_reset => apt_reset
     procedure :: bnd_cf_args => apt_cf_args
+    procedure :: bnd_flow_args => apt_flow_args
+    procedure :: pak_budobj_from_terms
     procedure :: bnd_fc => apt_fc
     procedure, public :: apt_fc_expanded ! Made public for uze
     procedure, public :: apt_fc_args
@@ -789,6 +815,99 @@ contains
     !
     a = this%cf_args_rs(BND_CF_NONE)
   end function apt_cf_args
+
+  !> @brief Arguments of the flow and budget stages for Rust
+  !!
+  !! Rust runs apt_cq, and bnd_bd after it, for a package with matrix rows,
+  !! no mover of its own, and a budget object whose package terms are its
+  !! fc terms in order.
+  !<
+  function apt_flow_args(this) result(a)
+    class(TspAptType), target :: this
+    type(BndFlowArgsType) :: a
+    ! -- local
+    type(AptCqArgsType), pointer :: c
+    integer(I4B) :: i, j, n
+    character(len=LENBUDTXT) :: flowtype
+    !
+    a = this%BndType%bnd_flow_args()
+    if (this%imatrows == 0 .or. this%imover /= 0 .or. this%nbound == 0) return
+    if (.not. this%pak_budobj_from_terms()) return
+    if (.not. associated(this%budobj)) return
+    !
+    c => this%rscq
+    c%nbound = this%nbound
+    c%maxbound = this%maxbound
+    c%a = this%apt_args()
+    c%nterm = 0
+    call this%pak_fc_terms(c%terms, c%nterm)
+    c%hcof = c_loc(this%hcof)
+    c%rhs = c_loc(this%rhs)
+    c%qsto = c_loc(this%qsto)
+    c%ccterm = c_loc(this%ccterm)
+    c%naux = this%naux
+    c%featureauxvar = c_null_ptr
+    if (this%naux > 0) c%featureauxvar = c_loc(this%featureauxvar)
+    c%iauxfpconc = 0
+    c%fpnaux = 0
+    c%nfpauxvar = 0
+    c%fpauxvar = c_null_ptr
+    if (this%iauxfpconc /= 0) then
+      c%iauxfpconc = this%iauxfpconc
+      c%fpnaux = size(this%flowpackagebnd%auxvar, 1)
+      c%nfpauxvar = size(this%flowpackagebnd%auxvar)
+      c%fpauxvar = c_loc(this%flowpackagebnd%auxvar)
+    end if
+    !
+    ! -- terms of the budget object and its table
+    n = this%budobj%nbudterm
+    if (allocated(this%rsbudterms)) then
+      if (size(this%rsbudterms) /= n) deallocate (this%rsbudterms)
+    end if
+    if (.not. allocated(this%rsbudterms)) allocate (this%rsbudterms(n))
+    do i = 1, n
+      associate (bt => this%budobj%budterm(i), rb => this%rsbudterms(i))
+        flowtype = bt%flowtype
+        do j = 1, LENBUDTXT
+          rb%text(j) = flowtype(j:j)
+        end do
+        rb%isfjf = 0
+        if (trim(adjustl(flowtype)) == 'FLOW-JA-FACE') rb%isfjf = 1
+        rb%maxlist = bt%maxlist
+        rb%naux = bt%naux
+        rb%nlist = c_loc(bt%nlist)
+        rb%id1 = c_null_ptr
+        rb%id2 = c_null_ptr
+        rb%flow = c_null_ptr
+        rb%auxvar = c_null_ptr
+        if (bt%maxlist > 0) then
+          rb%id1 = c_loc(bt%id1)
+          rb%id2 = c_loc(bt%id2)
+          rb%flow = c_loc(bt%flow)
+          if (bt%naux > 0) rb%auxvar = c_loc(bt%auxvar)
+        end if
+      end associate
+    end do
+    c%nbudterm = n
+    c%budterms = c_null_ptr
+    if (n > 0) c%budterms = c_loc(this%rsbudterms)
+    c%budtable = this%budobj%budtable%rs
+    c%idxprepak = this%idxprepak
+    c%idxlastpak = this%idxlastpak
+    !
+    a%kind = BND_FLOW_APT
+    a%apt = c_loc(this%rscq)
+  end function apt_flow_args
+
+  !> @brief Whether the package terms of the budget object are the fc terms
+  !! in order, so that Rust can fill them; packages override this
+  !<
+  function pak_budobj_from_terms(this) result(l)
+    class(TspAptType) :: this
+    logical(LGP) :: l
+    !
+    l = .false.
+  end function pak_budobj_from_terms
 
   subroutine apt_fc(this, rhs, ia, idxglo, matrix_sln)
     ! -- modules

@@ -35,6 +35,7 @@ pub const LAYOUT_UZE: i32 = 2;
 /// (naux, maxlist).
 pub struct BudTerm<'a> {
     pub nlist: usize,
+    pub maxlist: usize,
     pub naux: usize,
     pub id1: &'a [i32],
     pub id2: &'a [i32],
@@ -183,13 +184,8 @@ impl Apt<'_> {
                 (rrate, -rrate, DZERO)
             }
             TERM_FJF => {
-                let ctmp = if qbnd <= DZERO {
-                    self.xnewpak[n1]
-                } else {
-                    self.xnewpak[n2]
-                };
-                let rrate = ctmp * qbnd * f;
-                (rrate, -rrate * f, DZERO)
+                let v = self.fjf_term(&t.bud, j);
+                (v.rrate, v.rhs, v.hcof)
             }
             TERM_COND => {
                 let ctherm = self.ctherm(&t.bud, j);
@@ -366,6 +362,26 @@ impl Apt<'_> {
         }
     }
 
+    /// Upstream-weighted flow between features (apt_fjf_term).
+    fn fjf_term(&self, fjf: &BudTerm, j: usize) -> TermValue {
+        let n1 = fjf.id1[j] as usize - 1;
+        let n2 = fjf.id2[j] as usize - 1;
+        let qbnd = fjf.flow[j];
+        let ctmp = if qbnd <= DZERO {
+            self.xnewpak[n1]
+        } else {
+            self.xnewpak[n2]
+        };
+        let rrate = ctmp * qbnd * self.eqnsclfac;
+        TermValue {
+            n1,
+            n2,
+            rrate,
+            rhs: -rrate * self.eqnsclfac,
+            hcof: DZERO,
+        }
+    }
+
     /// Feature-cell coefficients for the budget (apt_cfupdate).
     pub fn cfupdate(&self, hcof: &mut [f64], rhs: &mut [f64]) {
         for j in 0..self.gwf.nlist {
@@ -390,5 +406,317 @@ impl Apt<'_> {
             }
             qsto[n] = rrate;
         }
+    }
+
+    /// Fill the terms of the package budget object (apt_fill_budobj, with
+    /// the package's pak_fill_budobj given by its `terms` in order), and
+    /// the flows into each constant feature `ccterm`. `hcof` and `rhs` are
+    /// the feature-cell coefficients, `x` the model values, `qsto` the
+    /// storage rates, and `featureauxvar` (naux, ncv).
+    #[allow(clippy::too_many_arguments)]
+    pub fn fill_budobj(
+        &mut self,
+        terms: &[Term],
+        hcof: &[f64],
+        rhs: &[f64],
+        x: &[f64],
+        qsto: &[f64],
+        maxbound: usize,
+        naux: usize,
+        featureauxvar: &[f64],
+        ccterm: &mut [f64],
+        p: &BudObjPositions,
+        bud: &mut [BudObjTerm],
+    ) {
+        ccterm.fill(DZERO);
+        let mut idx = 0;
+        // flow between features, a term even with no connections
+        if p.has_fjf {
+            let b = &mut bud[idx];
+            idx += 1;
+            b.reset(self.fjf.as_ref().map_or(0, |fjf| fjf.maxlist));
+            if let Some(fjf) = &self.fjf {
+                for j in 0..fjf.maxlist {
+                    let v = self.fjf_term(fjf, j);
+                    b.update(v.n1, v.n2, v.rrate, None);
+                    add_cc(ccterm, self.iboundpak, v.n1, v.rrate);
+                }
+            }
+        }
+        // feature-cell connections, relative to the feature
+        let b = &mut bud[idx];
+        b.reset(maxbound);
+        for j in 0..self.gwf.nlist {
+            let n1 = self.gwf.id1[j] as usize - 1;
+            let igwfnode = self.gwf.id2[j] as usize - 1;
+            let mut q = DZERO;
+            if self.iboundpak[n1] != 0 {
+                q = -(hcof[j] * x[igwfnode] - rhs[j]);
+            }
+            b.update(n1, igwfnode, q, None);
+            add_cc(ccterm, self.iboundpak, n1, q);
+        }
+        // the package terms come last, after the terms below
+        idx = p.idxlastpak;
+        // storage, with the mass or energy of each feature
+        let b = &mut bud[idx];
+        idx += 1;
+        b.reset(self.ncv);
+        for n in 0..self.ncv {
+            let (v1, _) = self.get_volumes(n);
+            let aux = [v1 * self.xnewpak[n]];
+            b.update(n, n, qsto[n], Some(&aux));
+            add_cc(ccterm, self.iboundpak, n, qsto[n]);
+        }
+        // to mover, a term even with no entries
+        if p.has_tmvr {
+            let b = &mut bud[idx];
+            idx += 1;
+            b.reset(self.tmvr.as_ref().map_or(0, |tmvr| tmvr.nlist));
+            if let Some(tmvr) = &self.tmvr {
+                for j in 0..tmvr.nlist {
+                    let v = self.tmvr_term(tmvr, j);
+                    b.update(v.n1, v.n2, v.rrate, None);
+                    add_cc(ccterm, self.iboundpak, v.n1, v.rrate);
+                }
+            }
+        }
+        // from mover
+        if self.ifmvr {
+            let b = &mut bud[idx];
+            idx += 1;
+            b.reset(self.ncv);
+            for n in 0..self.ncv {
+                let q = self.qmfrommvr[n];
+                b.update(n, n, q, None);
+                add_cc(ccterm, self.iboundpak, n, q);
+            }
+        }
+        // constant concentration or temperature, before the package terms
+        let b = &mut bud[idx];
+        idx += 1;
+        b.reset(self.ncv);
+        for (n, &q) in ccterm.iter().enumerate() {
+            b.update(n, n, q, None);
+        }
+        // auxiliary variables of the features
+        if naux > 0 {
+            let b = &mut bud[idx];
+            b.reset(self.ncv);
+            for n in 0..self.ncv {
+                b.update(n, n, DZERO, Some(&featureauxvar[n * naux..(n + 1) * naux]));
+            }
+        }
+        // package terms
+        idx = p.idxprepak;
+        for t in terms {
+            let b = &mut bud[idx];
+            idx += 1;
+            b.reset(t.bud.nlist);
+            for j in 0..t.bud.nlist {
+                let v = self.term(t, j);
+                b.update(v.n1, v.n2, v.rrate, None);
+                add_cc(ccterm, self.iboundpak, v.n1, v.rrate);
+            }
+        }
+    }
+
+    /// Copy the feature concentrations or temperatures to the auxiliary
+    /// variable `iauxfpconc` (1-based) of each connection of the flow
+    /// package, whose `fpauxvar` is (fpnaux, nlist) (apt_copy2flowp).
+    pub fn copy_to_flow_package(&self, iauxfpconc: usize, fpnaux: usize, fpauxvar: &mut [f64]) {
+        if iauxfpconc == 0 {
+            return;
+        }
+        for j in 0..self.gwf.nlist {
+            let n = self.gwf.id1[j] as usize - 1;
+            fpauxvar[j * fpnaux + iauxfpconc - 1] = self.xnewpak[n];
+        }
+    }
+}
+
+/// Add a flow to a constant feature's flows (apt_accumulate_ccterm).
+fn add_cc(ccterm: &mut [f64], iboundpak: &[i32], n: usize, rrate: f64) {
+    if iboundpak[n] < 0 {
+        ccterm[n] -= rrate;
+    }
+}
+
+/// The layout of the budget object: whether it starts with a FLOW-JA-FACE
+/// term and has a TO-MVR term, and where the package terms sit, after the term at `idxprepak`
+/// and through `idxlastpak` (0-based counts of the terms before them).
+pub struct BudObjPositions {
+    pub has_fjf: bool,
+    pub has_tmvr: bool,
+    pub idxprepak: usize,
+    pub idxlastpak: usize,
+}
+
+/// A term of the package budget object (BudgetTermType): its entries are
+/// written in order after a reset; `id1` and `id2` are 1-based and
+/// `auxvar` is (naux, maxlist).
+pub struct BudObjTerm<'a> {
+    pub nlist: usize,
+    pub naux: usize,
+    pub id1: &'a mut [i32],
+    pub id2: &'a mut [i32],
+    pub flow: &'a mut [f64],
+    pub auxvar: &'a mut [f64],
+    pub count: usize,
+}
+
+impl BudObjTerm<'_> {
+    /// Start writing `nlist` entries (reset).
+    pub fn reset(&mut self, nlist: usize) {
+        self.nlist = nlist;
+        self.count = 0;
+    }
+
+    /// Write the next entry; `n1` and `n2` are 0-based (update_term).
+    pub fn update(&mut self, n1: usize, n2: usize, q: f64, aux: Option<&[f64]>) {
+        let k = self.count;
+        self.id1[k] = n1 as i32 + 1;
+        self.id2[k] = n2 as i32 + 1;
+        self.flow[k] = q;
+        if let Some(aux) = aux {
+            for i in 0..self.naux {
+                self.auxvar[k * self.naux + i] = aux[i];
+            }
+        }
+        self.count += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn bud_term<'a>(
+        id1: &'a [i32],
+        id2: &'a [i32],
+        flow: &'a [f64],
+        auxvar: &'a [f64],
+    ) -> BudTerm<'a> {
+        BudTerm {
+            nlist: id1.len(),
+            maxlist: id1.len(),
+            naux: if id1.is_empty() {
+                0
+            } else {
+                auxvar.len() / id1.len()
+            },
+            id1,
+            id2,
+            flow,
+            auxvar,
+        }
+    }
+
+    /// Two features, the second at a constant concentration, each with one
+    /// cell connection; one rain term.
+    #[test]
+    fn fill_budobj_orders_terms_and_sums_constant_flows() {
+        let xnew = [1.0, 2.0];
+        let xnewpak = [3.0, 4.0];
+        let xoldpak = [3.0, 4.0];
+        let iboundpak = [1, -1];
+        let gid = [1, 2];
+        let gcell = [1, 2];
+        let gflow = [-1.0, 2.0];
+        let sflow = [0.0, 0.0];
+        let saux = [10.0, 20.0];
+        let mut vnew: [f64; 0] = [];
+        let mut m = Apt {
+            ncv: 2,
+            layout: LAYOUT_FEATURE,
+            eqnsclfac: 1.0,
+            delt: 1.0,
+            xnew: &xnew,
+            xnewpak: &xnewpak,
+            xoldpak: &xoldpak,
+            iboundpak: &iboundpak,
+            qmfrommvr: &[0.0, 0.0],
+            idxlocnode: &[],
+            idxpakdiag: &[],
+            idxdglo: &[],
+            idxoffdglo: &[],
+            idxsymdglo: &[],
+            idxsymoffdglo: &[],
+            idxfjfdglo: &[],
+            idxfjfoffdglo: &[],
+            gwf: bud_term(&gid, &gcell, &gflow, &[]),
+            sto: Some(bud_term(&gid, &gid, &sflow, &saux)),
+            tmvr: None,
+            fjf: None,
+            ifmvr: false,
+            vnew: &mut vnew,
+            vold: &[],
+            ktf: &[],
+            rfeatthk: &[],
+        };
+        let rflow = [0.5, 0.25];
+        let rconc = [2.0, 8.0];
+        let terms = [Term {
+            kind: TERM_SPEC,
+            bud: bud_term(&gid, &gid, &rflow, &[]),
+            conc: &rconc,
+            heatlat: 0.0,
+        }];
+        let mut hcof = [0.0; 2];
+        let mut rhs = [0.0; 2];
+        m.cfupdate(&mut hcof, &mut rhs);
+        let qsto = [0.0, 0.0];
+        let mut ccterm = [9.0; 2];
+        // GWF, RAIN, STORAGE, CONSTANT
+        let mut id1 = [[0; 2]; 4];
+        let mut id2 = [[0; 2]; 4];
+        let mut flow = [[0.0; 2]; 4];
+        let mut aux = [[0.0; 2]; 4];
+        let mut bud: Vec<BudObjTerm> = Vec::new();
+        for (k, (((i1, i2), f), a)) in id1
+            .iter_mut()
+            .zip(id2.iter_mut())
+            .zip(flow.iter_mut())
+            .zip(aux.iter_mut())
+            .enumerate()
+        {
+            let naux = if k == 2 { 1 } else { 0 };
+            bud.push(BudObjTerm {
+                nlist: 0,
+                naux,
+                id1: i1,
+                id2: i2,
+                flow: f,
+                auxvar: &mut a[..naux * 2],
+                count: 0,
+            });
+        }
+        m.fill_budobj(
+            &terms,
+            &hcof,
+            &rhs,
+            &xnew,
+            &qsto,
+            2,
+            0,
+            &[],
+            &mut ccterm,
+            &BudObjPositions {
+                has_fjf: false,
+                has_tmvr: false,
+                idxprepak: 1,
+                idxlastpak: 2,
+            },
+            &mut bud,
+        );
+        // feature 1 loses 1 at its own value 3; feature 2 gains 2 at cell value 2
+        assert_eq!(bud[0].flow[..2], [-3.0, 4.0]);
+        assert_eq!(bud[1].flow[..2], [1.0, 2.0]);
+        assert_eq!(bud[2].auxvar[..2], [30.0, 80.0]);
+        // the constant feature balances its cell inflow only: the package
+        // terms are added after the CONSTANT term is written
+        assert_eq!(bud[3].flow[..2], [0.0, -4.0]);
+        assert_eq!(ccterm, [0.0, -6.0]);
+        assert_eq!(bud[3].id1[..2], [1, 2]);
     }
 }

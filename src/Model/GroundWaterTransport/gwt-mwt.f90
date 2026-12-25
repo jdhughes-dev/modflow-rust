@@ -34,7 +34,7 @@
 !
 module GwtMwtModule
 
-  use KindModule, only: DP, I4B
+  use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: DZERO, LINELENGTH, DNODATA, LENVARNAME
   use SimModule, only: store_error, store_error_filename
   use MemoryManagerModule, only: mem_setptr
@@ -75,6 +75,7 @@ module GwtMwtModule
     procedure :: pak_get_nbudterms => mwt_get_nbudterms
     procedure :: pak_setup_budobj => mwt_setup_budobj
     procedure :: pak_fill_budobj => mwt_fill_budobj
+    procedure :: pak_budobj_from_terms => mwt_budobj_from_terms
     procedure :: mwt_rate_term
     procedure :: mwt_fwrt_term
     procedure :: mwt_rtmv_term
@@ -424,6 +425,16 @@ contains
                                                naux)
     end if
   end subroutine mwt_setup_budobj
+
+  !> @brief The MWT budget object's package terms are its fc terms in
+  !! order, which Rust fills
+  !<
+  function mwt_budobj_from_terms(this) result(l)
+    class(GwtMwtType) :: this
+    logical(LGP) :: l
+    !
+    l = .true.
+  end function mwt_budobj_from_terms
 
   !> @brief Copy flow terms into this%budobj
   !<
