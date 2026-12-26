@@ -7,18 +7,21 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{Obs, Record, digits_option, save_simval};
+use super::{Obs, REC_LINE, Record, digits_option, save_simval};
 use crate::model::model_utilities::boundary_package::ffi::values;
 use crate::model::model_utilities::discretization_base::ffi::size;
+use crate::utilities::input_output::ffi::write_bytes;
 
-/// Fortran routine that writes `nchar` bytes of `line` to unit `iout`, as
-/// text without ending the line (kind 0), as a line (1), or as bytes (2).
-pub type WriteRecord = extern "C" fn(iout: i32, kind: i32, line: *const u8, nchar: i32);
-
-fn write_all(out: Vec<Record>, write: WriteRecord) {
+/// Write each record to the file Rust holds for its unit: text, a line
+/// (ended and flushed), or bytes. The unit of the first record that could
+/// not be written, or 0.
+fn write_all(out: Vec<Record>) -> i32 {
     for (iu, kind, b) in out {
-        write(iu, kind, b.as_ptr(), b.len() as i32);
+        if write_bytes(iu, &b, kind == REC_LINE) != 0 {
+            return iu;
+        }
     }
+    0
 }
 
 /// The observations of a package, with no output files.
@@ -72,12 +75,13 @@ pub unsafe extern "C" fn obs_rs_add_obs(h: &mut Obs, ioutput: i32, name: *const 
     unsafe { h.add_obs(ioutput as usize - 1, values(name, size(len))) }
 }
 
-/// Write the header of each output file.
+/// Write the header of each output file; the unit of a file that could
+/// not be written, or 0.
 #[unsafe(no_mangle)]
-pub extern "C" fn obs_rs_write_headers(h: &Obs, write: WriteRecord) {
+pub extern "C" fn obs_rs_write_headers(h: &Obs) -> i32 {
     let mut out = Vec::new();
     h.headers(&mut out);
-    write_all(out, write);
+    write_all(out)
 }
 
 /// Start a new line in each output file.
@@ -86,18 +90,13 @@ pub extern "C" fn obs_rs_bd_clear(h: &mut Obs) {
     h.bd_clear();
 }
 
-/// Write the values of the observations at time `totim`.
+/// Write the values of the observations at time `totim`; the unit of a
+/// file that could not be written, or 0.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn obs_rs_ot(
-    h: &mut Obs,
-    n: i32,
-    vals: *const f64,
-    totim: f64,
-    write: WriteRecord,
-) {
+pub unsafe extern "C" fn obs_rs_ot(h: &mut Obs, n: i32, vals: *const f64, totim: f64) -> i32 {
     let mut out = Vec::new();
     unsafe { h.ot(values(vals, size(n)), totim, &mut out) };
-    write_all(out, write);
+    write_all(out)
 }
 
 /// The value of an observation after `simval` is saved (see

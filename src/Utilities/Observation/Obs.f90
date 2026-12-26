@@ -127,8 +127,8 @@
 !<
 module ObsModule
 
-  use iso_c_binding, only: c_int, c_char, c_double, c_ptr, c_funptr, &
-                           c_funloc, c_null_ptr, c_associated, c_f_pointer
+  use iso_c_binding, only: c_int, c_char, c_double, c_ptr, c_null_ptr, &
+                           c_associated
   use KindModule, only: DP, I4B, LGP
   use ArrayHandlersModule, only: ExpandArray
   use BaseDisModule, only: DisBaseType
@@ -138,7 +138,8 @@ module ObsModule
                              MAXOBSTYPES, DNODATA, &
                              TABLEFT, LENMEMPATH
   use TableModule, only: TableType, table_cr
-  use InputOutputModule, only: UPCASE, openfile, GetUnit, GetFileFromPath
+  use InputOutputModule, only: UPCASE, openfile, GetUnit, GetFileFromPath, &
+                               rs_write_check
   use ListModule, only: ListType
   use ObsContainerModule, only: ObsContainerType
   use ObserveModule, only: ConstructObservation, ObsDataType, &
@@ -251,24 +252,25 @@ module ObsModule
       character(kind=c_char), dimension(*), intent(in) :: name
       integer(c_int), value :: len
     end subroutine obs_rs_add_obs
-    subroutine obs_rs_write_headers(h, write) &
+    function obs_rs_write_headers(h) result(iufail) &
       bind(C, name='obs_rs_write_headers')
-      import :: c_ptr, c_funptr
+      import :: c_ptr, c_int
       type(c_ptr), value :: h
-      type(c_funptr), value :: write
-    end subroutine obs_rs_write_headers
+      integer(c_int) :: iufail
+    end function obs_rs_write_headers
     subroutine obs_rs_bd_clear(h) bind(C, name='obs_rs_bd_clear')
       import :: c_ptr
       type(c_ptr), value :: h
     end subroutine obs_rs_bd_clear
-    subroutine obs_rs_ot(h, n, vals, totim, write) bind(C, name='obs_rs_ot')
-      import :: c_ptr, c_int, c_double, c_funptr
+    function obs_rs_ot(h, n, vals, totim) result(iufail) &
+      bind(C, name='obs_rs_ot')
+      import :: c_ptr, c_int, c_double
       type(c_ptr), value :: h
       integer(c_int), value :: n
       real(c_double), dimension(*), intent(in) :: vals
       real(c_double), value :: totim
-      type(c_funptr), value :: write
-    end subroutine obs_rs_ot
+      integer(c_int) :: iufail
+    end function obs_rs_ot
     function obs_rs_save_simval(cumulative, current, simval, dnodata) &
       result(v) bind(C, name='obs_rs_save_simval')
       import :: c_int, c_double
@@ -836,41 +838,12 @@ contains
   subroutine build_headers(this)
     ! -- dummy
     class(ObsType), target :: this
-    !
-    call obs_rs_write_headers(this%rs, c_funloc(obs_write_record))
-  end subroutine build_headers
-
-  !> @brief Write a record from Rust to observation output unit iout
-  !!
-  !! A kind of 0 is text that does not end the line, 1 a line, and 2 bytes
-  !! of a binary file.
-  !<
-  subroutine obs_write_record(iout, ikind, line, nchar) bind(C)
-    integer(c_int), value :: iout !< unit
-    integer(c_int), value :: ikind !< kind of record
-    type(c_ptr), value :: line !< record contents
-    integer(c_int), value :: nchar !< number of characters
     ! -- local
-    character(kind=c_char), pointer :: chars(:)
-    character(len=nchar) :: s
-    integer(I4B) :: i
+    integer(I4B) :: iufail
     !
-    if (nchar > 0) then
-      call c_f_pointer(line, chars, [nchar])
-      do i = 1, nchar
-        s(i:i) = chars(i)
-      end do
-    end if
-    select case (ikind)
-    case (0)
-      write (iout, '(a)', advance='NO') s
-    case (1)
-      write (iout, '(a)', advance='YES') s
-      flush (iout)
-    case (2)
-      if (nchar > 0) write (iout) s
-    end select
-  end subroutine obs_write_record
+    iufail = obs_rs_write_headers(this%rs)
+    if (iufail /= 0) call rs_write_check(iufail, 1)
+  end subroutine build_headers
 
   !> @brief Get an array of observations
   !!
@@ -1058,7 +1031,7 @@ contains
       ! -- open the output file
       numspec = 0
       call openfile(numspec, 0, fname, 'OBS OUTPUT', fmtarg, &
-                    accarg, 'REPLACE')
+                    accarg, 'REPLACE', rust_opt=.true.)
       !
       ! -- add output file to list of output files and assign its
       !    FormattedOutput member appropriately
@@ -1129,6 +1102,7 @@ contains
     ! -- local
     integer(I4B) :: i
     integer(I4B) :: numobs
+    integer(I4B) :: iufail
     real(DP), dimension(:), allocatable :: simvals
     class(ObserveType), pointer :: obsrv => null()
     !
@@ -1139,7 +1113,8 @@ contains
       obsrv => this%get_obs(i)
       simvals(i) = obsrv%CurrentTimeStepEndValue
     end do
-    call obs_rs_ot(this%rs, numobs, simvals, totim, c_funloc(obs_write_record))
+    iufail = obs_rs_ot(this%rs, numobs, simvals, totim)
+    if (iufail /= 0) call rs_write_check(iufail, 1)
     deallocate (simvals)
   end subroutine write_obs_simvals
 

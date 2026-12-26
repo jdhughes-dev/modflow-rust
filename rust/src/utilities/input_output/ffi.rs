@@ -9,7 +9,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use std::fs::File;
-use std::io::{self, BufWriter};
+use std::io::{self, BufWriter, Write};
 use std::os::raw::c_char;
 use std::slice::from_raw_parts;
 use std::sync::{LazyLock, Mutex};
@@ -62,6 +62,20 @@ pub(crate) fn write_and_close(
     };
     let closed = units.close(unit).map_or(1, |_| 0);
     status.max(closed)
+}
+
+/// Write `bytes` to the file Rust holds for `unit`, then a new line and a
+/// flush when `end_line`; 0 when written, 1 when the unit is not Rust's or
+/// the write fails.
+pub(crate) fn write_bytes(unit: i32, bytes: &[u8], end_line: bool) -> i32 {
+    with_unit(unit, |w| {
+        w.write_all(bytes)?;
+        if end_line {
+            w.write_all(b"\n")?;
+            w.flush()?;
+        }
+        Ok(())
+    })
 }
 
 /// Create the file `fname` (`len` bytes) for unit `iu`; 0 when it is

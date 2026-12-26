@@ -242,7 +242,7 @@ modflow_sources = files(
     'Model' / 'GroundWaterFlow' / 'gwf-vsc.f90',
     'Model' / 'GroundWaterFlow' / 'gwf-wel.f90',
     upstream_src / 'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-memory.f90',
-    upstream_src / 'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-input.f90',
+    'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-input.f90',
     'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-stress.f90',
     'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-coarse.f90',
     'Model' / 'GroundWaterFlow' / 'submodules' / 'gwf-csub-nodelay.f90',

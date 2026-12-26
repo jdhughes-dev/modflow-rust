@@ -663,8 +663,11 @@ file of each discretization: `write_grid_file` in
 the values, and each grid type (`dis.rs`, `disv.rs`, `disu.rs`,
 `dis2d.rs`, `disv1d.rs`, `disv2d.rs`) lists its variables in the order
 and with the formats of its `write_grb`, which opens the file and hands it
-to Rust. The other binary files (the CSUB output arrays, the observation
-and particle track files) are still opened and written by the Fortran. Arrays printed with a user format are still written by the
+to Rust. Rust also opens and writes the
+CSUB output arrays and the observation output files, text and binary:
+`obs.rs` builds each record and writes it to its unit, ending and
+flushing a line as the Fortran did. Particle track files are still opened
+and written by the Fortran. Arrays printed with a user format are still written by the
 Fortran.
 
 STO: `gwf_sto.rs` computes the default storage terms (formulate,

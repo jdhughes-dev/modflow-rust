@@ -112,7 +112,7 @@ contains
     character(len=*), intent(in), optional :: accarg_opt !< file access, default is 'sequential'
     character(len=*), intent(in), optional :: filstat_opt !< file status, default is 'old'. Use 'REPLACE' for output file.
     integer(I4B), intent(in), optional :: mode_opt !< simulation mode that is evaluated to determine if the file should be opened
-    logical, intent(in), optional :: rust_opt !< Rust opens and writes the file (an unformatted stream output file written only by the binary record writers)
+    logical, intent(in), optional :: rust_opt !< Rust opens and writes the file, which only Rust writes
     ! -- local
     character(len=20) :: fmtarg
     character(len=20) :: accarg
