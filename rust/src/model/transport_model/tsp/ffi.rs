@@ -11,7 +11,7 @@
 
 use super::{
     ADV_CQ, ADV_FC, BND_BD, BND_CF, BND_CQ, BND_FC, BUDGET_FINALIZE, BUDGET_RESET, DSP_CQ, DSP_FC,
-    FLOWJA_DIAGSUM, FLOWJA_ZERO, FMI_BD, FMI_CQ, FMI_FC, MVT_FC, SSM_BD, SSM_CQ, SSM_FC, STO_BD,
+    FLOWJA_DIAGSUM, FLOWJA_ZERO, FMI_BD, FMI_CQ, FMI_FC, MVT_BD, MVT_FC, SSM_BD, SSM_CQ, SSM_FC, STO_BD,
     STO_CQ, STO_EST, STO_FC, STO_MST, TIMES_PRINT, TspPackages, bd_stages, cq_stages, fc_stages,
     ot_stages,
 };
@@ -39,7 +39,9 @@ use crate::model::transport_model::tsp_apt::ffi::{
     AptCqArgs, AptFcArgs, run_cq_stage as run_apt_cq_stage, run_fc_stage as run_apt_fc_stage,
 };
 use crate::model::transport_model::tsp_fmi::ffi::{FmiArgs, tsp_fmi_rs_cq, tsp_fmi_rs_fc};
-use crate::model::transport_model::tsp_mvt::ffi::{MvtTermArgs, run_fc_stage as run_mvt_fc_stage};
+use crate::model::transport_model::tsp_mvt::ffi::{
+    MvtBdArgs, MvtTermArgs, run_bd_stage as run_mvt_bd_stage, run_fc_stage as run_mvt_fc_stage,
+};
 use crate::model::transport_model::tsp_ssm::{SsmTerm, ssm_term};
 use crate::utilities::budget::ffi::{BudgetTermArgs, add_rate_terms};
 use crate::utilities::budget::{Budget, rate_accumulator};
@@ -448,6 +450,8 @@ pub struct TspFlowArgs {
     ssmterm: *const BudgetTermArgs,
     bndterm: *const BudgetTermArgs,
     bnd: *const BndFlowArgs,
+    /// the mover's budget stage arguments, or null
+    mvt: *const MvtBdArgs,
 }
 
 impl TspFlowArgs {
@@ -602,6 +606,7 @@ impl TspFlowArgs {
                     add_rate_terms(budget, values(self.fmiterm, self.nfmiterm.max(0) as usize))
                 }
                 SSM_BD => self.run_ssm_bd(budget),
+                MVT_BD => !self.mvt.is_null() && run_mvt_bd_stage(&*self.mvt),
                 BND_BD => self.run_bnd_bd(budget, ip as usize - 1),
                 _ => false,
             }

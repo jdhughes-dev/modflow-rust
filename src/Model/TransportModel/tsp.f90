@@ -160,6 +160,7 @@ module TransportModelModule
     type(c_ptr) :: ratesto, ratedcyw, ratedcys
     integer(c_int) :: nstoterm, nfmiterm
     type(c_ptr) :: stoterm, fmiterm, ssmterm, bndterm, bnd
+    type(c_ptr) :: mvt !< the mover's budget stage arguments (MvtBdArgsType), or null
   end type TspFlowArgsType
 
   !> @brief The flags of the flow, budget, and output stages of a time step
@@ -595,6 +596,8 @@ contains
       f%bndterm = c_loc(this%rsbndterm)
       f%bnd = c_loc(this%rsbndflow)
     end if
+    f%mvt = c_null_ptr
+    if (this%inmvt > 0) f%mvt = this%mvt%mvt_bd_args()
   end subroutine tsp_rs_flow_args
 
   !> @brief Run one flow, budget, or output stage of the model that Rust

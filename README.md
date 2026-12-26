@@ -967,9 +967,12 @@ than there are connections), which also correct the boundary flows and
 the cells' diagonal flows (`pak_budobj_kind`). It runs IST's flows with
 its kernel (`gwt_ist_rs_cq`). It resets the budget and adds the storage,
 SSM, FMI, SRC, ESL, CNC, CTP, IST (its immobile domain rates), and the
-advanced packages' terms; and it adds the time step's volumes to the
-budget. The Fortran runs the MVT terms, any term whose name does not match
-the budget's, which it reports, and the output control, files, and tables.
+advanced packages' terms; it fills the mover's budget object, the rate
+of each entry moved into a model of the solution (zero unless an advanced
+package receives), with its table (`mvt_bd_args`, `run_bd_stage` in
+`transport_model/tsp_mvt/ffi.rs`); and it adds the time step's volumes to
+the budget. The Fortran runs any term whose name does not match the
+budget's, which it reports, and the output control, files, and tables.
 
 ## IMS
 

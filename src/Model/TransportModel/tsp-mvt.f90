@@ -5,11 +5,11 @@
 module TspMvtModule
 
   use, intrinsic :: iso_c_binding, only: c_int, c_double, c_ptr, c_loc, &
-                                                                        c_null_ptr
+                                         c_null_ptr, c_char
   use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: LINELENGTH, DZERO, LENPAKLOC, &
                              DNODATA, LENPACKAGENAME, TABCENTER, &
-                             LENMODELNAME, LENVARNAME
+                             LENMODELNAME, LENVARNAME, LENBUDTXT
 
   use BaseDisModule, only: DisBaseType
   use NumericalPackageModule, only: NumericalPackageType
@@ -24,6 +24,7 @@ module TspMvtModule
   public :: TspMvtType
   public :: mvt_cr
   public :: MvtTermArgsType
+  public :: MvtBdArgsType
 
   !> @brief Type to store mover-transport flow and concentration for one budget term
   !<í
@@ -67,6 +68,26 @@ module TspMvtModule
     type(c_ptr) :: id1, id2, flow, qty, conc, nodelist, qmfrommvr
   end type MvtTermArgsType
 
+  !> @brief A term of the mover budget object for the budget stage run from
+  !! Rust: its flow type, irc 0 when no model of the solution receives (the
+  !! term is left as it is) and iatp 1 when an advanced transport package
+  !! receives, the water mover's nlist entries (id1, id2, flow) with the
+  !! provider values qty, and the budget object term's nlist and arrays of
+  !! maxlist entries (bid1, bid2, bflow)
+  type, bind(C) :: MvtBdTermType
+    character(kind=c_char), dimension(LENBUDTXT) :: text
+    integer(c_int) :: irc, iatp, nlist, maxlist
+    type(c_ptr) :: id1, id2, flow, qty, bnlist, bid1, bid2, bflow
+  end type MvtBdTermType
+
+  !> @brief Arguments of the budget stage run from Rust (mvt_bd): the
+  !! nterm terms, the scale factor, and the budget object's table
+  type, bind(C) :: MvtBdArgsType
+    integer(c_int) :: nterm
+    real(c_double) :: eqnsclfac
+    type(c_ptr) :: terms, budtable
+  end type MvtBdArgsType
+
   type :: MvrTermType
     logical(LGP) :: prov_is_m1 !< true when provider is in model1, false when in model 2
     real(DP), dimension(:), pointer, contiguous :: qty => null() !< concentration or temperature of provider
@@ -95,6 +116,8 @@ module TspMvtModule
     ! -- mover transport terms
     type(MvrTermType), dimension(:), pointer, contiguous :: mvrterm => null() !< qty and flow per budget term
     type(MvtTermArgsType), dimension(:), allocatable :: rsterms !< mover terms of a solution run from Rust
+    type(MvtBdTermType), dimension(:), allocatable :: rsbdterms !< budget object terms of the budget stage run from Rust
+    type(MvtBdArgsType) :: rsbd !< budget stage arguments for Rust
 
   contains
     procedure :: mvt_init
@@ -104,6 +127,7 @@ module TspMvtModule
     procedure :: mvt_fc
     procedure :: mvt_fill_mvrterm
     procedure :: mvt_fc_args
+    procedure :: mvt_bd_args
     procedure :: mvt_update_qmfrommvr
     procedure :: mvt_cc
     procedure :: mvt_bd
@@ -514,6 +538,71 @@ contains
     call this%mvt_fill_budobj()
   end subroutine mvt_bd
 
+  !> @brief Arguments of the budget stage for Rust, which runs mvt_bd;
+  !! null without the water mover's budget object
+  !<
+  function mvt_bd_args(this) result(p)
+    class(TspMvtType), target :: this
+    type(c_ptr) :: p
+    ! -- local
+    type(MvtBdTermType), pointer :: t
+    type(TspFmiType), pointer :: fmi_rc
+    character(len=LENBUDTXT) :: flowtype
+    integer(I4B) :: i, j, irc, n
+    !
+    p = c_null_ptr
+    if (.not. associated(this%mvrbudobj)) return
+    n = this%mvrbudobj%nbudterm
+    if (allocated(this%rsbdterms)) then
+      if (size(this%rsbdterms) /= n) deallocate (this%rsbdterms)
+    end if
+    if (.not. allocated(this%rsbdterms)) allocate (this%rsbdterms(n))
+    do i = 1, n
+      t => this%rsbdterms(i)
+      associate (mt => this%mvrbudobj%budterm(i), bt => this%budobj%budterm(i))
+        flowtype = bt%flowtype
+        do j = 1, LENBUDTXT
+          t%text(j) = flowtype(j:j)
+        end do
+        t%irc = 0
+        t%iatp = 0
+        call this%set_fmi(i, fmi_rc, .false.)
+        if (associated(fmi_rc)) then
+          t%irc = 1
+          call fmi_rc%get_package_index(mt%text2id2, irc)
+          if (fmi_rc%iatp(irc) /= 0) t%iatp = 1
+        end if
+        t%nlist = mt%nlist
+        t%maxlist = bt%maxlist
+        t%id1 = c_null_ptr
+        t%id2 = c_null_ptr
+        t%flow = c_null_ptr
+        t%qty = c_null_ptr
+        if (mt%nlist > 0) then
+          t%id1 = c_loc(mt%id1)
+          t%id2 = c_loc(mt%id2)
+          t%flow = c_loc(mt%flow)
+          t%qty = c_loc(this%mvrterm(i)%qty)
+        end if
+        t%bnlist = c_loc(bt%nlist)
+        t%bid1 = c_null_ptr
+        t%bid2 = c_null_ptr
+        t%bflow = c_null_ptr
+        if (bt%maxlist > 0) then
+          t%bid1 = c_loc(bt%id1)
+          t%bid2 = c_loc(bt%id2)
+          t%bflow = c_loc(bt%flow)
+        end if
+      end associate
+    end do
+    this%rsbd%nterm = n
+    this%rsbd%eqnsclfac = this%eqnsclfac
+    this%rsbd%terms = c_null_ptr
+    if (n > 0) this%rsbd%terms = c_loc(this%rsbdterms)
+    this%rsbd%budtable = this%budobj%budtable%rs
+    p = c_loc(this%rsbd)
+  end function mvt_bd_args
+
   !> @brief Write mover budget terms
   !<
   subroutine mvt_ot_saveflow(this, icbcfl, ibudfl)
@@ -631,6 +720,7 @@ contains
       !
       ! -- mvrterm
       if (allocated(this%rsterms)) deallocate (this%rsterms)
+      if (allocated(this%rsbdterms)) deallocate (this%rsbdterms)
       if (associated(this%mvrterm)) then
         do i = 1, size(this%mvrterm)
           deallocate (this%mvrterm(i)%qty)
