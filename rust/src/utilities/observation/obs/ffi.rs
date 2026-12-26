@@ -17,7 +17,7 @@ use crate::utilities::input_output::ffi::write_bytes;
 /// not be written, or 0.
 fn write_all(out: Vec<Record>) -> i32 {
     for (iu, kind, b) in out {
-        if write_bytes(iu, &b, kind == REC_LINE) != 0 {
+        if write_bytes(iu, &b, kind == REC_LINE, kind == REC_LINE) != 0 {
             return iu;
         }
     }

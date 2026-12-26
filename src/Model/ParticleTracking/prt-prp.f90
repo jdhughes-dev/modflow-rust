@@ -999,7 +999,7 @@ contains
     use ConstantsModule, only: LENVARNAME, DZERO, MNORMAL
     use MemoryManagerExtModule, only: mem_set_value
     use OpenSpecModule, only: access, form
-    use InputOutputModule, only: getunit, openfile
+    use InputOutputModule, only: getunit, openfile, rs_write_line
     use PrtPrpInputModule, only: PrtPrpParamFoundType
     ! -- dummy variables
     class(PrtPrpType), intent(inout) :: this
@@ -1134,20 +1134,23 @@ contains
       this%itrkout = getunit()
       call openfile(this%itrkout, this%iout, trackfile, 'DATA(BINARY)', &
                     form, access, filstat_opt='REPLACE', &
-                    mode_opt=MNORMAL)
+                    mode_opt=MNORMAL, rust_opt=.true.)
       ! open and write ascii header spec file
       this%itrkhdr = getunit()
       fname = trim(trackfile)//'.hdr'
       call openfile(this%itrkhdr, this%iout, fname, 'CSV', &
-                    filstat_opt='REPLACE', mode_opt=MNORMAL)
-      write (this%itrkhdr, '(a,/,a)') TRACKHEADER, TRACKDTYPES
+                    filstat_opt='REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
+      call rs_write_line(this%itrkhdr, TRACKHEADER)
+      call rs_write_line(this%itrkhdr, TRACKDTYPES)
     end if
 
     if (found%trackcsvfile) then
       this%itrkcsv = getunit()
       call openfile(this%itrkcsv, this%iout, trackcsvfile, 'CSV', &
-                    filstat_opt='REPLACE')
-      write (this%itrkcsv, '(a)') TRACKHEADER
+                    filstat_opt='REPLACE', &
+                    rust_opt=.true.)
+      call rs_write_line(this%itrkcsv, TRACKHEADER)
     end if
 
     ! terminate if any errors were detected

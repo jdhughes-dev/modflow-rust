@@ -64,18 +64,27 @@ pub(crate) fn write_and_close(
     status.max(closed)
 }
 
-/// Write `bytes` to the file Rust holds for `unit`, then a new line and a
-/// flush when `end_line`; 0 when written, 1 when the unit is not Rust's or
-/// the write fails.
-pub(crate) fn write_bytes(unit: i32, bytes: &[u8], end_line: bool) -> i32 {
+/// Write `bytes` to the file Rust holds for `unit`, then a new line when
+/// `end_line`, then flush when `flush`; 0 when written, 1 when the unit is
+/// not Rust's or the write fails.
+pub(crate) fn write_bytes(unit: i32, bytes: &[u8], end_line: bool, flush: bool) -> i32 {
     with_unit(unit, |w| {
         w.write_all(bytes)?;
         if end_line {
             w.write_all(b"\n")?;
+        }
+        if flush {
             w.flush()?;
         }
         Ok(())
     })
+}
+
+/// Write the line `text` (`len` bytes) to the file Rust holds for unit
+/// `iu`; 0 when written, 1 otherwise.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn output_rs_write_line(iu: i32, text: *const c_char, len: i32) -> i32 {
+    write_bytes(iu, unsafe { self::text(text, len) }, true, false)
 }
 
 /// Create the file `fname` (`len` bytes) for unit `iu`; 0 when it is

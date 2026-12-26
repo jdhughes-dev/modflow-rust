@@ -11,7 +11,7 @@ use crate::utilities::fortran_format::g0;
 pub const LENNAME: usize = 40;
 
 /// Bytes in a record: ten integers, five reals, and the name.
-const RECLEN: usize = 10 * 4 + 5 * 8 + LENNAME;
+pub const RECLEN: usize = 10 * 4 + 5 * 8 + LENNAME;
 
 /// Flat record of a particle track event (ParticleTrackRecordType).
 #[repr(C)]
@@ -56,7 +56,8 @@ impl TrackRecord {
         [self.trelease, self.ttrack, self.x, self.y, self.z]
     }
 
-    fn to_bytes(self) -> [u8; RECLEN] {
+    /// The record as a binary track file holds it.
+    pub fn to_bytes(self) -> [u8; RECLEN] {
         let mut b = [0u8; RECLEN];
         let mut k = 0;
         for v in self.ints() {

@@ -12,11 +12,7 @@ use crate::model::model_utilities::boundary_package::ffi::values;
 use crate::solution::particle_tracker::particle::particle_track_event_buffer::{
     TrackBuffer, TrackRecord,
 };
-
-/// Fortran routine that writes a record to unit `iun`: the record if `csv`
-/// is 0, or else the `len` characters of `line`.
-pub type SaveRecord =
-    extern "C" fn(iun: i32, csv: i32, rec: *const TrackRecord, line: *const u8, len: i32);
+use crate::utilities::input_output::ffi::write_bytes;
 
 /// A track manager with a buffer in memory, or in a scratch file if
 /// `scratch`; `istat` is nonzero and the handle null if the scratch file
@@ -85,19 +81,28 @@ pub unsafe extern "C" fn prt_trk_rs_add(
     unsafe { (*t).add((kind - 1) as usize, &*rec) }
 }
 
-/// Write the buffered records with `save` and empty the buffer.
+/// Write the buffered records to the files Rust holds for the track
+/// files, as a CSV line or as the binary record, and empty the buffer; the
+/// unit of the first file that could not be written, or 0.
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn prt_trk_rs_flush(t: *mut ParticleTracks, save: SaveRecord) {
+pub unsafe extern "C" fn prt_trk_rs_flush(t: *mut ParticleTracks) -> i32 {
+    let mut iufail = 0;
     unsafe {
         (*t).flush(|file, rec| {
-            if file.csv {
-                let line = rec.csv_line();
-                save(file.iun, 1, rec, line.as_ptr(), line.len() as i32);
+            if iufail != 0 {
+                return;
+            }
+            let status = if file.csv {
+                write_bytes(file.iun, rec.csv_line().as_bytes(), true, false)
             } else {
-                save(file.iun, 0, rec, std::ptr::null(), 0);
+                write_bytes(file.iun, &rec.to_bytes(), false, false)
+            };
+            if status != 0 {
+                iufail = file.iun;
             }
         });
     }
+    iufail
 }
 
 /// Empty the buffer without writing.

@@ -284,7 +284,7 @@ modflow_sources = files(
     'Model' / 'ParticleTracking' / 'prt.f90',
     'Model' / 'ParticleTracking' / 'prt-fmi.f90',
     upstream_src / 'Model' / 'ParticleTracking' / 'prt-mip.f90',
-    upstream_src / 'Model' / 'ParticleTracking' / 'prt-oc.f90',
+    'Model' / 'ParticleTracking' / 'prt-oc.f90',
     'Model' / 'ParticleTracking' / 'prt-prp.f90',
     upstream_src / 'Model' / 'ModelUtilities' / 'ApiPackage.f90',
     'Model' / 'ModelUtilities' / 'BoundaryPackage.f90',

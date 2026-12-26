@@ -19,7 +19,7 @@ module InputOutputModule
             extract_idnum_or_bndname, urdaux, print_format, BuildFixedFormat, &
             BuildFloatFormat, BuildIntFormat, fseek_stream, get_nwords, &
             u9rdcom, append_processor_id, assign_iounit, &
-            rs_write_check
+            rs_write_check, rs_write_line
 
   !> @brief The binary output files Rust opens and writes, by unit number
   interface
@@ -37,6 +37,14 @@ module InputOutputModule
       integer(c_int), value :: iu
       integer(c_int) :: iopen
     end function output_rs_is_open
+    function output_rs_write_line(iu, text, len) result(istat) &
+      bind(C, name='output_rs_write_line')
+      import :: c_int, c_char
+      integer(c_int), value :: iu
+      character(kind=c_char), dimension(*), intent(in) :: text
+      integer(c_int), value :: len
+      integer(c_int) :: istat
+    end function output_rs_write_line
     function output_rs_ulasav(ichn, buf, txt, ltxt, kstp, kper, pertim, &
                               totim, ncol, nrow, ilay) result(istat) &
       bind(C, name='output_rs_ulasav')
@@ -733,6 +741,15 @@ contains
 
   !> @brief Stop with an error when Rust could not write a record to a
   !! binary output file it holds (istat nonzero)
+  !<
+  subroutine rs_write_line(iu, text)
+    integer(I4B), intent(in) :: iu !< unit number of a file Rust holds
+    character(len=*), intent(in) :: text !< line, written as given
+    !
+    call rs_write_check(iu, output_rs_write_line(iu, text, len(text)))
+  end subroutine rs_write_line
+
+  !> @brief Stop with an error if Rust could not write to unit iu
   !<
   subroutine rs_write_check(iu, istat)
     integer(I4B), intent(in) :: iu !< unit number

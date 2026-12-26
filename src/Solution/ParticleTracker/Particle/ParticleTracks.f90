@@ -20,8 +20,9 @@
 module ParticleTracksModule
 
   use iso_c_binding, only: c_int, c_double, c_char, c_ptr, c_null_ptr, &
-                           c_associated, c_f_pointer, c_funloc, c_funptr
+                           c_associated
   use KindModule, only: DP, I4B, LGP
+  use InputOutputModule, only: rs_write_check
   use ErrorUtilModule, only: pstop
   use ParticleModule, only: ParticleType, ACTIVE
   use ParticleEventModule, only: ParticleEventType
@@ -95,11 +96,12 @@ module ParticleTracksModule
       type(TrackRecordType), intent(in) :: rec
     end subroutine prt_trk_rs_add
 
-    subroutine prt_trk_rs_flush(h, save) bind(C, name='prt_trk_rs_flush')
-      import :: c_ptr, c_funptr
+    function prt_trk_rs_flush(h) result(iufail) &
+      bind(C, name='prt_trk_rs_flush')
+      import :: c_ptr, c_int
       type(c_ptr), value :: h
-      type(c_funptr), value :: save
-    end subroutine prt_trk_rs_flush
+      integer(c_int) :: iufail
+    end function prt_trk_rs_flush
 
     subroutine prt_trk_rs_discard(h) bind(C, name='prt_trk_rs_discard')
       import :: c_ptr
@@ -274,35 +276,12 @@ contains
     call prt_trk_rs_add(this%handle, event_kind(event), rec)
   end subroutine buffer_event
 
-  !> @brief Save an event record to a binary or CSV file.
-  subroutine save_record(iun, csv, rec, line, len) bind(C)
-    integer(c_int), value :: iun
-    integer(c_int), value :: csv
-    type(TrackRecordType), intent(in) :: rec
-    type(c_ptr), value :: line
-    integer(c_int), value :: len
-    character(kind=c_char), pointer :: chars(:)
-    character(len=len) :: text
-    integer(I4B) :: i
-
-    if (csv /= 0) then
-      call c_f_pointer(line, chars, [len])
-      do i = 1, len
-        text(i:i) = chars(i)
-      end do
-      write (iun, '(a)') text
-    else
-      write (iun) &
-        rec%kper, rec%kstp, rec%imdl, rec%iprp, rec%irpt, &
-        rec%ilay, rec%icu, rec%izone, rec%istatus, rec%ireason, &
-        rec%trelease, rec%ttrack, rec%x, rec%y, rec%z, rec%name
-    end if
-  end subroutine save_record
-
   !> @brief Flush the event buffer to disk.
   subroutine flush_buffer(this)
     class(ParticleTracksType) :: this
-    call prt_trk_rs_flush(this%handle, c_funloc(save_record))
+    integer(I4B) :: iufail
+    iufail = prt_trk_rs_flush(this%handle)
+    if (iufail /= 0) call rs_write_check(iufail, 1)
   end subroutine flush_buffer
 
   !> @brief Discard buffered events without writing.
