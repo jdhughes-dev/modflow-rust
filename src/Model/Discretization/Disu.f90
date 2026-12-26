@@ -1203,152 +1203,34 @@ contains
   !<
   subroutine write_grb(this, icelltype)
     ! -- modules
-    use OpenSpecModule, only: access, form
-    use ConstantsModule, only: LENBIGLINE
+    use iso_c_binding, only: c_loc
+    use ConstantsModule, only: DISU
+    use BaseDisModule, only: GrbArgsType
     ! -- dummy
     class(DisuType) :: this
     integer(I4B), dimension(:), intent(in) :: icelltype
     ! -- local
-    integer(I4B) :: i, iunit, ntxt, version
-    integer(I4B), parameter :: lentxt = 100
-    character(len=50) :: txthdr
-    character(len=lentxt) :: txt
-    character(len=LINELENGTH) :: fname
-    character(len=LENBIGLINE) :: crs
-    logical(LGP) :: found_crs
-    ! -- formats
-    character(len=*), parameter :: fmtgrdsave = &
-      "(4X,'BINARY GRID INFORMATION WILL BE WRITTEN TO:', &
-       &/,6X,'UNIT NUMBER: ', I0,/,6X, 'FILE NAME: ', A)"
+    type(GrbArgsType) :: a
     !
-    ! -- Initialize
-    version = 1
-    ntxt = 11
-    if (this%nvert > 0) ntxt = ntxt + 5
-    !
-    call mem_set_value(crs, 'CRS', this%input_mempath, found_crs)
-    !
-    ! -- set version
-    if (found_crs) then
-      ntxt = ntxt + 1
-      version = 2
-    end if
-    !
-    ! -- Open the file
-    fname = trim(this%output_fname)
-    iunit = getunit()
-    write (this%iout, fmtgrdsave) iunit, trim(adjustl(fname))
-    call openfile(iunit, this%iout, trim(adjustl(fname)), 'DATA(BINARY)', &
-                  form, access, 'REPLACE')
-    !
-    ! -- write header information
-    write (txthdr, '(a)') 'GRID DISU'
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    write (txthdr, '(a, i0)') 'VERSION ', version
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    write (txthdr, '(a, i0)') 'NTXT ', ntxt
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    write (txthdr, '(a, i0)') 'LENTXT ', lentxt
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    !
-    ! -- write variable definitions
-    write (txt, '(3a, i0)') 'NODES ', 'INTEGER ', 'NDIM 0 # ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NJA ', 'INTEGER ', 'NDIM 0 # ', this%con%nja
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, 1pg24.15)') 'XORIGIN ', 'DOUBLE ', 'NDIM 0 # ', this%xorigin
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, 1pg24.15)') 'YORIGIN ', 'DOUBLE ', 'NDIM 0 # ', this%yorigin
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, 1pg24.15)') 'ANGROT ', 'DOUBLE ', 'NDIM 0 # ', this%angrot
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'TOP ', 'DOUBLE ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'BOT ', 'DOUBLE ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'IA ', 'INTEGER ', 'NDIM 1 ', this%nodesuser + 1
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'JA ', 'INTEGER ', 'NDIM 1 ', this%con%nja
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'IDOMAIN ', 'INTEGER ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'ICELLTYPE ', 'INTEGER ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    !
-    ! -- if vertices have been read then write additional header information
+    a = this%grb_args()
+    a%nvert = this%nvert
+    a%top = c_loc(this%top1d)
+    a%ntop = size(this%top1d)
+    a%bot = c_loc(this%bot1d)
+    a%nbot = size(this%bot1d)
+    a%idomain = c_loc(this%idomain)
+    a%nidomain = size(this%idomain)
     if (this%nvert > 0) then
-      write (txt, '(3a, i0)') 'VERTICES ', 'DOUBLE ', 'NDIM 2 2 ', this%nvert
-      txt(lentxt:lentxt) = new_line('a')
-      write (iunit) txt
-      write (txt, '(3a, i0)') 'CELLX ', 'DOUBLE ', 'NDIM 1 ', this%nodesuser
-      txt(lentxt:lentxt) = new_line('a')
-      write (iunit) txt
-      write (txt, '(3a, i0)') 'CELLY ', 'DOUBLE ', 'NDIM 1 ', this%nodesuser
-      txt(lentxt:lentxt) = new_line('a')
-      write (iunit) txt
-      write (txt, '(3a, i0)') 'IAVERT ', 'INTEGER ', 'NDIM 1 ', this%nodesuser + 1
-      txt(lentxt:lentxt) = new_line('a')
-      write (iunit) txt
-      write (txt, '(3a, i0)') 'JAVERT ', 'INTEGER ', 'NDIM 1 ', size(this%javert)
-      txt(lentxt:lentxt) = new_line('a')
-      write (iunit) txt
+      a%vertices = c_loc(this%vertices)
+      a%nvertices = size(this%vertices)
+      a%cellxy = c_loc(this%cellxy)
+      a%ncellxy = size(this%cellxy)
+      a%iavert = c_loc(this%iavert)
+      a%niavert = size(this%iavert)
+      a%javert = c_loc(this%javert)
+      a%njavert = size(this%javert)
     end if
-    !
-    ! -- if version 2 write character array headers
-    if (version == 2) then
-      if (found_crs) then
-        write (txt, '(3a, i0)') 'CRS ', 'CHARACTER ', 'NDIM 1 ', &
-          len_trim(crs)
-        txt(lentxt:lentxt) = new_line('a')
-        write (iunit) txt
-      end if
-    end if
-    !
-    ! -- write data
-    write (iunit) this%nodesuser ! nodes
-    write (iunit) this%nja ! nja
-    write (iunit) this%xorigin ! xorigin
-    write (iunit) this%yorigin ! yorigin
-    write (iunit) this%angrot ! angrot
-    write (iunit) this%top1d ! top
-    write (iunit) this%bot1d ! bot
-    write (iunit) this%con%iausr ! ia
-    write (iunit) this%con%jausr ! ja
-    write (iunit) this%idomain ! idomain
-    write (iunit) icelltype ! icelltype
-    !
-    ! -- if vertices have been read then write additional data
-    if (this%nvert > 0) then
-      write (iunit) this%vertices ! vertices
-      write (iunit) (this%cellxy(1, i), i=1, this%nodesuser) ! cellx
-      write (iunit) (this%cellxy(2, i), i=1, this%nodesuser) ! celly
-      write (iunit) this%iavert ! iavert
-      write (iunit) this%javert ! javert
-    end if
-    !
-    ! -- if version 2 write character array data
-    if (version == 2) then
-      if (found_crs) write (iunit) trim(crs) ! crs user input
-    end if
-    !
-    ! -- Close the file
-    close (iunit)
-    !
+    call this%write_grb_rs(DISU, a, icelltype)
   end subroutine write_grb
 
   !> @brief Get reduced node number from user node number

@@ -79,3 +79,11 @@ pub const C3D_STAGGERED: i32 = 2;
 pub const DGRAVITY: f64 = 9.80665;
 /// weir coefficient in SI units
 pub const DCD: f64 = 0.61;
+
+/// Discretization types.
+pub const DIS: i32 = 1;
+pub const DISV: i32 = 2;
+pub const DISU: i32 = 3;
+pub const DISV1D: i32 = 102;
+pub const DIS2D: i32 = 201;
+pub const DISV2D: i32 = 202;

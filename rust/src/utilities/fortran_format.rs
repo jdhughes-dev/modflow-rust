@@ -101,14 +101,22 @@ pub fn g0(x: f64) -> String {
 /// when the value rounds to 0.1 or more and less than 10^d, or zero, and
 /// 1PEw.d otherwise.
 pub fn pg(w: usize, d: usize, x: f64) -> String {
+    pg_e(w, d, None, x)
+}
+
+/// 1PGw.dEe, or 1PGw.d when `e` is none: as `pg`, with e + 2 trailing
+/// blanks and an e-digit exponent.
+pub fn pg_e(w: usize, d: usize, e: Option<usize>, x: f64) -> String {
+    let nb = e.map_or(4, |e| e + 2);
+    let blanks = " ".repeat(nb);
     if x == 0.0 {
-        return format!("{}    ", f(w - 4, d - 1, x));
+        return format!("{}{blanks}", f(w - nb, d - 1, x));
     }
     let (_, k) = digits(x, d);
     if (0..=d as i32).contains(&k) {
-        format!("{}    ", f(w - 4, d - k as usize, x))
+        format!("{}{blanks}", f(w - nb, d - k as usize, x))
     } else {
-        es(w, d, x, None)
+        es(w, d, x, e)
     }
 }
 
@@ -152,6 +160,21 @@ pub fn i(w: usize, n: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pg_e_matches_gfortran() {
+        // gfortran, '(1pg25.15e3)'
+        let want = [
+            (0.0, "    0.00000000000000     "),
+            (1.5, "    1.50000000000000     "),
+            (-123456.789, "   -123456.789000000     "),
+            (1.0e20, "   1.000000000000000E+020"),
+            (2.5e-7, "   2.500000000000000E-007"),
+        ];
+        for (x, s) in want {
+            assert_eq!(pg_e(25, 15, Some(3), x), s);
+        }
+    }
 
     #[test]
     fn matches_gfortran() {

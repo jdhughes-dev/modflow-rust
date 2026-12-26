@@ -18,7 +18,8 @@ module InputOutputModule
             linear_interpolate, lowcase, read_line, GetFileFromPath, &
             extract_idnum_or_bndname, urdaux, print_format, BuildFixedFormat, &
             BuildFloatFormat, BuildIntFormat, fseek_stream, get_nwords, &
-            u9rdcom, append_processor_id, assign_iounit
+            u9rdcom, append_processor_id, assign_iounit, &
+            rs_write_check
 
   !> @brief The binary output files Rust opens and writes, by unit number
   interface

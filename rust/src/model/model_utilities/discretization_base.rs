@@ -3,6 +3,8 @@
 
 pub mod ffi;
 
+use std::io::{self, Write};
+
 use crate::utilities::constants::{DHALF, DONE, DZERO};
 use crate::utilities::sin_cos::sin_cos;
 use crate::utilities::smoothing_functions::s_quadratic_saturation;
@@ -154,6 +156,177 @@ pub fn to_user(nodereduced: &[i32], darray: &[f64], dinact: f64, dtemp: &mut [f6
     }
 }
 
+/// The values a discretization writes to its binary grid file (write_grb).
+/// Arrays hold their values as the Fortran stores them; `vertices` and
+/// `cellxy` hold x, y pairs.
+#[derive(Default)]
+pub struct GridFile<'a> {
+    pub nodesuser: i32,
+    pub nodes: i32,
+    pub nlay: i32,
+    pub nrow: i32,
+    pub ncol: i32,
+    pub ncpl: i32,
+    pub nvert: i32,
+    pub nja: i32,
+    pub xorigin: f64,
+    pub yorigin: f64,
+    pub angrot: f64,
+    pub delr: &'a [f64],
+    pub delc: &'a [f64],
+    pub top: &'a [f64],
+    pub bot: &'a [f64],
+    pub vertices: &'a [f64],
+    pub cellxy: &'a [f64],
+    pub iausr: &'a [i32],
+    pub jausr: &'a [i32],
+    pub idomain: &'a [i32],
+    pub icelltype: &'a [i32],
+    pub iavert: &'a [i32],
+    pub javert: &'a [i32],
+    /// the coordinate reference system, none when not given
+    pub crs: Option<&'a [u8]>,
+}
+
+/// The values of one variable of a binary grid file.
+pub enum GridValue<'a> {
+    Int(i32),
+    Dbl(f64),
+    Ints(&'a [i32]),
+    Dbls(&'a [f64]),
+    /// the first (0) or second (1) value of each pair, `n` pairs
+    Column(&'a [f64], usize, usize),
+    Chars(&'a [u8]),
+}
+
+/// A variable of a binary grid file: its definition line and its values.
+pub struct GridVar<'a> {
+    pub line: String,
+    pub value: GridValue<'a>,
+}
+
+impl<'a> GridVar<'a> {
+    /// An integer scalar.
+    pub fn int(name: &str, v: i32) -> Self {
+        GridVar {
+            line: format!("{name} INTEGER NDIM 0 # {v}"),
+            value: GridValue::Int(v),
+        }
+    }
+
+    /// A double precision scalar shown as `text` in its definition.
+    pub fn dbl(name: &str, text: String, v: f64) -> Self {
+        GridVar {
+            line: format!("{name} DOUBLE NDIM 0 # {text}"),
+            value: GridValue::Dbl(v),
+        }
+    }
+
+    /// An integer array defined with `n` values.
+    pub fn ints(name: &str, n: i32, v: &'a [i32]) -> Self {
+        GridVar {
+            line: format!("{name} INTEGER NDIM 1 {n}"),
+            value: GridValue::Ints(v),
+        }
+    }
+
+    /// A double precision array defined with `n` values.
+    pub fn dbls(name: &str, n: i32, v: &'a [f64]) -> Self {
+        GridVar {
+            line: format!("{name} DOUBLE NDIM 1 {n}"),
+            value: GridValue::Dbls(v),
+        }
+    }
+
+    /// The x (`k` 0) or y (`k` 1) values of the first `n` pairs of `v`.
+    pub fn column(name: &str, n: i32, v: &'a [f64], k: usize) -> Self {
+        GridVar {
+            line: format!("{name} DOUBLE NDIM 1 {n}"),
+            value: GridValue::Column(v, k, n.max(0) as usize),
+        }
+    }
+
+    /// The x, y pairs of `nvert` vertices.
+    pub fn vertices(nvert: i32, v: &'a [f64]) -> Self {
+        GridVar {
+            line: format!("VERTICES DOUBLE NDIM 2 2 {nvert}"),
+            value: GridValue::Dbls(v),
+        }
+    }
+
+    /// The vertex variables of a grid with cell centers for `n` cells:
+    /// VERTICES, CELLX, CELLY, IAVERT, and JAVERT.
+    pub fn vertex_vars(g: &GridFile<'a>, n: i32) -> [Self; 5] {
+        [
+            GridVar::vertices(g.nvert, g.vertices),
+            GridVar::column("CELLX", n, g.cellxy, 0),
+            GridVar::column("CELLY", n, g.cellxy, 1),
+            GridVar::ints("IAVERT", n + 1, g.iavert),
+            GridVar::ints("JAVERT", g.javert.len() as i32, g.javert),
+        ]
+    }
+}
+
+/// A text of `n` bytes: `s` padded with blanks (or cut), ending in a new line.
+fn line(s: &str, n: usize) -> Vec<u8> {
+    let mut b = vec![b' '; n];
+    let k = s.len().min(n - 1);
+    b[..k].copy_from_slice(&s.as_bytes()[..k]);
+    b[n - 1] = b'\n';
+    b
+}
+
+/// Write a binary grid file of `grid_type` with the variables `vars`, and
+/// the CRS of `g` when it has one (version 2): the four header lines, the
+/// definition of each variable, then the values of each.
+pub fn write_grid_file<'a>(
+    w: &mut impl Write,
+    grid_type: &str,
+    g: &GridFile<'a>,
+    mut vars: Vec<GridVar<'a>>,
+) -> io::Result<()> {
+    const LENHDR: usize = 50;
+    const LENTXT: usize = 100;
+    let mut version = 1;
+    if let Some(crs) = g.crs {
+        version = 2;
+        vars.push(GridVar {
+            line: format!("CRS CHARACTER NDIM 1 {}", crs.len()),
+            value: GridValue::Chars(crs),
+        });
+    }
+    w.write_all(&line(&format!("GRID {grid_type}"), LENHDR))?;
+    w.write_all(&line(&format!("VERSION {version}"), LENHDR))?;
+    w.write_all(&line(&format!("NTXT {}", vars.len()), LENHDR))?;
+    w.write_all(&line(&format!("LENTXT {LENTXT}"), LENHDR))?;
+    for v in &vars {
+        w.write_all(&line(&v.line, LENTXT))?;
+    }
+    for v in &vars {
+        match v.value {
+            GridValue::Int(i) => w.write_all(&i.to_ne_bytes())?,
+            GridValue::Dbl(x) => w.write_all(&x.to_ne_bytes())?,
+            GridValue::Ints(a) => {
+                for i in a {
+                    w.write_all(&i.to_ne_bytes())?;
+                }
+            }
+            GridValue::Dbls(a) => {
+                for x in a {
+                    w.write_all(&x.to_ne_bytes())?;
+                }
+            }
+            GridValue::Column(a, k, n) => {
+                for i in 0..n {
+                    w.write_all(&a[2 * i + k].to_ne_bytes())?;
+                }
+            }
+            GridValue::Chars(c) => w.write_all(c)?,
+        }
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,5 +365,26 @@ mod tests {
         let mut nodeuser = [0; 2];
         fill_node_maps(&[1, -1, 0, 1], &mut nodereduced, &mut nodeuser);
         assert_eq!((nodereduced, nodeuser), ([1, -1, 0, 2], [1, 4]));
+    }
+
+    #[test]
+    fn grid_file_layout() {
+        let g = GridFile {
+            nodesuser: 2,
+            iausr: &[1, 2, 3],
+            crs: Some(b"EPSG:26916"),
+            ..Default::default()
+        };
+        let vars = vec![GridVar::int("NODES", 2), GridVar::ints("IA", 3, g.iausr)];
+        let mut out = Vec::new();
+        write_grid_file(&mut out, "DISU", &g, vars).unwrap();
+        assert_eq!(out.len(), 4 * 50 + 3 * 100 + 4 * 4 + 10);
+        assert_eq!(&out[..9], b"GRID DISU");
+        assert_eq!(out[49], b'\n');
+        assert_eq!(&out[100..106], b"NTXT 3");
+        assert_eq!(&out[200..224], b"NODES INTEGER NDIM 0 # 2");
+        assert_eq!(&out[400..421], b"CRS CHARACTER NDIM 1 ");
+        assert_eq!(&out[500..504], &2i32.to_ne_bytes());
+        assert_eq!(&out[out.len() - 10..], b"EPSG:26916");
     }
 }

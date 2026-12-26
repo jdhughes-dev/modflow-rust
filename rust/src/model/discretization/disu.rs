@@ -3,9 +3,10 @@
 pub mod ffi;
 
 use super::dis::Cells;
-use crate::model::model_utilities::discretization_base::Grid;
+use crate::model::model_utilities::discretization_base::{Grid, GridFile, GridVar};
 use crate::model::model_utilities::disv_geom::line_unit_vector;
 use crate::utilities::constants::DZERO;
+use crate::utilities::fortran_format::pg;
 
 /// Unit vector from the center of cell n to the center of its neighbor m,
 /// and the distance between them (connection_vector). Horizontally the
@@ -59,4 +60,27 @@ pub fn finalize(
             c.yc[nr] = cellxy[node][1];
         }
     }
+}
+
+/// The variables of a DISU binary grid file (write_grb); the vertex
+/// variables only when the grid has vertices.
+pub fn grid_file_vars<'a>(g: &GridFile<'a>) -> Vec<GridVar<'a>> {
+    let pg = |x| pg(24, 15, x);
+    let mut vars = vec![
+        GridVar::int("NODES", g.nodesuser),
+        GridVar::int("NJA", g.nja),
+        GridVar::dbl("XORIGIN", pg(g.xorigin), g.xorigin),
+        GridVar::dbl("YORIGIN", pg(g.yorigin), g.yorigin),
+        GridVar::dbl("ANGROT", pg(g.angrot), g.angrot),
+        GridVar::dbls("TOP", g.nodesuser, g.top),
+        GridVar::dbls("BOT", g.nodesuser, g.bot),
+        GridVar::ints("IA", g.nodesuser + 1, g.iausr),
+        GridVar::ints("JA", g.nja, g.jausr),
+        GridVar::ints("IDOMAIN", g.nodesuser, g.idomain),
+        GridVar::ints("ICELLTYPE", g.nodesuser, g.icelltype),
+    ];
+    if g.nvert > 0 {
+        vars.extend(GridVar::vertex_vars(g, g.nodesuser));
+    }
+    vars
 }

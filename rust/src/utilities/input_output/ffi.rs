@@ -49,6 +49,21 @@ fn with_unit(unit: i32, f: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>) 
     }
 }
 
+/// Run `f` with the writer of `unit`, then flush and close the file; 0 when
+/// it succeeds, 1 when the unit is not Rust's or a write fails.
+pub(crate) fn write_and_close(
+    unit: i32,
+    f: impl FnOnce(&mut BufWriter<File>) -> io::Result<()>,
+) -> i32 {
+    let mut units = UNITS.lock().unwrap();
+    let status = match units.out(unit) {
+        Some(w) => f(w).map_or(1, |_| 0),
+        None => 1,
+    };
+    let closed = units.close(unit).map_or(1, |_| 0);
+    status.max(closed)
+}
+
 /// Create the file `fname` (`len` bytes) for unit `iu`; 0 when it is
 /// open, otherwise 1, with the unit that holds the file already written to
 /// `iuop` (-1 for none).

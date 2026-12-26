@@ -182,6 +182,14 @@ impl BinaryUnits {
         self.files.get_mut(&unit).map(|(_, w)| w)
     }
 
+    /// Flush and close the file of `unit`; nothing when Rust does not hold it.
+    pub fn close(&mut self, unit: i32) -> io::Result<()> {
+        match self.files.remove(&unit) {
+            Some((_, mut w)) => w.flush(),
+            None => Ok(()),
+        }
+    }
+
     /// Flush and close every file (sim_closefiles).
     pub fn close_all(&mut self) -> io::Result<()> {
         let mut result = Ok(());

@@ -729,161 +729,34 @@ contains
   !<
   subroutine write_grb(this, icelltype)
     ! -- modules
-    use OpenSpecModule, only: access, form
-    use ConstantsModule, only: LENBIGLINE
+    use iso_c_binding, only: c_loc
+    use ConstantsModule, only: DISV
+    use BaseDisModule, only: GrbArgsType
     ! -- dummy
     class(DisvType) :: this
     integer(I4B), dimension(:), intent(in) :: icelltype
     ! -- local
-    integer(I4B) :: iunit, i, ntxt, version
-    integer(I4B), parameter :: lentxt = 100
-    character(len=50) :: txthdr
-    character(len=lentxt) :: txt
-    character(len=LINELENGTH) :: fname
-    character(len=LENBIGLINE) :: crs
-    logical(LGP) :: found_crs
-    ! -- formats
-    character(len=*), parameter :: fmtgrdsave = &
-      "(4X,'BINARY GRID INFORMATION WILL BE WRITTEN TO:', &
-       &/,6X,'UNIT NUMBER: ', I0,/,6X, 'FILE NAME: ', A)"
+    type(GrbArgsType) :: a
     !
-    ! -- Initialize
-    version = 1
-    ntxt = 20
-    !
-    call mem_set_value(crs, 'CRS', this%input_mempath, found_crs)
-    !
-    ! -- set version
-    if (found_crs) then
-      ntxt = ntxt + 1
-      version = 2
-    end if
-    !
-    ! -- Open the file
-    fname = trim(this%output_fname)
-    iunit = getunit()
-    write (this%iout, fmtgrdsave) iunit, trim(adjustl(fname))
-    call openfile(iunit, this%iout, trim(adjustl(fname)), 'DATA(BINARY)', &
-                  form, access, 'REPLACE')
-    !
-    ! -- write header information
-    write (txthdr, '(a)') 'GRID DISV'
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    write (txthdr, '(a, i0)') 'VERSION ', version
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    write (txthdr, '(a, i0)') 'NTXT ', ntxt
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    write (txthdr, '(a, i0)') 'LENTXT ', lentxt
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    !
-    ! -- write variable definitions
-    write (txt, '(3a, i0)') 'NCELLS ', 'INTEGER ', 'NDIM 0 # ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NLAY ', 'INTEGER ', 'NDIM 0 # ', this%nlay
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NCPL ', 'INTEGER ', 'NDIM 0 # ', this%ncpl
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NVERT ', 'INTEGER ', 'NDIM 0 # ', this%nvert
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NJAVERT ', 'INTEGER ', 'NDIM 0 # ', size(this%javert)
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NJA ', 'INTEGER ', 'NDIM 0 # ', this%con%nja
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, 1pg25.15e3)') &
-      'XORIGIN ', 'DOUBLE ', 'NDIM 0 # ', this%xorigin
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, 1pg25.15e3)') &
-      'YORIGIN ', 'DOUBLE ', 'NDIM 0 # ', this%yorigin
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, 1pg25.15e3)') 'ANGROT ', 'DOUBLE ', 'NDIM 0 # ', this%angrot
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'TOP ', 'DOUBLE ', 'NDIM 1 ', this%ncpl
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'BOTM ', 'DOUBLE ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'VERTICES ', 'DOUBLE ', 'NDIM 2 2 ', this%nvert
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'CELLX ', 'DOUBLE ', 'NDIM 1 ', this%ncpl
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'CELLY ', 'DOUBLE ', 'NDIM 1 ', this%ncpl
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'IAVERT ', 'INTEGER ', 'NDIM 1 ', this%ncpl + 1
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'JAVERT ', 'INTEGER ', 'NDIM 1 ', size(this%javert)
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'IA ', 'INTEGER ', 'NDIM 1 ', this%nodesuser + 1
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'JA ', 'INTEGER ', 'NDIM 1 ', size(this%con%jausr)
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'IDOMAIN ', 'INTEGER ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'ICELLTYPE ', 'INTEGER ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    !
-    ! -- if version 2 write character array headers
-    if (version == 2) then
-      if (found_crs) then
-        write (txt, '(3a, i0)') 'CRS ', 'CHARACTER ', 'NDIM 1 ', &
-          len_trim(crs)
-        txt(lentxt:lentxt) = new_line('a')
-        write (iunit) txt
-      end if
-    end if
-    !
-    ! -- write data
-    write (iunit) this%nodesuser ! ncells
-    write (iunit) this%nlay ! nlay
-    write (iunit) this%ncpl ! ncpl
-    write (iunit) this%nvert ! nvert
-    write (iunit) size(this%javert) ! njavert
-    write (iunit) this%nja ! nja
-    write (iunit) this%xorigin ! xorigin
-    write (iunit) this%yorigin ! yorigin
-    write (iunit) this%angrot ! angrot
-    write (iunit) this%top1d ! top
-    write (iunit) this%bot2d ! botm
-    write (iunit) this%vertices ! vertices
-    write (iunit) (this%cellxy(1, i), i=1, this%ncpl) ! cellx
-    write (iunit) (this%cellxy(2, i), i=1, this%ncpl) ! celly
-    write (iunit) this%iavert ! iavert
-    write (iunit) this%javert ! javert
-    write (iunit) this%con%iausr ! iausr
-    write (iunit) this%con%jausr ! jausr
-    write (iunit) this%idomain ! idomain
-    write (iunit) icelltype ! icelltype
-    !
-    ! -- if version 2 write character array data
-    if (version == 2) then
-      if (found_crs) write (iunit) trim(crs) ! crs user input
-    end if
-    !
-    ! -- Close the file
-    close (iunit)
-    !
+    a = this%grb_args()
+    a%nlay = this%nlay
+    a%ncpl = this%ncpl
+    a%nvert = this%nvert
+    a%top = c_loc(this%top1d)
+    a%ntop = size(this%top1d)
+    a%bot = c_loc(this%bot2d)
+    a%nbot = size(this%bot2d)
+    a%idomain = c_loc(this%idomain)
+    a%nidomain = size(this%idomain)
+    a%vertices = c_loc(this%vertices)
+    a%nvertices = size(this%vertices)
+    a%cellxy = c_loc(this%cellxy)
+    a%ncellxy = size(this%cellxy)
+    a%iavert = c_loc(this%iavert)
+    a%niavert = size(this%iavert)
+    a%javert = c_loc(this%javert)
+    a%njavert = size(this%javert)
+    call this%write_grb_rs(DISV, a, icelltype)
   end subroutine write_grb
 
   !> @brief Convert a user nodenumber to a string (nodenumber) or (k,j)

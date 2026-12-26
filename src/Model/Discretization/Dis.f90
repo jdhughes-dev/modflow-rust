@@ -536,143 +536,31 @@ contains
   !<
   subroutine write_grb(this, icelltype)
     ! -- modules
-    use OpenSpecModule, only: access, form
-    use ConstantsModule, only: LENBIGLINE
+    use iso_c_binding, only: c_loc
+    use ConstantsModule, only: DIS
+    use BaseDisModule, only: GrbArgsType
     ! -- dummy
     class(DisType) :: this
     integer(I4B), dimension(:), intent(in) :: icelltype
     ! -- local
-    integer(I4B) :: iunit, ntxt, ncpl, version
-    integer(I4B), parameter :: lentxt = 100
-    character(len=50) :: txthdr
-    character(len=lentxt) :: txt
-    character(len=LINELENGTH) :: fname
-    character(len=LENBIGLINE) :: crs
-    logical(LGP) :: found_crs
-    character(len=*), parameter :: fmtgrdsave = &
-      "(4X,'BINARY GRID INFORMATION WILL BE WRITTEN TO:', &
-       &/,6X,'UNIT NUMBER: ', I0,/,6X, 'FILE NAME: ', A)"
+    type(GrbArgsType) :: a
     !
-    ! -- Initialize
-    version = 1
-    ntxt = 16
-    ncpl = this%nrow * this%ncol
-    !
-    call mem_set_value(crs, 'CRS', this%input_mempath, found_crs)
-    !
-    ! -- set version
-    if (found_crs) then
-      ntxt = ntxt + 1
-      version = 2
-    end if
-    !
-    ! -- Open the file
-    fname = trim(this%output_fname)
-    iunit = getunit()
-    write (this%iout, fmtgrdsave) iunit, trim(adjustl(fname))
-    call openfile(iunit, this%iout, trim(adjustl(fname)), 'DATA(BINARY)', &
-                  form, access, 'REPLACE')
-    !
-    ! -- write header information
-    write (txthdr, '(a)') 'GRID DIS'
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    write (txthdr, '(a, i0)') 'VERSION ', version
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    write (txthdr, '(a, i0)') 'NTXT ', ntxt
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    write (txthdr, '(a, i0)') 'LENTXT ', lentxt
-    txthdr(50:50) = new_line('a')
-    write (iunit) txthdr
-    !
-    ! -- write variable definitions
-    write (txt, '(3a, i0)') 'NCELLS ', 'INTEGER ', 'NDIM 0 # ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NLAY ', 'INTEGER ', 'NDIM 0 # ', this%nlay
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NROW ', 'INTEGER ', 'NDIM 0 # ', this%nrow
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NCOL ', 'INTEGER ', 'NDIM 0 # ', this%ncol
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'NJA ', 'INTEGER ', 'NDIM 0 # ', this%nja
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, 1pg24.15)') 'XORIGIN ', 'DOUBLE ', 'NDIM 0 # ', this%xorigin
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, 1pg24.15)') 'YORIGIN ', 'DOUBLE ', 'NDIM 0 # ', this%yorigin
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, 1pg24.15)') 'ANGROT ', 'DOUBLE ', 'NDIM 0 # ', this%angrot
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'DELR ', 'DOUBLE ', 'NDIM 1 ', this%ncol
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'DELC ', 'DOUBLE ', 'NDIM 1 ', this%nrow
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'TOP ', 'DOUBLE ', 'NDIM 1 ', ncpl
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'BOTM ', 'DOUBLE ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'IA ', 'INTEGER ', 'NDIM 1 ', this%nodesuser + 1
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'JA ', 'INTEGER ', 'NDIM 1 ', size(this%con%jausr)
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'IDOMAIN ', 'INTEGER ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    write (txt, '(3a, i0)') 'ICELLTYPE ', 'INTEGER ', 'NDIM 1 ', this%nodesuser
-    txt(lentxt:lentxt) = new_line('a')
-    write (iunit) txt
-    !
-    ! -- if version 2 write character array headers
-    if (version == 2) then
-      if (found_crs) then
-        write (txt, '(3a, i0)') 'CRS ', 'CHARACTER ', 'NDIM 1 ', &
-          len_trim(crs)
-        txt(lentxt:lentxt) = new_line('a')
-        write (iunit) txt
-      end if
-    end if
-    !
-    ! -- write data
-    write (iunit) this%nodesuser ! ncells
-    write (iunit) this%nlay ! nlay
-    write (iunit) this%nrow ! nrow
-    write (iunit) this%ncol ! ncol
-    write (iunit) this%nja ! nja
-    write (iunit) this%xorigin ! xorigin
-    write (iunit) this%yorigin ! yorigin
-    write (iunit) this%angrot ! angrot
-    write (iunit) this%delr ! delr
-    write (iunit) this%delc ! delc
-    write (iunit) this%top2d ! top2d
-    write (iunit) this%bot3d ! bot3d
-    write (iunit) this%con%iausr ! iausr
-    write (iunit) this%con%jausr ! jausr
-    write (iunit) this%idomain ! idomain
-    write (iunit) icelltype ! icelltype
-    !
-    ! -- if version 2 write character array data
-    if (version == 2) then
-      if (found_crs) write (iunit) trim(crs) ! crs user input
-    end if
-    !
-    ! -- Close the file
-    close (iunit)
-    !
+    a = this%grb_args()
+    a%nlay = this%nlay
+    a%nrow = this%nrow
+    a%ncol = this%ncol
+    a%ncpl = this%nrow * this%ncol
+    a%delr = c_loc(this%delr)
+    a%ndelr = size(this%delr)
+    a%delc = c_loc(this%delc)
+    a%ndelc = size(this%delc)
+    a%top = c_loc(this%top2d)
+    a%ntop = size(this%top2d)
+    a%bot = c_loc(this%bot3d)
+    a%nbot = size(this%bot3d)
+    a%idomain = c_loc(this%idomain)
+    a%nidomain = size(this%idomain)
+    call this%write_grb_rs(DIS, a, icelltype)
   end subroutine write_grb
 
   !> @brief Convert a user nodenumber to a string (nodenumber) or (k,i,j)

@@ -1,6 +1,6 @@
 module BaseDisModule
 
-  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr
+  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr, c_char
   use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: LENMODELNAME, LENAUXNAME, LINELENGTH, &
                              DZERO, LENMEMPATH, DPIO180, DISUNDEF, &
@@ -28,6 +28,7 @@ module BaseDisModule
   public :: DisBaseType
   public :: dis_transform_xy
   public :: GridArgsType
+  public :: GrbArgsType, grb_rs_write
   public :: rs_iptr, rs_dptr
   public :: dis_rs_anglex_normal, dis_rs_node_maps, dis_rs_to_user
 
@@ -38,7 +39,47 @@ module BaseDisModule
                    cl2, hwva, anglex, cellxy
   end type GridArgsType
 
+  !> @brief Values a discretization writes to its binary grid file
+  type, bind(C) :: GrbArgsType
+    integer(c_int) :: nodesuser = 0, nodes = 0, nlay = 0, nrow = 0, ncol = 0, &
+                      ncpl = 0, nvert = 0, nja = 0
+    real(c_double) :: xorigin = 0.0, yorigin = 0.0, angrot = 0.0
+    type(c_ptr) :: delr = c_null_ptr
+    integer(c_int) :: ndelr = 0
+    type(c_ptr) :: delc = c_null_ptr
+    integer(c_int) :: ndelc = 0
+    type(c_ptr) :: top = c_null_ptr
+    integer(c_int) :: ntop = 0
+    type(c_ptr) :: bot = c_null_ptr
+    integer(c_int) :: nbot = 0
+    type(c_ptr) :: vertices = c_null_ptr
+    integer(c_int) :: nvertices = 0
+    type(c_ptr) :: cellxy = c_null_ptr
+    integer(c_int) :: ncellxy = 0
+    type(c_ptr) :: iausr = c_null_ptr
+    integer(c_int) :: niausr = 0
+    type(c_ptr) :: jausr = c_null_ptr
+    integer(c_int) :: njausr = 0
+    type(c_ptr) :: idomain = c_null_ptr
+    integer(c_int) :: nidomain = 0
+    type(c_ptr) :: iavert = c_null_ptr
+    integer(c_int) :: niavert = 0
+    type(c_ptr) :: javert = c_null_ptr
+    integer(c_int) :: njavert = 0
+  end type GrbArgsType
+
   interface
+    function grb_rs_write(distype, iu, args, icelltype, crs, ncrs) &
+      result(istat) bind(C, name='grb_rs_write')
+      import :: GrbArgsType, c_int, c_char
+      integer(c_int), value :: distype
+      integer(c_int), value :: iu
+      type(GrbArgsType), intent(in) :: args
+      integer(c_int), dimension(*), intent(in) :: icelltype
+      character(kind=c_char), dimension(*), intent(in) :: crs
+      integer(c_int), value :: ncrs
+      integer(c_int) :: istat
+    end function grb_rs_write
     function dis_rs_highest_active(args, n, ibound) result(nhigh) &
       bind(C, name='dis_rs_highest_active')
       import :: GridArgsType, c_int
@@ -159,6 +200,8 @@ module BaseDisModule
     procedure :: get_npolyverts
     procedure :: get_max_npolyverts
     procedure :: write_grb
+    procedure :: grb_args
+    procedure :: write_grb_rs
     !
     procedure :: read_int_array
     procedure :: read_dbl_array
@@ -268,6 +311,64 @@ contains
     call store_error('Programmer error: write_grb must be overridden', &
                      terminate=.true.)
   end subroutine write_grb
+
+  !> @brief Values every grid writes to its binary grid file
+  !<
+  function grb_args(this) result(a)
+    class(DisBaseType) :: this
+    type(GrbArgsType) :: a
+    !
+    a%nodesuser = this%nodesuser
+    a%nodes = this%nodes
+    a%nja = this%nja
+    a%xorigin = this%xorigin
+    a%yorigin = this%yorigin
+    a%angrot = this%angrot
+    a%iausr = c_loc(this%con%iausr)
+    a%niausr = size(this%con%iausr)
+    a%jausr = c_loc(this%con%jausr)
+    a%njausr = size(this%con%jausr)
+  end function grb_args
+
+  !> @brief Open the binary grid file and have Rust write it
+  !!
+  !! Rust writes the values in a, with icelltype and the CRS when it is
+  !! given, as the file of a distype grid, and closes it.
+  !<
+  subroutine write_grb_rs(this, distype, a, icelltype)
+    ! -- modules
+    use OpenSpecModule, only: access, form
+    use ConstantsModule, only: LENBIGLINE
+    use InputOutputModule, only: getunit, openfile, rs_write_check
+    ! -- dummy
+    class(DisBaseType) :: this
+    integer(I4B), intent(in) :: distype
+    type(GrbArgsType), intent(in) :: a
+    integer(I4B), dimension(:), intent(in) :: icelltype
+    ! -- local
+    integer(I4B) :: iunit, ncrs
+    character(len=LINELENGTH) :: fname
+    character(len=LENBIGLINE) :: crs
+    logical(LGP) :: found_crs
+    character(len=*), parameter :: fmtgrdsave = &
+      "(4X,'BINARY GRID INFORMATION WILL BE WRITTEN TO:', &
+       &/,6X,'UNIT NUMBER: ', I0,/,6X, 'FILE NAME: ', A)"
+    !
+    call mem_set_value(crs, 'CRS', this%input_mempath, found_crs)
+    ncrs = -1
+    if (found_crs) ncrs = len_trim(crs)
+    !
+    ! -- open the file
+    fname = trim(this%output_fname)
+    iunit = getunit()
+    write (this%iout, fmtgrdsave) iunit, trim(adjustl(fname))
+    call openfile(iunit, this%iout, trim(adjustl(fname)), 'DATA(BINARY)', &
+                  form, access, 'REPLACE', rust_opt=.true.)
+    !
+    ! -- write and close it
+    call rs_write_check(iunit, &
+                        grb_rs_write(distype, iunit, a, icelltype, crs, ncrs))
+  end subroutine write_grb_rs
 
   !> @brief Deallocate variables
   subroutine dis_da(this)

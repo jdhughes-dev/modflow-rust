@@ -3,9 +3,10 @@
 pub mod ffi;
 
 use crate::model::model_utilities::connections::getjaindex;
-use crate::model::model_utilities::discretization_base::Grid;
+use crate::model::model_utilities::discretization_base::{Grid, GridFile, GridVar};
 use crate::model::model_utilities::disv_geom::line_unit_vector;
 use crate::utilities::constants::{DHALF, DONE, DZERO};
+use crate::utilities::fortran_format::pg;
 
 /// Row and column (0-based) of cell n.
 fn row_col(g: &Grid, n: usize) -> (usize, usize) {
@@ -132,4 +133,27 @@ pub fn finalize(inp: &Input, nodereduced: &[i32], cellx: &mut [f64], celly: &mut
             }
         }
     }
+}
+
+/// The variables of a DIS binary grid file (write_grb).
+pub fn grid_file_vars<'a>(g: &GridFile<'a>) -> Vec<GridVar<'a>> {
+    let pg = |x| pg(24, 15, x);
+    vec![
+        GridVar::int("NCELLS", g.nodesuser),
+        GridVar::int("NLAY", g.nlay),
+        GridVar::int("NROW", g.nrow),
+        GridVar::int("NCOL", g.ncol),
+        GridVar::int("NJA", g.nja),
+        GridVar::dbl("XORIGIN", pg(g.xorigin), g.xorigin),
+        GridVar::dbl("YORIGIN", pg(g.yorigin), g.yorigin),
+        GridVar::dbl("ANGROT", pg(g.angrot), g.angrot),
+        GridVar::dbls("DELR", g.ncol, g.delr),
+        GridVar::dbls("DELC", g.nrow, g.delc),
+        GridVar::dbls("TOP", g.ncpl, g.top),
+        GridVar::dbls("BOTM", g.nodesuser, g.bot),
+        GridVar::ints("IA", g.nodesuser + 1, g.iausr),
+        GridVar::ints("JA", g.jausr.len() as i32, g.jausr),
+        GridVar::ints("IDOMAIN", g.nodesuser, g.idomain),
+        GridVar::ints("ICELLTYPE", g.nodesuser, g.icelltype),
+    ]
 }

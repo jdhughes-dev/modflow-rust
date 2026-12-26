@@ -657,9 +657,14 @@ the Fortran gives it, which `freeunitnumber` then gives no other file,
 and the binary writers of `InputOutput.f90` (`ulasav`, `ubdsv1`,
 `ubdsv06`, `UBDSV4`, `UBDSVB`, `ubdsvc`, `ubdsvd`) pass a unit Rust
 holds to Rust, which writes the same stream records and flushes where the
-Fortran does; `sim_closefiles` closes them. The other binary files (the
-grid file, the CSUB output arrays, the observation and particle track
-files) are still opened and written by the Fortran. Arrays printed with a user format are still written by the
+Fortran does; `sim_closefiles` closes them. Rust also writes the binary grid
+file of each discretization: `write_grid_file` in
+`discretization_base.rs` writes the header, the variable definitions, and
+the values, and each grid type (`dis.rs`, `disv.rs`, `disu.rs`,
+`dis2d.rs`, `disv1d.rs`, `disv2d.rs`) lists its variables in the order
+and with the formats of its `write_grb`, which opens the file and hands it
+to Rust. The other binary files (the CSUB output arrays, the observation
+and particle track files) are still opened and written by the Fortran. Arrays printed with a user format are still written by the
 Fortran.
 
 STO: `gwf_sto.rs` computes the default storage terms (formulate,
