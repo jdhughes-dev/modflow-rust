@@ -504,12 +504,15 @@ return their matrix terms for the Fortran to add.
 Packages in Rust: the boundary packages' arrays can point at arrays owned
 elsewhere (the input context's AUXVAR, a node list handed in), so their
 stage arguments stay with the Fortran objects until each package's read
-and prepare moves to Rust. GHB is the first. At each stress period,
-`ghb_rs_rp` reads the number of boundaries and their cell ids, or the
-user node numbers of a grid-array input, from the package's input context
-in the store, and fills the node list (`boundary_package_ext.rs`), and
-`ghb_rs_ck` checks the heads and conductances. Each gives the Fortran a
-status for each boundary, and the Fortran writes the same error messages.
+and prepare moves to Rust. At each stress period, every list-based
+boundary package of every model type (`bndext_rp`, which
+`BoundaryPackageExt.f90` replaces) has `bndext_rs_rp` read the number of
+boundaries and their cell ids, or the user node numbers of a grid-array
+input, from the package's input context in the store, and fill the node
+list (`boundary_package_ext.rs`); a READASARRAYS package still fills it in
+the Fortran. `ghb_rs_ck` checks GHB's heads and conductances. Each gives
+the Fortran a status for each boundary, and the Fortran writes the same
+error messages.
 The model handle is given the memory path and input context memory path
 of each boundary package, and builds the cf and fc arguments of GHB, RIV,
 DRN, WEL, RCH, and EVT from the store: the node list, terms, and options
