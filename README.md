@@ -378,9 +378,10 @@ boundary packages (`bnd_fc`; EVT and RCH, which leave out wet lake cells;
 and DRN, RIV, WEL, and GHB, which with the mover also offer their
 discharge to it) are added this way. So are the transport terms that the
 Rust kernels return as positions and values (ADV, FMI, MST, DSP and CND
-without XT3D, IST, EST, and the expanded APT terms) and the GWT SRC and
-GWE ESL terms without the mover; SSM and the non-expanded APT terms are
-still added from Fortran. For SWF, the DFW and STO terms, the EVP and PCP
+without XT3D, IST, EST, and the expanded APT terms; Rust runs IST's fc
+stage and counts its iterations, `ist_fc_args`) and the GWT SRC and GWE
+ESL terms without the mover; SSM and the non-expanded APT terms are still
+added from Fortran. For SWF, the DFW and STO terms, the EVP and PCP
 terms, and the FLW, CDB, and ZDG terms without the mover are added this
 way. XT3D (for NPF, DSP, and CND) adds its saved terms of permanently
 confined connections and each buffer of terms the Rust kernel fills from

@@ -102,6 +102,7 @@ module BndModule
     integer(c_int) :: nbound
     integer(c_int) :: wetlake !< 1 or 0 to leave out wet lake cells or not; -1 when the package fills its own terms
     type(c_ptr) :: nodelist, ibound, hcof, rhs
+    type(c_ptr) :: pak !< the package's own fc arguments when Rust runs its fc (IST), or null
   end type BndFcArgsType
 
   !> @brief Arguments of a boundary package's cf stage run from Rust
@@ -630,6 +631,7 @@ contains
     a%ibound = c_null_ptr
     a%hcof = c_null_ptr
     a%rhs = c_null_ptr
+    a%pak = c_null_ptr
     if (this%nbound > 0) then
       a%nodelist = c_loc(this%nodelist)
       a%ibound = c_loc(this%ibound)

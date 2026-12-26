@@ -236,6 +236,7 @@ pub unsafe fn run_fc_stage(
             ibound: a.ibound,
             hcof: a.hcof,
             rhs: a.rhs,
+            pak: std::ptr::null(),
         };
         run_bnd_fc_stage(&fc, ia, idxglo, rhs, amat)
     }

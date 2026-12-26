@@ -22,7 +22,8 @@ use crate::model::ground_water_flow::gwf::ffi::{BndCfArgs, run_bnd_cf};
 use crate::model::ground_water_flow::gwf_chd::ffi::gwf_chd_rate;
 use crate::model::ground_water_transport::gwt_dsp::ffi::{DspArgs, gwt_dsp_rs_cq, gwt_dsp_rs_fc};
 use crate::model::ground_water_transport::gwt_ist::ffi::{
-    IstFlowArgs, rates as ist_rates, run_cq_stage as run_ist_cq_stage,
+    IstFcArgs, IstFlowArgs, rates as ist_rates, run_cq_stage as run_ist_cq_stage,
+    run_fc_stage as run_ist_fc_stage,
 };
 use crate::model::ground_water_transport::gwt_mst::ffi::{MstArgs, gwt_mst_rs_cq, gwt_mst_rs_fc};
 use crate::model::model_utilities::boundary_package::cq_simrate;
@@ -224,15 +225,20 @@ impl TspStageArgs {
                     self.add(nadd, self.dsppos, self.dspval);
                     true
                 }
-                // a package that copies its terms into the solution
-                // an expanded advanced transport package, or a package that
-                // copies its terms into the solution
+                // an expanded advanced transport package, IST, or a package
+                // that copies its terms into the solution
                 BND_FC => {
                     let i = ip as usize - 1;
                     if run_apt_fc_stage(&*self.apt.add(i), self.rhs, self.namat, self.amat) {
                         return true;
                     }
                     let b = &*self.bndfc.add(i);
+                    if !b.pak.is_null() {
+                        let f = &*(b.pak as *const IstFcArgs);
+                        let (pos, val) = run_ist_fc_stage(f, self.rhs);
+                        self.add(pos.len() as i32, pos.as_ptr(), val.as_ptr());
+                        return true;
+                    }
                     let grid = grid(&self.grid);
                     run_fc_stage(
                         b,

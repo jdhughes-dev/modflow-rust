@@ -17,7 +17,7 @@ module GwtIstModule
   use KindModule, only: DP, I4B
   use ConstantsModule, only: DZERO, LENFTYPE, LENPACKAGENAME, LINELENGTH, &
                              LENBUDTXT, DHNOFLO
-  use BndModule, only: BndType, BndFlowArgsType, BND_FLOW_IST
+  use BndModule, only: BndType, BndFlowArgsType, BndFcArgsType, BND_FLOW_IST
   use BudgetModule, only: BudgetType
   use TspFmiModule, only: TspFmiType
   use GwtMstModule, only: GwtMstType
@@ -56,6 +56,14 @@ module GwtIstModule
     type(IstArgsType) :: a
     type(c_ptr) :: strg, budterm
   end type IstFlowArgsType
+
+  !> @brief Arguments of the fc stage run from Rust, which counts the
+  !! iterations at kiter
+  !<
+  type, bind(C) :: IstFcArgsType
+    type(IstArgsType) :: a
+    type(c_ptr) :: kiter
+  end type IstFcArgsType
 
   !> @brief Immobile storage and transfer
   !!
@@ -98,6 +106,7 @@ module GwtIstModule
     real(DP), pointer, contiguous :: strg(:) => null() !< mass transfer rate
     real(DP) :: budterm(2, NBDITEMS) !< immmobile domain mass summaries
     type(IstFlowArgsType) :: rsflow !< flow and budget stage arguments for Rust
+    type(IstFcArgsType), pointer :: rsfc => null() !< fc stage arguments for Rust
     class(IsothermType), pointer :: isotherm => null() !< pointer to isotherm object
 
   contains
@@ -125,6 +134,7 @@ module GwtIstModule
     procedure, private :: ist_allocate_arrays
     procedure, private :: ist_args
     procedure :: bnd_flow_args => ist_flow_args
+    procedure :: bnd_fc_args => ist_fc_args
 
   end type GwtIstType
 
@@ -367,6 +377,19 @@ contains
     a%kind = BND_FLOW_IST
     a%pak = c_loc(this%rsflow)
   end function ist_flow_args
+
+  !> @brief Arguments of the fc stage for Rust, which runs ist_fc
+  !<
+  function ist_fc_args(this) result(a)
+    class(GwtIstType) :: this
+    type(BndFcArgsType) :: a
+    !
+    a = this%fc_args_rs(-1)
+    if (.not. associated(this%rsfc)) allocate (this%rsfc)
+    this%rsfc%a = this%ist_args()
+    this%rsfc%kiter = c_loc(this%kiter)
+    a%pak = c_loc(this%rsfc)
+  end function ist_fc_args
 
   !> @brief Arguments of the Rust immobile domain kernels
   !<
@@ -632,6 +655,7 @@ contains
       call mem_deallocate(this%idcy)
       call mem_deallocate(this%isrb)
       call mem_deallocate(this%kiter)
+      if (associated(this%rsfc)) deallocate (this%rsfc)
       call mem_deallocate(this%cim)
       call mem_deallocate(this%cimnew)
       call mem_deallocate(this%cimold)

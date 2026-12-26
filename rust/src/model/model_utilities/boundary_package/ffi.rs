@@ -9,6 +9,7 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
+use std::ffi::c_void;
 use std::slice::{from_raw_parts, from_raw_parts_mut};
 
 use super::{Boundaries, assemble, assemble_diagonal, cq_simrate, cq_simtomvr};
@@ -198,6 +199,8 @@ pub struct BndFcArgs {
     pub ibound: *const i32,
     pub hcof: *mut f64,
     pub rhs: *mut f64,
+    /// the package's own fc arguments when Rust runs its fc (IST), or null
+    pub pak: *const c_void,
 }
 
 /// Add a boundary package's terms to the model right-hand side and the

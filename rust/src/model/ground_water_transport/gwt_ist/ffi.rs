@@ -155,3 +155,29 @@ pub unsafe fn run_cq_stage(f: &IstFlowArgs, x: *const f64, flowja: *mut f64, nja
 pub unsafe fn rates(f: &IstFlowArgs) -> &[f64] {
     unsafe { values(f.strg, size(f.a.nodes)) }
 }
+
+/// The arguments of the fc stage run from Rust (IstFcArgsType): its kernel
+/// arguments and the package's iteration counter, which Rust advances.
+#[repr(C)]
+pub struct IstFcArgs {
+    a: IstArgs,
+    kiter: *mut i32,
+}
+
+/// Run the fc stage of the package (ist_fc): count the iteration, add the
+/// immobile domain terms to the model right-hand side `rhs`, and return the
+/// diagonal additions at the model's connection positions.
+///
+/// # Safety
+/// `rhs` holds the model cells and `kiter` points to the package's counter.
+pub unsafe fn run_fc_stage(f: &IstFcArgs, rhs: *mut f64) -> (Vec<i32>, Vec<f64>) {
+    unsafe {
+        *f.kiter += 1;
+        let n = size(f.a.nodes);
+        let (mut pos, mut val) = (vec![0; n], vec![0.0; n]);
+        let nadd = gwt_ist_rs_fc(&f.a, *f.kiter, rhs, pos.as_mut_ptr(), val.as_mut_ptr());
+        pos.truncate(size(nadd));
+        val.truncate(size(nadd));
+        (pos, val)
+    }
+}
