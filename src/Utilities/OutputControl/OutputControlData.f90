@@ -236,7 +236,7 @@ contains
     write (iout, fmtocsave) trim(adjustl(this%cname)), this%idataun, &
       trim(ocfile)
     call openfile(this%idataun, iout, ocfile, 'DATA(BINARY)', &
-                  form, access, 'REPLACE', MNORMAL)
+                  form, access, 'REPLACE', MNORMAL, rust_opt=.true.)
   end subroutine set_ocfile
 
 end module OutputControlDataModule

@@ -11,9 +11,9 @@
 
 use super::{
     ADV_CQ, ADV_FC, BND_BD, BND_CF, BND_CQ, BND_FC, BUDGET_FINALIZE, BUDGET_RESET, DSP_CQ, DSP_FC,
-    FLOWJA_DIAGSUM, FLOWJA_ZERO, FMI_BD, FMI_CQ, FMI_FC, MVT_BD, MVT_FC, SSM_BD, SSM_CQ, SSM_FC, STO_BD,
-    STO_CQ, STO_EST, STO_FC, STO_MST, TIMES_PRINT, TspPackages, bd_stages, cq_stages, fc_stages,
-    ot_stages,
+    FLOWJA_DIAGSUM, FLOWJA_ZERO, FMI_BD, FMI_CQ, FMI_FC, MVT_BD, MVT_FC, SSM_BD, SSM_CQ, SSM_FC,
+    STO_BD, STO_CQ, STO_EST, STO_FC, STO_MST, TIMES_PRINT, TspPackages, bd_stages, cq_stages,
+    fc_stages, ot_stages,
 };
 use std::ffi::c_void;
 

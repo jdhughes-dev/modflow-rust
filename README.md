@@ -644,11 +644,20 @@ with the gfortran F, ES, G0, and I edit descriptors reproduced in
 `fortran_format.rs` (checked against gfortran on 300,000 values, ties and
 overflowing fields included). `time_step_select.rs` decides whether a time
 step is printed or saved, and `discretization_base.rs` expands a reduced
-grid to its user cells for saving. The Fortran writes the lines and the
-binary records to its units, and the unformatted binary writers of
-`InputOutput.f90`, which only write their arguments, stay Fortran until
-step 6 moves the units to Rust. Arrays printed with a user format are still
-written by the Fortran.
+grid to its user cells for saving. The Fortran writes the lines to its
+units. Rust opens and writes the binary files of output control, each
+model's budget file and its head, concentration, temperature, or stage
+file (`BinaryUnits` and the record writers in `input_output.rs`):
+`openfile` with `rust_opt` has Rust create the file for the unit number
+the Fortran gives it, which `freeunitnumber` then gives no other file,
+and the binary writers of `InputOutput.f90` (`ulasav`, `ubdsv1`,
+`ubdsv06`, `UBDSV4`, `UBDSVB`, `ubdsvc`, `ubdsvd`) pass a unit Rust
+holds to Rust, which writes the same stream records and flushes where the
+Fortran does; `sim_closefiles` closes them. The other binary files (the
+grid file, the advanced package and mover budget and value files, the
+observation and particle track files) are still opened and written by the
+Fortran. Arrays printed with a user format are still written by the
+Fortran.
 
 STO: `gwf_sto.rs` computes the default storage terms (formulate,
 Newton-Raphson, and flows) with the specific storage and specific yield

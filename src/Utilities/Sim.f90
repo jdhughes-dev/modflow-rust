@@ -528,10 +528,23 @@ contains
   !!
   !<
   subroutine sim_closefiles()
+    ! -- modules
+    use iso_c_binding, only: c_int
     ! -- local variables
     integer(I4B) :: i
+    integer(I4B) :: istat
     logical :: opened
     character(len=7) :: output_file
+    interface
+      function output_rs_close_all() result(istat) &
+        bind(C, name='output_rs_close_all')
+        import :: c_int
+        integer(c_int) :: istat
+      end function output_rs_close_all
+    end interface
+    !
+    ! -- flush and close the binary output files Rust holds
+    istat = output_rs_close_all()
     !
     ! -- close all open file units
     do i = iustart, iunext - 1

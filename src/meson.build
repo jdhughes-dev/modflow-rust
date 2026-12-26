@@ -500,7 +500,7 @@ modflow_sources = files(
     'Utilities' / 'HeadFileReader.f90',
     upstream_src / 'Utilities' / 'HGeoUtil.f90',
     upstream_src / 'Utilities' / 'Iterator.f90',
-    upstream_src / 'Utilities' / 'InputOutput.f90',
+    'Utilities' / 'InputOutput.f90',
     upstream_src / 'Utilities' / 'Iunit.f90',
     upstream_src / 'Utilities' / 'kind.f90',
     upstream_src / 'Utilities' / 'KeyValueList.f90',
