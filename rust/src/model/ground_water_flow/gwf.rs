@@ -1,10 +1,10 @@
 //! The order of the stages of a GWF model (gwf.f90).
 //!
-//! Rust decides which package routines run in the calculate-coefficients
-//! (`gwf_cf`), fill-coefficients (`gwf_fc`), flow (`gwf_cq`), budget
-//! (`gwf_bd`), and output (`gwf_ot`) stages, in which order, and which
-//! Newton-Raphson terms are added. The Fortran runs the list of stages it
-//! is given.
+//! Rust decides which package routines run in the read-and-prepare
+//! (`gwf_rp`), advance (`gwf_ad`), calculate-coefficients (`gwf_cf`),
+//! fill-coefficients (`gwf_fc`), flow (`gwf_cq`), budget (`gwf_bd`), and
+//! output (`gwf_ot`) stages, in which order, and which Newton-Raphson terms
+//! are added. The Fortran runs the list of stages it is given.
 
 pub mod ffi;
 
@@ -88,6 +88,32 @@ pub const BUDGET_CSV: i32 = 73;
 pub const TIMES_PRINT: i32 = 74;
 /// Print that the solution did not converge.
 pub const NOT_CONVERGED: i32 = 75;
+// read-and-prepare stages
+pub const NPF_RP: i32 = 80;
+pub const BUY_RP: i32 = 81;
+pub const VSC_RP: i32 = 82;
+pub const HFB_RP: i32 = 83;
+pub const OC_RP: i32 = 84;
+pub const STO_RP: i32 = 85;
+pub const CSUB_RP: i32 = 86;
+pub const MVR_RP: i32 = 87;
+pub const BND_RP: i32 = 88;
+pub const BND_RP_LOG: i32 = 89;
+pub const BND_RP_OBS: i32 = 90;
+/// Check whether the stress period is steady state.
+pub const STEADY_CHECK: i32 = 91;
+// advance stages
+pub const VSC_AD: i32 = 100;
+pub const NPF_AD: i32 = 101;
+pub const STO_AD: i32 = 102;
+pub const CSUB_AD: i32 = 103;
+pub const BUY_AD: i32 = 104;
+pub const MVR_AD: i32 = 105;
+pub const BND_AD: i32 = 106;
+pub const VSC_AD_BND: i32 = 107;
+/// Check the boundary package's values (CHECK option of the simulation).
+pub const BND_CK: i32 = 108;
+pub const OBS_AD: i32 = 109;
 
 /// The packages of a GWF model: the input unit of each (zero when the
 /// package is not used), the number of boundary packages, and the
@@ -106,6 +132,7 @@ pub struct GwfPackages {
     pub sto_inewton: i32,
     pub csub_inewton: i32,
     pub invsc: i32,
+    pub inoc: i32,
 }
 
 /// A stage to run: its code and, for a boundary package stage, the
@@ -118,6 +145,81 @@ pub struct Stage {
 
 fn stage(code: i32) -> Stage {
     Stage { code, ip: 0 }
+}
+
+/// The read-and-prepare stages (gwf_rp): those of each package in use,
+/// then the read, log, and observation stages of each boundary package,
+/// then the steady-state check; none unless new data are read this time
+/// step (`readnewdata`).
+pub fn rp_stages(p: &GwfPackages, readnewdata: bool) -> Vec<Stage> {
+    let mut s = Vec::new();
+    if !readnewdata {
+        return s;
+    }
+    for (inunit, code) in [
+        (p.innpf, NPF_RP),
+        (p.inbuy, BUY_RP),
+        (p.invsc, VSC_RP),
+        (p.inhfb, HFB_RP),
+        (p.inoc, OC_RP),
+        (p.insto, STO_RP),
+        (p.incsub, CSUB_RP),
+        (p.inmvr, MVR_RP),
+    ] {
+        if inunit > 0 {
+            s.push(stage(code));
+        }
+    }
+    for ip in 1..=p.nbnd {
+        for code in [BND_RP, BND_RP_LOG, BND_RP_OBS] {
+            s.push(Stage { code, ip });
+        }
+    }
+    s.push(stage(STEADY_CHECK));
+    s
+}
+
+/// The advance stages (gwf_ad): those of each package in use, then each
+/// boundary package with its VSC terms and, when the simulation checks
+/// its input (`isimcheck`), its check, then the observations.
+pub fn ad_stages(p: &GwfPackages, isimcheck: bool) -> Vec<Stage> {
+    let mut s = Vec::new();
+    for (inunit, code) in [
+        (p.invsc, VSC_AD),
+        (p.innpf, NPF_AD),
+        (p.insto, STO_AD),
+        (p.incsub, CSUB_AD),
+        (p.inbuy, BUY_AD),
+        (p.inmvr, MVR_AD),
+    ] {
+        if inunit > 0 {
+            s.push(stage(code));
+        }
+    }
+    for ip in 1..=p.nbnd {
+        s.push(Stage { code: BND_AD, ip });
+        if p.invsc > 0 {
+            s.push(Stage {
+                code: VSC_AD_BND,
+                ip,
+            });
+        }
+        if isimcheck {
+            s.push(Stage { code: BND_CK, ip });
+        }
+    }
+    s.push(stage(OBS_AD));
+    s
+}
+
+/// Start a time step's heads (gwf_ad): the last heads become the old
+/// heads, or on a retry of a failed time step the old heads are restored.
+pub fn advance_heads(restore: bool, x: &mut [f64], xold: &mut [f64]) {
+    if restore {
+        x.copy_from_slice(xold);
+    } else {
+        xold.copy_from_slice(x);
+    }
 }
 
 /// The calculate-coefficients stages (gwf_cf): NPF, BUY, then each
@@ -375,7 +477,46 @@ mod tests {
             sto_inewton: 0,
             csub_inewton: 0,
             invsc: 0,
+            inoc: 1,
         }
+    }
+
+    #[test]
+    fn rp_and_ad_order() {
+        let mut p = packages();
+        p.nbnd = 1;
+        assert!(rp_stages(&p, false).is_empty());
+        assert_eq!(
+            codes(&rp_stages(&p, true)),
+            [
+                (NPF_RP, 0),
+                (OC_RP, 0),
+                (STO_RP, 0),
+                (BND_RP, 1),
+                (BND_RP_LOG, 1),
+                (BND_RP_OBS, 1),
+                (STEADY_CHECK, 0)
+            ]
+        );
+        p.invsc = 1;
+        assert_eq!(
+            codes(&ad_stages(&p, true)),
+            [
+                (VSC_AD, 0),
+                (NPF_AD, 0),
+                (STO_AD, 0),
+                (BND_AD, 1),
+                (VSC_AD_BND, 1),
+                (BND_CK, 1),
+                (OBS_AD, 0)
+            ]
+        );
+        let (mut x, mut xold) = ([1.0, 2.0], [0.0, 0.0]);
+        advance_heads(false, &mut x, &mut xold);
+        assert_eq!(xold, [1.0, 2.0]);
+        x[0] = 5.0;
+        advance_heads(true, &mut x, &mut xold);
+        assert_eq!(x, [1.0, 2.0]);
     }
 
     fn codes(s: &[Stage]) -> Vec<(i32, i32)> {

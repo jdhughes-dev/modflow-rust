@@ -466,7 +466,15 @@ and then printed model and package flows, the dependent variables and
 heads, and the budget summaries, and adds the time step's volumes to the
 budget (with the step length from `TDIS/DELT`); the Fortran keeps output
 control and writes the files and tables, and prints the times only when
-heads or a budget table were printed.
+heads or a budget table were printed. The read-and-prepare and advance
+stages run the same way (`gwf_rs_rp_next` and `gwf_rs_ad_next`, for
+`gwf_rp` and `gwf_ad`, which take only the model's packages): Rust gives
+none when TDIS reads no new data, orders the package, boundary package,
+log, observation, and steady-state check stages, starts the time step's
+heads (the heads become the old heads, or the old heads are restored on a
+retry), and orders the advance of each package, the VSC terms and input
+check of each boundary package, and the observations; the Fortran runs
+each stage.
 
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
 the stages Rust runs. The Fortran model gives them once each time step, at

@@ -17,7 +17,8 @@ use super::{
     BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK, CSUB_CQ, CSUB_FC, CSUB_FN,
     FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, MVR_FC,
     NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ, STO_FC, STO_FN, Stage, TIMES_PRINT,
-    bd_stages, cf_stages, cq_stages, fc_stages, next_stage, ot_stages,
+    ad_stages, advance_heads, bd_stages, cf_stages, cq_stages, fc_stages, next_stage, ot_stages,
+    rp_stages,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -761,6 +762,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         sto_inewton: 0,
         csub_inewton: 0,
         invsc: 0,
+        inoc: 0,
     };
     Box::into_raw(Box::new(GwfModel {
         path,
@@ -972,6 +974,53 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
             None
         };
     }
+}
+
+/// The read-and-prepare stage of a GWF model with packages `p` at
+/// position `next` (0-based), when new data are read this time step
+/// (`readnewdata` 1), written to `code` and `ip`; returns 1, or 0 when no
+/// stage is left. The Fortran runs each.
+#[unsafe(no_mangle)]
+pub extern "C" fn gwf_rs_rp_next(
+    p: &GwfPackages,
+    readnewdata: i32,
+    next: &mut i32,
+    code: &mut i32,
+    ip: &mut i32,
+) -> i32 {
+    let stages = rp_stages(p, readnewdata != 0);
+    let mut k = (*next).max(0) as usize;
+    let found = next_stage(&stages, &mut k, Some);
+    *next = k as i32;
+    put_stage(found, code, ip)
+}
+
+/// The advance stage of a GWF model with packages `p` at position `next`
+/// (0-based), as for `gwf_rs_rp_next`; `isimcheck` 1 when the simulation
+/// checks its input. At position 0 Rust first starts the time step's
+/// heads: the `nodes` heads `x` become the old heads `xold`, or the old
+/// heads are restored when `irestore` is 1.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_ad_next(
+    p: &GwfPackages,
+    isimcheck: i32,
+    irestore: i32,
+    nodes: i32,
+    x: *mut f64,
+    xold: *mut f64,
+    next: &mut i32,
+    code: &mut i32,
+    ip: &mut i32,
+) -> i32 {
+    if *next <= 0 {
+        let n = nodes.max(0) as usize;
+        unsafe { advance_heads(irestore != 0, values_mut(x, n), values_mut(xold, n)) };
+    }
+    let stages = ad_stages(p, isimcheck != 0);
+    let mut k = (*next).max(0) as usize;
+    let found = next_stage(&stages, &mut k, Some);
+    *next = k as i32;
+    put_stage(found, code, ip)
 }
 
 /// Run the calculate-coefficients stages of a GWF model from position

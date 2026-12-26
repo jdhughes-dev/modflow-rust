@@ -42,7 +42,7 @@ module GwfModule
   !> @brief Packages of a GWF model, for the order of its stages in Rust
   type, bind(C) :: GwfPackagesType
     integer(c_int) :: innpf, inbuy, inhfb, ingnc, insto, incsub, inmvr, nbnd
-    integer(c_int) :: npf_inewton, sto_inewton, csub_inewton, invsc
+    integer(c_int) :: npf_inewton, sto_inewton, csub_inewton, invsc, inoc
   end type GwfPackagesType
 
   !> @brief Stage arguments of a GWF model for Rust; each is null when the
@@ -134,6 +134,14 @@ module GwfModule
                              BND_BDSUMMARY = 69, MVR_BDSUMMARY = 70, &
                              BUDGET_FINALIZE = 71, BUDGET_PRINT = 72, &
                              BUDGET_CSV = 73, TIMES_PRINT = 74, NOT_CONVERGED = 75
+  integer(I4B), parameter :: NPF_RP = 80, BUY_RP = 81, VSC_RP = 82, &
+                             HFB_RP = 83, OC_RP = 84, STO_RP = 85, &
+                             CSUB_RP = 86, MVR_RP = 87, BND_RP = 88, &
+                             BND_RP_LOG = 89, BND_RP_OBS = 90, STEADY_CHECK = 91
+  integer(I4B), parameter :: VSC_AD = 100, NPF_AD = 101, STO_AD = 102, &
+                             CSUB_AD = 103, BUY_AD = 104, MVR_AD = 105, &
+                             BND_AD = 106, VSC_AD_BND = 107, BND_CK = 108, &
+                             OBS_AD = 109
 
   interface
     function gwf_rs_create(path, con_path) result(h) &
@@ -151,6 +159,26 @@ module GwfModule
       type(c_ptr), value :: h
       type(GwfModelArgsType), intent(in) :: a
     end subroutine gwf_rs_set
+    function gwf_rs_rp_next(p, readnewdata, next, code, ip) result(more) &
+      bind(C, name='gwf_rs_rp_next')
+      import :: GwfPackagesType, c_int
+      type(GwfPackagesType), intent(in) :: p
+      integer(c_int), value :: readnewdata
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function gwf_rs_rp_next
+    function gwf_rs_ad_next(p, isimcheck, irestore, nodes, x, xold, next, &
+                            code, ip) result(more) &
+      bind(C, name='gwf_rs_ad_next')
+      import :: GwfPackagesType, c_int, c_double
+      type(GwfPackagesType), intent(in) :: p
+      integer(c_int), value :: isimcheck, irestore, nodes
+      real(c_double), dimension(*), intent(inout) :: x, xold
+      integer(c_int), intent(inout) :: next
+      integer(c_int), intent(out) :: code, ip
+      integer(c_int) :: more
+    end function gwf_rs_ad_next
     function gwf_rs_cf_next(h, kiter, hnew, next, code, ip) result(more) &
       bind(C, name='gwf_rs_cf_next')
       import :: c_ptr, c_int, c_double
@@ -253,6 +281,8 @@ module GwfModule
     procedure :: model_fc => gwf_fc
     procedure, private :: gwf_packages
     procedure :: gwf_rs_refresh
+    procedure :: gwf_rp_stage
+    procedure :: gwf_ad_stage
     procedure :: gwf_cf_stage
     procedure :: gwf_fc_stage
     procedure :: gwf_rs_solve_args
@@ -552,31 +582,58 @@ contains
     ! -- dummy
     class(GwfModelType) :: this
     ! -- local
-    class(BndType), pointer :: packobj
-    integer(I4B) :: ip
+    type(GwfPackagesType) :: p
+    integer(I4B) :: irdnew, next, code, ipak
     !
-    ! -- Check with TDIS on whether or not it is time to RP
-    if (.not. readnewdata) return
-    !
-    ! -- Read and prepare
-    if (this%innpf > 0) call this%npf%npf_rp()
-    if (this%inbuy > 0) call this%buy%buy_rp()
-    if (this%invsc > 0) call this%vsc%vsc_rp()
-    if (this%inhfb > 0) call this%hfb%hfb_rp()
-    if (this%inoc > 0) call this%oc%oc_rp()
-    if (this%insto > 0) call this%sto%sto_rp()
-    if (this%incsub > 0) call this%csub%csub_rp()
-    if (this%inmvr > 0) call this%mvr%mvr_rp()
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_rp()
-      call packobj%bnd_rp_log()
-      call packobj%bnd_rp_obs()
+    ! -- run the read and prepare stages in the order Rust gives; there are
+    !    none unless TDIS reads new data this time step
+    irdnew = 0
+    if (readnewdata) irdnew = 1
+    call this%gwf_packages(p)
+    next = 0
+    do while (gwf_rs_rp_next(p, irdnew, next, code, ipak) /= 0)
+      call this%gwf_rp_stage(code, ipak)
     end do
-    !
-    ! -- Check for steady state period
-    call this%steady_period_check()
   end subroutine gwf_rp
+
+  !> @brief Run a read and prepare stage Rust hands the Fortran
+  !<
+  subroutine gwf_rp_stage(this, code, ipak)
+    class(GwfModelType) :: this
+    integer(I4B), intent(in) :: code !< stage code
+    integer(I4B), intent(in) :: ipak !< boundary package number
+    class(BndType), pointer :: packobj
+    !
+    select case (code)
+    case (NPF_RP)
+      call this%npf%npf_rp()
+    case (BUY_RP)
+      call this%buy%buy_rp()
+    case (VSC_RP)
+      call this%vsc%vsc_rp()
+    case (HFB_RP)
+      call this%hfb%hfb_rp()
+    case (OC_RP)
+      call this%oc%oc_rp()
+    case (STO_RP)
+      call this%sto%sto_rp()
+    case (CSUB_RP)
+      call this%csub%csub_rp()
+    case (MVR_RP)
+      call this%mvr%mvr_rp()
+    case (BND_RP)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call packobj%bnd_rp()
+    case (BND_RP_LOG)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call packobj%bnd_rp_log()
+    case (BND_RP_OBS)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call packobj%bnd_rp_obs()
+    case (STEADY_CHECK)
+      call this%steady_period_check()
+    end select
+  end subroutine gwf_rp_stage
 
   !> @brief GroundWater Flow Model Time Step Advance
   !!
@@ -588,52 +645,63 @@ contains
     use SimVariablesModule, only: isimcheck, iFailedStepRetry
     ! -- dummy
     class(GwfModelType) :: this
-    class(BndType), pointer :: packobj
     ! -- local
-    integer(I4B) :: irestore
-    integer(I4B) :: ip, n
+    type(GwfPackagesType) :: p
+    integer(I4B) :: irestore, ichk, next, code, ipak
     !
-    ! -- Reset state variable
+    ! -- Rust starts the heads (x into xold, or xold into x when this time
+    !    step is a redo), then gives the advance stages in order
     irestore = 0
     if (iFailedStepRetry > 0) irestore = 1
-    if (irestore == 0) then
-      !
-      ! -- copy x into xold
-      do n = 1, this%dis%nodes
-        this%xold(n) = this%x(n)
-      end do
-    else
-      !
-      ! -- copy xold into x if this time step is a redo
-      do n = 1, this%dis%nodes
-        this%x(n) = this%xold(n)
-      end do
-    end if
-    !
-    ! -- Advance
-    if (this%invsc > 0) call this%vsc%vsc_ad()
-    if (this%innpf > 0) call this%npf%npf_ad(this%dis%nodes, this%xold, &
-                                             this%x, irestore)
-    if (this%insto > 0) call this%sto%sto_ad()
-    if (this%incsub > 0) call this%csub%csub_ad(this%dis%nodes, this%x)
-    if (this%inbuy > 0) call this%buy%buy_ad()
-    if (this%inmvr > 0) call this%mvr%mvr_ad()
-    do ip = 1, this%bndlist%Count()
-      packobj => GetBndFromList(this%bndlist, ip)
-      call packobj%bnd_ad()
-      if (this%invsc > 0) call this%vsc%vsc_ad_bnd(packobj, this%x)
-      if (isimcheck > 0) then
-        call packobj%bnd_ck()
-      end if
+    ichk = 0
+    if (isimcheck > 0) ichk = 1
+    call this%gwf_packages(p)
+    next = 0
+    do while (gwf_rs_ad_next(p, ichk, irestore, this%dis%nodes, this%x, &
+                             this%xold, next, code, ipak) /= 0)
+      call this%gwf_ad_stage(code, ipak, irestore)
     end do
-    !
-    ! -- Push simulated values to preceding time/subtime step
-    call this%obs%obs_ad()
     !
     ! -- give Rust the stage arguments for this time step
     this%rs_each_cf = .false.
     call this%gwf_rs_refresh()
   end subroutine gwf_ad
+
+  !> @brief Run an advance stage Rust hands the Fortran
+  !<
+  subroutine gwf_ad_stage(this, code, ipak, irestore)
+    class(GwfModelType) :: this
+    integer(I4B), intent(in) :: code !< stage code
+    integer(I4B), intent(in) :: ipak !< boundary package number
+    integer(I4B), intent(in) :: irestore !< 1 when the time step is a redo
+    class(BndType), pointer :: packobj
+    !
+    select case (code)
+    case (VSC_AD)
+      call this%vsc%vsc_ad()
+    case (NPF_AD)
+      call this%npf%npf_ad(this%dis%nodes, this%xold, this%x, irestore)
+    case (STO_AD)
+      call this%sto%sto_ad()
+    case (CSUB_AD)
+      call this%csub%csub_ad(this%dis%nodes, this%x)
+    case (BUY_AD)
+      call this%buy%buy_ad()
+    case (MVR_AD)
+      call this%mvr%mvr_ad()
+    case (BND_AD)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call packobj%bnd_ad()
+    case (VSC_AD_BND)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call this%vsc%vsc_ad_bnd(packobj, this%x)
+    case (BND_CK)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call packobj%bnd_ck()
+    case (OBS_AD)
+      call this%obs%obs_ad()
+    end select
+  end subroutine gwf_ad_stage
 
   !> @brief GroundWater Flow Model calculate coefficients
   !<
@@ -922,6 +990,7 @@ contains
     p%csub_inewton = 0
     if (this%incsub > 0) p%csub_inewton = this%csub%inewton
     p%invsc = this%invsc
+    p%inoc = this%inoc
   end subroutine gwf_packages
 
   !> @brief Give Rust the arguments of the stages it runs
