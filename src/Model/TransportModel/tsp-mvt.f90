@@ -832,7 +832,8 @@ contains
     if (found_budgetfile) then
       call assign_iounit(this%ibudgetout, this%inunit, "BUDGET fileout")
       call openfile(this%ibudgetout, this%iout, budgetfile, 'DATA(BINARY)', &
-                    form, access, 'REPLACE')
+                    form, access, 'REPLACE', &
+                    rust_opt=.true.)
       write (this%iout, fmtflow) 'MVT', 'BUDGET', trim(adjustl(budgetfile)), &
         this%ibudgetout
     end if

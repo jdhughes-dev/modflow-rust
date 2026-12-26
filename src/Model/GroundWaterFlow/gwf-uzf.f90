@@ -549,7 +549,8 @@ contains
     if (found%wcfile) then
       this%iwcontout = GetUnit()
       call openfile(this%iwcontout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtuzfbin) 'WATER-CONTENT', trim(adjustl(fname)), &
         this%iwcontout
     end if
@@ -559,7 +560,8 @@ contains
     if (found%budgetfile) then
       call assign_iounit(this%ibudgetout, this%inunit, "BUDGET fileout")
       call openfile(this%ibudgetout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtuzfbin) 'BUDGET', trim(adjustl(fname)), &
         this%ibudgetout
     end if

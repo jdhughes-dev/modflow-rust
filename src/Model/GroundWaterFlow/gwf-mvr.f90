@@ -864,7 +864,8 @@ contains
     if (found%budgetfile .and. .not. this%suppress_fileout) then
       call assign_iounit(this%ibudgetout, this%inunit, "BUDGET fileout")
       call openfile(this%ibudgetout, this%iout, budgetfile, 'DATA(BINARY)', &
-                    form, access, 'REPLACE')
+                    form, access, 'REPLACE', &
+                    rust_opt=.true.)
       write (this%iout, fmtmvrbin) 'BUDGET', trim(adjustl(budgetfile)), &
         this%ibudgetout
     end if

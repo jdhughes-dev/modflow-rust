@@ -877,7 +877,8 @@ contains
     if (found%budgetfile) then
       call assign_iounit(this%ibudgetout, this%inunit, "BUDGET fileout")
       call openfile(this%ibudgetout, this%iout, budget_fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
     end if
     if (found%budgetcsvfile) then
       call assign_iounit(this%ibudcsv, this%inunit, "BUDGETCSV fileout")
@@ -912,7 +913,8 @@ contains
     if (found%sorbatefile) then
       this%ioutsorbate = getunit()
       call openfile(this%ioutsorbate, this%iout, sorbate_fname, &
-                    'DATA(BINARY)', form, access, 'REPLACE', mode_opt=MNORMAL)
+                    'DATA(BINARY)', form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
     end if
     !
     ! -- log options

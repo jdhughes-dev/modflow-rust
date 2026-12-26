@@ -647,16 +647,19 @@ step is printed or saved, and `discretization_base.rs` expands a reduced
 grid to its user cells for saving. The Fortran writes the lines to its
 units. Rust opens and writes the binary files of output control, each
 model's budget file and its head, concentration, temperature, or stage
-file (`BinaryUnits` and the record writers in `input_output.rs`):
+file, and the package files that use the same writers: the LAK, SFR,
+MAW, UZF, APT, IST, and mover budget files, the lake and stream stages,
+MAW heads, UZF water contents, and APT concentrations or temperatures,
+and the BUY density, VSC viscosity, and MST and IST sorbate arrays
+(`BinaryUnits` and the record writers in `input_output.rs`):
 `openfile` with `rust_opt` has Rust create the file for the unit number
 the Fortran gives it, which `freeunitnumber` then gives no other file,
 and the binary writers of `InputOutput.f90` (`ulasav`, `ubdsv1`,
 `ubdsv06`, `UBDSV4`, `UBDSVB`, `ubdsvc`, `ubdsvd`) pass a unit Rust
 holds to Rust, which writes the same stream records and flushes where the
 Fortran does; `sim_closefiles` closes them. The other binary files (the
-grid file, the advanced package and mover budget and value files, the
-observation and particle track files) are still opened and written by the
-Fortran. Arrays printed with a user format are still written by the
+grid file, the CSUB output arrays, the observation and particle track
+files) are still opened and written by the Fortran. Arrays printed with a user format are still written by the
 Fortran.
 
 STO: `gwf_sto.rs` computes the default storage terms (formulate,

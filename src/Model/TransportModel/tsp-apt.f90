@@ -1690,7 +1690,8 @@ contains
       call assign_iounit(this%iconcout, this%inunit, &
                          trim(this%depvartype)//" fileout")
       call openfile(this%iconcout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtaptbin) trim(adjustl(this%text)), &
         trim(adjustl(this%depvartype)), trim(fname), this%iconcout
     end if
@@ -1700,7 +1701,8 @@ contains
     if (found) then
       call assign_iounit(this%ibudgetout, this%inunit, "BUDGET fileout")
       call openfile(this%ibudgetout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtaptbin) trim(adjustl(this%text)), 'BUDGET', &
         trim(fname), this%ibudgetout
     end if

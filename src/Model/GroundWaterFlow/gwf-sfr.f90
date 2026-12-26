@@ -851,7 +851,8 @@ contains
     if (found) then
       this%istageout = GetUnit()
       call openfile(this%istageout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', MNORMAL)
+                    form, access, 'REPLACE', MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtsfrbin) 'STAGE', trim(fname), this%istageout
     end if
     !
@@ -860,7 +861,8 @@ contains
     if (found) then
       call assign_iounit(this%ibudgetout, this%inunit, 'BUDGET fileout')
       call openfile(this%ibudgetout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', MNORMAL)
+                    form, access, 'REPLACE', MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtsfrbin) 'BUDGET', trim(fname), this%ibudgetout
     end if
     !

@@ -1120,7 +1120,8 @@ contains
     if (found%densityfile) then
       this%ioutdense = getunit()
       call openfile(this%ioutdense, this%iout, densityfile, 'DATA(BINARY)', &
-                    form, access, 'REPLACE')
+                    form, access, 'REPLACE', &
+                    rust_opt=.true.)
     end if
 
     ! log options

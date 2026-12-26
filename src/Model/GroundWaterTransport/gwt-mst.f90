@@ -673,7 +673,8 @@ contains
     if (found%sorbatefile) then
       this%ioutsorbate = getunit()
       call openfile(this%ioutsorbate, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
     end if
     !
     ! -- log options

@@ -841,7 +841,8 @@ contains
     if (found%headfile) then
       call assign_iounit(this%iheadout, this%inunit, "HEAD fileout")
       call openfile(this%iheadout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtmawbin) 'HEAD', trim(adjustl(fname)), this%iheadout
     end if
     !
@@ -850,7 +851,8 @@ contains
     if (found%budgetfile) then
       call assign_iounit(this%ibudgetout, this%inunit, "BUDGET fileout")
       call openfile(this%ibudgetout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtmawbin) 'BUDGET', trim(adjustl(fname)), this%ibudgetout
     end if
     !

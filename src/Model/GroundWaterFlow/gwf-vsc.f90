@@ -972,7 +972,8 @@ contains
     if (found%viscosityfile) then
       this%ioutvisc = getunit()
       call openfile(this%ioutvisc, this%iout, viscosityfile, 'DATA(BINARY)', &
-                    form, access, 'REPLACE')
+                    form, access, 'REPLACE', &
+                    rust_opt=.true.)
     end if
 
     ! -- verify THERMAL_FORM input value is supported

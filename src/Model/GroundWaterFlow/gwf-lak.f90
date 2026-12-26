@@ -2607,7 +2607,8 @@ contains
     if (found%stagefile) then
       this%istageout = GetUnit()
       call openfile(this%istageout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtlakbin) 'STAGE', trim(adjustl(fname)), this%istageout
     end if
     !
@@ -2616,7 +2617,8 @@ contains
     if (found%budgetfile) then
       call assign_iounit(this%ibudgetout, this%inunit, 'BUDGET fileout')
       call openfile(this%ibudgetout, this%iout, fname, 'DATA(BINARY)', &
-                    form, access, 'REPLACE', mode_opt=MNORMAL)
+                    form, access, 'REPLACE', mode_opt=MNORMAL, &
+                    rust_opt=.true.)
       write (this%iout, fmtlakbin) 'BUDGET', trim(adjustl(fname)), this%ibudgetout
     end if
     !
