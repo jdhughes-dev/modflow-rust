@@ -9,8 +9,7 @@ module ghbmodule
   use BndExtModule, only: BndExtType
   use ObsModule, only: DefaultObsIdProcessor
   use MatrixBaseModule
-  use iso_c_binding, only: c_int, c_double, c_ptr, c_loc, c_null_ptr, &
-                           c_char, c_null_char
+  use iso_c_binding, only: c_double
   !
   implicit none
   !
@@ -29,17 +28,7 @@ module ghbmodule
       real(c_double), dimension(*), intent(in) :: cond, bhead
       real(c_double), dimension(*), intent(inout) :: hcof, rhs
     end subroutine gwf_ghb_cf
-    subroutine ghb_rs_ck(dis, ict, pkg, input, flags) &
-      bind(C, name='ghb_rs_ck')
-      import :: c_char, c_int
-      character(kind=c_char), dimension(*), intent(in) :: dis, ict, pkg, input
-      integer(c_int), dimension(*), intent(inout) :: flags
-    end subroutine ghb_rs_ck
   end interface
-  !
-  integer(I4B), parameter :: CK_HEAD = 1 !< head below a convertible cell bottom
-  integer(I4B), parameter :: CK_MULT = 2 !< negative conductance multiplier
-  integer(I4B), parameter :: CK_COND = 4 !< negative conductance
   !
   type, extends(BndExtType) :: GhbType
     real(DP), dimension(:), pointer, contiguous :: bhead => null() !< GHB boundary head
@@ -206,8 +195,6 @@ contains
   end subroutine ghb_rp
 
   !> @brief Check ghb boundary condition data
-  !!
-  !! Rust finds the problems of each boundary; the messages are written here.
   !<
   subroutine ghb_ck(this)
     ! -- modules
@@ -217,7 +204,6 @@ contains
     class(GhbType), intent(inout) :: this
     ! -- local
     character(len=LINELENGTH) :: errmsg
-    integer(I4B), dimension(:), allocatable :: flags
     integer(I4B) :: i
     integer(I4B) :: node
     real(DP) :: bt
@@ -233,25 +219,23 @@ contains
       &ZERO')"
     !
     ! -- check stress period data
-    allocate (flags(max(this%nbound, 1)))
-    call ghb_rs_ck(trim(this%dis%memoryPath)//c_null_char, &
-                   trim(this%ictMemPath)//c_null_char, &
-                   trim(this%memoryPath)//c_null_char, &
-                   trim(this%input_mempath)//c_null_char, flags)
     do i = 1, this%nbound
-      if (flags(i) == 0) cycle
       node = this%nodelist(i)
+      if (node == 0) cycle
       bt = this%dis%bot(node)
-      if (iand(flags(i), CK_HEAD) /= 0) then
+      ! -- accumulate errors
+      if (this%bhead(i) < bt .and. this%icelltype(node) /= 0) then
         write (errmsg, fmt=fmtghberr) i, this%bhead(i), bt
         call store_error(errmsg)
       end if
-      if (iand(flags(i), CK_MULT) /= 0) then
-        write (errmsg, fmt=fmtcondmulterr) &
-          i, this%auxvar(this%iauxmultcol, i)
-        call store_error(errmsg)
+      if (this%iauxmultcol > 0) then
+        if (this%auxvar(this%iauxmultcol, i) < DZERO) then
+          write (errmsg, fmt=fmtcondmulterr) &
+            i, this%auxvar(this%iauxmultcol, i)
+          call store_error(errmsg)
+        end if
       end if
-      if (iand(flags(i), CK_COND) /= 0) then
+      if (this%cond(i) < DZERO) then
         write (errmsg, fmt=fmtconderr) i, this%cond(i)
         call store_error(errmsg)
       end if

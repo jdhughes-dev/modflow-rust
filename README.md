@@ -474,10 +474,15 @@ log, observation, and steady-state check stages, starts the time step's
 heads (the heads become the old heads, or the old heads are restored on a
 retry), and orders the advance of each package, the VSC terms and input
 check of each boundary package, and the observations; the Fortran runs
-each stage.
+each stage except the input checks of GHB, RIV, DRN, and CHD, which Rust
+makes itself (see Packages in Rust).
 
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
-the stages Rust runs. The Fortran model gives them once each time step, at
+the stages Rust runs. It is created once, at the end of `gwf_ar`
+(`gwf_rs_init`), with the memory path, input context memory path, budget
+text, name, and type of each boundary package and the grid type, which do
+not change during the run. The Fortran model gives the stage arguments
+once each time step, at
 the end of `gwf_ad` (`gwf_rs_refresh`), after the packages have read the
 stress period and advanced; the arrays they point to stay where they are
 within the time step, and the cf and fc stages pass only the outer
@@ -510,11 +515,14 @@ boundary package of every model type (`bndext_rp`, which
 boundaries and their cell ids, or the user node numbers of a grid-array
 input, from the package's input context in the store, and fill the node
 list (`boundary_package_ext.rs`); a READASARRAYS package still fills it in
-the Fortran. `ghb_rs_ck` checks GHB's heads and conductances. Each gives
-the Fortran a status for each boundary, and the Fortran writes the same
-error messages.
-The model handle is given the memory path and input context memory path
-of each boundary package, and builds the cf and fc arguments of GHB, RIV,
+the Fortran. `bndext_rs_rp` gives the Fortran a status for each boundary,
+and the Fortran writes the error messages. The model handle checks the
+values of the GHB, RIV, DRN, and CHD packages at each time step when the
+simulation checks its input (`bnd_ck`; `check` in `gwf_ghb.rs`,
+`gwf_riv.rs`, `gwf_drn.rs`, and `gwf_chd.rs`), reading them from the store
+and writing the error messages as the Fortran does; the Fortran stores
+them and names the package's input file.
+The model handle builds the cf and fc arguments of GHB, RIV,
 DRN, WEL, RCH, and EVT from the store: the node list, terms, and options
 (drain depth and scaling, flow reduction, ET segments) at the package's
 path; the heads, stages, elevations, conductances, river bottoms, rates,

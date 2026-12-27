@@ -13,12 +13,12 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_BD, BND_BUDOBJ, BND_CF, BND_CQ, BND_FC, BND_FN, BUDGET_FINALIZE, BUDGET_RESET, BUY_CF,
-    BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK, CSUB_CQ, CSUB_FC, CSUB_FN,
-    FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, MVR_FC,
-    NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ, STO_FC, STO_FN, Stage, TIMES_PRINT,
-    ad_stages, advance_heads, bd_stages, cf_stages, cq_stages, fc_stages, next_stage, ot_stages,
-    rp_stages,
+    BND_BD, BND_BUDOBJ, BND_CF, BND_CK, BND_CK_MSG, BND_CQ, BND_FC, BND_FN, BUDGET_FINALIZE,
+    BUDGET_RESET, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK, CSUB_CQ,
+    CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ,
+    HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ, STO_FC, STO_FN,
+    Stage, TIMES_PRINT, ad_stages, advance_heads, bd_stages, cf_stages, cq_stages, fc_stages,
+    next_stage, ot_stages, rp_stages,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -33,6 +33,7 @@ use crate::model::ground_water_flow::gwf_chd::{ChdRates, calc_rate as calc_chd_r
 use crate::model::ground_water_flow::gwf_csub::ffi::{
     CsubStageArgs, run_bd_stage as run_csub_bd, run_cq_stage as run_csub_cq, run_stage as run_csub,
 };
+use crate::model::ground_water_flow::gwf_drn::Drains;
 use crate::model::ground_water_flow::gwf_drn::ffi::{drn_qformvr, gwf_drn_cf, gwf_drn_fn};
 use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
@@ -69,7 +70,9 @@ use crate::model::ground_water_flow::gwf_uzf::ffi::{
     run_fn_stage as run_uzf_fn,
 };
 use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
+use crate::model::ground_water_flow::{gwf_chd, gwf_drn, gwf_ghb, gwf_riv};
 use crate::model::ground_water_transport::gwt_src::ffi::gwt_src_cf;
+use crate::model::model_utilities::boundary_package::Boundaries;
 use crate::model::model_utilities::boundary_package::ffi::{
     BndFcArgs, BoundaryArgs, run_fc_stage, values, values_mut,
 };
@@ -77,6 +80,7 @@ use crate::model::model_utilities::boundary_package::{
     accumulate_discharge, accumulate_positive_rhs, assemble_diagonal, cq_simrate, cq_simtomvr,
 };
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
+use crate::model::model_utilities::discretization_base::nodeu_to_string;
 use crate::model::model_utilities::package_mover;
 use crate::model::model_utilities::xt3d_interface::ffi::{
     Xt3dStageArgs, run_cq_stage as run_xt3d_cq, run_fc_stage as run_xt3d_fc,
@@ -84,6 +88,7 @@ use crate::model::model_utilities::xt3d_interface::ffi::{
     run_fn_stage as run_xt3d_fn,
 };
 use crate::utilities::budget::{Budget, LENBUDTXT, rate_accumulator};
+use crate::utilities::constants::{DIS, DISV};
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
 use crate::utilities::sparse::csr_diagsum;
@@ -472,8 +477,16 @@ pub struct GwfModel {
     sfr_arrays: Vec<Option<SfrStageArrays>>,
     /// the UZF stage arguments, as for MAW
     uzf: Vec<(usize, UzfStageArgs)>,
-    /// the budget text and the name of each boundary package
+    /// the memory path and input context memory path, the budget text and
+    /// name, and the type of each boundary package, set once
+    /// (`gwf_rs_packages`)
+    bnd_paths: Vec<(String, String)>,
     bnd_names: Vec<(String, String)>,
+    bnd_ftypes: Vec<String>,
+    /// the grid type of the model's discretization (DIS, DISV, or DISU)
+    distype: i32,
+    /// the errors of the last boundary package check Rust ran
+    messages: Vec<String>,
     buy_bnd: Vec<BuyBndCfArgs>,
     npf_cf: Option<NpfCfArgs>,
     buy_cf: Option<BuyCfArgs>,
@@ -500,10 +513,7 @@ pub struct GwfModel {
 /// Fortran runs the stage. Rust reads the STO, NPF, BUY, and GNC stage
 /// arguments from the memory store, with what their objects hold, and the
 /// HFB stage arguments and those of the GHB, RIV, DRN, WEL, RCH, and EVT
-/// packages. `bnd_path` holds the memory path and the
-/// input context's memory path of each boundary package, `lenpath`
-/// characters each, padded with blanks, and `bnd_text` its budget text and
-/// package name, `lentext` characters each.
+/// packages, at the memory paths `gwf_rs_packages` gave.
 #[repr(C)]
 pub struct GwfModelArgs {
     p: GwfPackages,
@@ -517,10 +527,6 @@ pub struct GwfModelArgs {
     buy: *const BuyObjectArgs,
     npf: *const NpfObjectArgs,
     gnc: *const GncObjectArgs,
-    lenpath: i32,
-    bnd_path: *const c_char,
-    lentext: i32,
-    bnd_text: *const c_char,
     /// the model's own water mover, null without one
     mvr: *mut GwfMvr,
     /// the XT3D stage arguments of NPF, null without XT3D
@@ -782,7 +788,11 @@ pub unsafe extern "C" fn gwf_rs_create(
         sfr_arrays: Vec::new(),
         uzf: Vec::new(),
         bnd_mover: Vec::new(),
+        bnd_paths: Vec::new(),
         bnd_names: Vec::new(),
+        bnd_ftypes: Vec::new(),
+        distype: 0,
+        messages: Vec::new(),
         buy_bnd: Vec::new(),
         npf_cf: None,
         buy_cf: None,
@@ -797,6 +807,157 @@ pub unsafe extern "C" fn gwf_rs_create(
         mvr: std::ptr::null_mut(),
         xt3d: None,
     }))
+}
+
+/// Set the boundary packages of a GWF model, once: for each of `nbnd`
+/// packages, its memory path and input context memory path (`bnd_path`,
+/// `lenpath` characters each, padded with blanks), its budget text and
+/// name (`bnd_text`, `lentext` characters each), and its type (`ftype`,
+/// `lenftype` characters each); and the grid type of the model's
+/// discretization.
+#[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
+pub unsafe extern "C" fn gwf_rs_packages(
+    h: &mut GwfModel,
+    nbnd: i32,
+    lenpath: i32,
+    bnd_path: *const c_char,
+    lentext: i32,
+    bnd_text: *const c_char,
+    lenftype: i32,
+    ftype: *const c_char,
+    distype: i32,
+) {
+    let n = nbnd.max(0) as usize;
+    unsafe {
+        h.bnd_paths = bnd_paths(bnd_path, lenpath, n);
+        h.bnd_names = bnd_paths(bnd_text, lentext, n);
+        let len = lenftype.max(0) as usize;
+        let chars = values(ftype as *const u8, n * len);
+        h.bnd_ftypes = (0..n)
+            .map(|i| {
+                String::from_utf8_lossy(chars.get(i * len..(i + 1) * len).unwrap_or(&[]))
+                    .trim()
+                    .to_string()
+            })
+            .collect();
+    }
+    h.distype = distype;
+}
+
+/// Check the values of boundary package `i` (0-based) of a GWF model when
+/// Rust checks packages of its type (GHB, RIV, DRN, and CHD; bnd_ck),
+/// keeping the errors found; false when the Fortran checks it.
+///
+/// # Safety
+/// The variables of the model's DIS and NPF, the package, and its input
+/// context are allocated.
+unsafe fn check_bnd(h: &mut GwfModel, i: usize) -> bool {
+    let (Some((pkg, input)), Some(ftype)) = (h.bnd_paths.get(i), h.bnd_ftypes.get(i)) else {
+        return false;
+    };
+    if !matches!(ftype.as_str(), "GHB" | "RIV" | "DRN" | "CHD") {
+        return false;
+    }
+    let dis = format!("{}/DIS", h.path);
+    let npf = format!("{}/NPF", h.path);
+    let distype = h.distype;
+    h.messages = with_store(|store| unsafe {
+        let nb = store.scalar::<i32>(pkg, "NBOUND").max(0) as usize;
+        let naux = store.scalar::<i32>(pkg, "NAUX").max(0) as usize;
+        let iauxmultcol: i32 = store.scalar(pkg, "IAUXMULTCOL");
+        let nodes = store.scalar::<i32>(&dis, "NODES").max(0) as usize;
+        let nodesuser = store.scalar::<i32>(&dis, "NODESUSER").max(0) as usize;
+        let (nrow, ncol) = match distype {
+            DIS => (
+                store.scalar::<i32>(&dis, "NROW").max(1) as usize,
+                store.scalar::<i32>(&dis, "NCOL").max(1) as usize,
+            ),
+            DISV => (1, store.scalar::<i32>(&dis, "NCPL").max(1) as usize),
+            _ => (1, 1),
+        };
+        let mut array =
+            |path: &str, name: &str, n: usize| values(store.data_of(path, name) as *const f64, n);
+        let auxvar = if naux > 0 {
+            array(input, "AUXVAR", naux * nb)
+        } else {
+            &[]
+        };
+        let bot = array(&dis, "BOT", nodes);
+        let (head, cond, rbot) = match ftype.as_str() {
+            "GHB" => (array(input, "BHEAD", nb), array(input, "COND", nb), &[][..]),
+            "RIV" => (
+                array(input, "STAGE", nb),
+                array(input, "COND", nb),
+                array(input, "RBOT", nb),
+            ),
+            "DRN" => (array(input, "ELEV", nb), array(input, "COND", nb), &[][..]),
+            _ => (array(input, "HEAD", nb), &[][..], &[][..]),
+        };
+        let nodeuser = if nodes < nodesuser {
+            values(store.data_of(&dis, "NODEUSER") as *const i32, nodes)
+        } else {
+            &[]
+        };
+        let iauxddrncol = if ftype == "DRN" {
+            store.scalar(pkg, "IAUXDDRNCOL")
+        } else {
+            0
+        };
+        let b = Boundaries {
+            nodelist: values(store.data_of(pkg, "NODELIST") as *const i32, nb),
+            ibound: &[],
+            xnew: &[],
+            naux,
+            iauxmultcol,
+            auxvar,
+            viscratio: &[],
+        };
+        let icelltype = values(store.data_of(&npf, "ICELLTYPE") as *const i32, nodes);
+        match ftype.as_str() {
+            "GHB" => gwf_ghb::check(&b, head, cond, bot, icelltype),
+            "RIV" => gwf_riv::check(&b, head, rbot, cond, bot, icelltype),
+            "DRN" => {
+                let d = Drains {
+                    cond,
+                    elev: head,
+                    iauxddrncol,
+                    icubic_scaling: 0,
+                };
+                gwf_drn::check(&b, &d, bot, icelltype)
+            }
+            _ => {
+                let cell = |n: usize| {
+                    let nodeu = if nodeuser.is_empty() {
+                        n + 1
+                    } else {
+                        nodeuser[n] as usize
+                    };
+                    nodeu_to_string(distype, nrow, ncol, nodeu)
+                };
+                gwf_chd::check(&b, head, bot, icelltype, &cell)
+            }
+        }
+    });
+    true
+}
+
+/// The number of errors the last boundary package check Rust ran found.
+#[unsafe(no_mangle)]
+pub extern "C" fn gwf_rs_message_count(h: &GwfModel) -> i32 {
+    h.messages.len() as i32
+}
+
+/// Copy error `i` (1-based) of the last boundary package check Rust ran to
+/// `out`, at most `len` characters, padded with blanks.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_message(h: &GwfModel, i: i32, out: *mut u8, len: i32) {
+    let out = unsafe { values_mut(out, len.max(0) as usize) };
+    out.fill(b' ');
+    if let Some(m) = h.messages.get((i - 1).max(0) as usize) {
+        let n = m.len().min(out.len());
+        out[..n].copy_from_slice(&m.as_bytes()[..n]);
+    }
 }
 
 /// Free a GWF model.
@@ -834,8 +995,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
         h.sfr.clear();
         h.uzf.clear();
         h.sfr_arrays = (0..nbnd).map(|_| None).collect();
-        let paths = bnd_paths(a.bnd_path, a.lenpath, nbnd);
-        h.bnd_names = bnd_paths(a.bnd_text, a.lentext, nbnd);
+        let paths = h.bnd_paths.clone();
         h.mvr = a.mvr;
         for (i, (pkg, input)) in paths.iter().enumerate() {
             let (Some(cf), Some(fc)) = (h.bnd_cf.get_mut(i), h.bnd_fc.get_mut(i)) else {
@@ -999,9 +1159,13 @@ pub extern "C" fn gwf_rs_rp_next(
 /// (0-based), as for `gwf_rs_rp_next`; `isimcheck` 1 when the simulation
 /// checks its input. At position 0 Rust first starts the time step's
 /// heads: the `nodes` heads `x` become the old heads `xold`, or the old
-/// heads are restored when `irestore` is 1.
+/// heads are restored when `irestore` is 1. Rust checks the values of the
+/// GHB, RIV, DRN, and CHD packages itself, and hands the Fortran the errors
+/// it found (BND_CK_MSG).
 #[unsafe(no_mangle)]
+#[allow(clippy::too_many_arguments)]
 pub unsafe extern "C" fn gwf_rs_ad_next(
+    h: &mut GwfModel,
     p: &GwfPackages,
     isimcheck: i32,
     irestore: i32,
@@ -1018,7 +1182,15 @@ pub unsafe extern "C" fn gwf_rs_ad_next(
     }
     let stages = ad_stages(p, isimcheck != 0);
     let mut k = (*next).max(0) as usize;
-    let found = next_stage(&stages, &mut k, Some);
+    let found = next_stage(&stages, &mut k, |s| {
+        if s.code != BND_CK || !unsafe { check_bnd(h, (s.ip - 1).max(0) as usize) } {
+            return Some(s);
+        }
+        (!h.messages.is_empty()).then_some(Stage {
+            code: BND_CK_MSG,
+            ip: s.ip,
+        })
+    });
     *next = k as i32;
     put_stage(found, code, ip)
 }
@@ -1720,10 +1892,6 @@ mod tests {
                 buy: std::ptr::null(),
                 npf: std::ptr::null(),
                 gnc: std::ptr::null(),
-                lenpath: 0,
-                bnd_path: std::ptr::null(),
-                lentext: 0,
-                bnd_text: std::ptr::null(),
                 mvr: std::ptr::null_mut(),
                 xt3d: std::ptr::null(),
             };

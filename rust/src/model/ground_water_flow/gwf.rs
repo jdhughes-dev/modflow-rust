@@ -114,6 +114,9 @@ pub const VSC_AD_BND: i32 = 107;
 /// Check the boundary package's values (CHECK option of the simulation).
 pub const BND_CK: i32 = 108;
 pub const OBS_AD: i32 = 109;
+/// Store the errors Rust found when it checked a boundary package's values
+/// (BND_CK), which the model keeps until the next check.
+pub const BND_CK_MSG: i32 = 110;
 
 /// The packages of a GWF model: the input unit of each (zero when the
 /// package is not used), the number of boundary packages, and the

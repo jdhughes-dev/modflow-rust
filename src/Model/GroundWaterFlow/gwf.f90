@@ -60,10 +60,6 @@ module GwfModule
     type(c_ptr) :: buy !< what the BUY object holds
     type(c_ptr) :: npf !< what the NPF object holds
     type(c_ptr) :: gnc !< what the GNC object holds
-    integer(c_int) :: lenpath !< length of each boundary package memory path
-    type(c_ptr) :: bnd_path !< memory and input paths of each boundary package
-    integer(c_int) :: lentext !< length of each boundary package text and name
-    type(c_ptr) :: bnd_text !< budget text and name of each boundary package
     type(c_ptr) :: mvr !< the model's own movers in Rust, or null
     type(c_ptr) :: xt3d !< XT3D stage arguments of NPF, or null
   end type GwfModelArgsType
@@ -141,7 +137,7 @@ module GwfModule
   integer(I4B), parameter :: VSC_AD = 100, NPF_AD = 101, STO_AD = 102, &
                              CSUB_AD = 103, BUY_AD = 104, MVR_AD = 105, &
                              BND_AD = 106, VSC_AD_BND = 107, BND_CK = 108, &
-                             OBS_AD = 109
+                             OBS_AD = 109, BND_CK_MSG = 110
 
   interface
     function gwf_rs_create(path, con_path) result(h) &
@@ -168,10 +164,32 @@ module GwfModule
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
     end function gwf_rs_rp_next
-    function gwf_rs_ad_next(p, isimcheck, irestore, nodes, x, xold, next, &
+    subroutine gwf_rs_packages(h, nbnd, lenpath, bnd_path, lentext, &
+                               bnd_text, lenftype, ftype, distype) &
+      bind(C, name='gwf_rs_packages')
+      import :: c_ptr, c_int, c_char
+      type(c_ptr), value :: h
+      integer(c_int), value :: nbnd, lenpath, lentext, lenftype, distype
+      character(kind=c_char), dimension(*), intent(in) :: bnd_path, bnd_text, &
+                                                          ftype
+    end subroutine gwf_rs_packages
+    function gwf_rs_message_count(h) result(n) &
+      bind(C, name='gwf_rs_message_count')
+      import :: c_ptr, c_int
+      type(c_ptr), value :: h
+      integer(c_int) :: n
+    end function gwf_rs_message_count
+    subroutine gwf_rs_message(h, i, out, len) bind(C, name='gwf_rs_message')
+      import :: c_ptr, c_int, c_char
+      type(c_ptr), value :: h
+      integer(c_int), value :: i, len
+      character(kind=c_char), dimension(*), intent(inout) :: out
+    end subroutine gwf_rs_message
+    function gwf_rs_ad_next(h, p, isimcheck, irestore, nodes, x, xold, next, &
                             code, ip) result(more) &
       bind(C, name='gwf_rs_ad_next')
-      import :: GwfPackagesType, c_int, c_double
+      import :: c_ptr, GwfPackagesType, c_int, c_double
+      type(c_ptr), value :: h
       type(GwfPackagesType), intent(in) :: p
       integer(c_int), value :: isimcheck, irestore, nodes
       real(c_double), dimension(*), intent(inout) :: x, xold
@@ -281,6 +299,8 @@ module GwfModule
     procedure :: model_fc => gwf_fc
     procedure, private :: gwf_packages
     procedure :: gwf_rs_refresh
+    procedure, private :: gwf_rs_init
+    procedure, private :: bnd_ck_errors
     procedure :: gwf_rp_stage
     procedure :: gwf_ad_stage
     procedure :: gwf_cf_stage
@@ -569,6 +589,9 @@ contains
       if (this%inbuy > 0) call this%buy%buy_ar_bnd(packobj, this%x)
       if (this%invsc > 0) call this%vsc%vsc_ar_bnd(packobj)
     end do
+    !
+    ! -- create the model in Rust with its boundary packages
+    call this%gwf_rs_init()
   end subroutine gwf_ar
 
   !> @brief GroundWater Flow Model Read and Prepare
@@ -655,9 +678,10 @@ contains
     if (iFailedStepRetry > 0) irestore = 1
     ichk = 0
     if (isimcheck > 0) ichk = 1
+    call this%gwf_rs_init()
     call this%gwf_packages(p)
     next = 0
-    do while (gwf_rs_ad_next(p, ichk, irestore, this%dis%nodes, this%x, &
+    do while (gwf_rs_ad_next(this%rs, p, ichk, irestore, this%dis%nodes, this%x, &
                              this%xold, next, code, ipak) /= 0)
       call this%gwf_ad_stage(code, ipak, irestore)
     end do
@@ -698,10 +722,36 @@ contains
     case (BND_CK)
       packobj => GetBndFromList(this%bndlist, ipak)
       call packobj%bnd_ck()
+    case (BND_CK_MSG)
+      packobj => GetBndFromList(this%bndlist, ipak)
+      call this%bnd_ck_errors(packobj)
     case (OBS_AD)
       call this%obs%obs_ad()
     end select
   end subroutine gwf_ad_stage
+
+  !> @brief Store the errors Rust found when it checked a boundary package
+  !!
+  !! As the package's bnd_ck does, naming the package's input file.
+  !<
+  subroutine bnd_ck_errors(this, packobj)
+    use ConstantsModule, only: MAXCHARLEN
+    use SimModule, only: store_error_unit
+    class(GwfModelType) :: this
+    class(BndType), pointer :: packobj !< checked boundary package
+    character(len=MAXCHARLEN) :: msg
+    integer(I4B) :: i
+    !
+    do i = 1, gwf_rs_message_count(this%rs)
+      call gwf_rs_message(this%rs, i, msg, len(msg))
+      call store_error(trim(msg))
+    end do
+    if (packobj%filtyp == 'RIV' .or. packobj%filtyp == 'GHB') then
+      call store_error_unit(packobj%inunit)
+    else
+      call store_error_filename(packobj%input_fname)
+    end if
+  end subroutine bnd_ck_errors
 
   !> @brief GroundWater Flow Model calculate coefficients
   !<
@@ -1015,13 +1065,9 @@ contains
     type(BuyObjectArgsType), target :: buy
     type(NpfObjectArgsType), target :: npf
     type(GncObjectArgsType), target :: gnc
-    character(kind=c_char), dimension(:), allocatable, target :: bnd_path
-    character(kind=c_char), dimension(:), allocatable, target :: bnd_text
-    integer(I4B) :: i, j, k, nbnd
+    integer(I4B) :: i, nbnd
     !
-    if (.not. c_associated(this%rs)) &
-      this%rs = gwf_rs_create(trim(this%memoryPath)//c_null_char, &
-                              trim(this%dis%con%memoryPath)//c_null_char)
+    call this%gwf_rs_init()
     call this%gwf_packages(a%p)
     nbnd = a%p%nbnd
     !
@@ -1038,34 +1084,6 @@ contains
     a%bnd_inewton = c_loc(bnd_inewton)
     a%bnd_fc = c_loc(bnd_fc)
     a%bnd_cf = c_loc(bnd_cf)
-    !
-    ! -- memory path and input context memory path of each boundary package
-    allocate (bnd_path(max(2 * nbnd * LENMEMPATH, 1)))
-    k = 0
-    do i = 1, nbnd
-      packobj => GetBndFromList(this%bndlist, i)
-      do j = 1, LENMEMPATH
-        bnd_path(k + j) = packobj%memoryPath(j:j)
-        bnd_path(k + LENMEMPATH + j) = packobj%input_mempath(j:j)
-      end do
-      k = k + 2 * LENMEMPATH
-    end do
-    a%lenpath = LENMEMPATH
-    a%bnd_path = c_loc(bnd_path)
-    !
-    ! -- budget text and package name of each boundary package
-    allocate (bnd_text(max(2 * nbnd * LENPACKAGENAME, 1)))
-    k = 0
-    do i = 1, nbnd
-      packobj => GetBndFromList(this%bndlist, i)
-      do j = 1, LENPACKAGENAME
-        bnd_text(k + j) = packobj%text(j:j)
-        bnd_text(k + LENPACKAGENAME + j) = packobj%packName(j:j)
-      end do
-      k = k + 2 * LENPACKAGENAME
-    end do
-    a%lentext = LENPACKAGENAME
-    a%bnd_text = c_loc(bnd_text)
     !
     ! -- NPF
     a%npf_cf = c_null_ptr
@@ -1119,6 +1137,49 @@ contains
     !
     call gwf_rs_set(this%rs, a)
   end subroutine gwf_rs_refresh
+
+  !> @brief Create the model in Rust, once, with its boundary packages
+  !!
+  !! The memory path and input context memory path, the budget text and
+  !! name, and the type of each boundary package.
+  !<
+  subroutine gwf_rs_init(this)
+    ! -- dummy
+    class(GwfModelType) :: this
+    ! -- local
+    class(BndType), pointer :: packobj
+    character(kind=c_char), dimension(:), allocatable :: bnd_path
+    character(kind=c_char), dimension(:), allocatable :: bnd_text
+    character(kind=c_char), dimension(:), allocatable :: ftype
+    integer(I4B) :: i, j, k, nbnd
+    !
+    if (c_associated(this%rs)) return
+    this%rs = gwf_rs_create(trim(this%memoryPath)//c_null_char, &
+                            trim(this%dis%con%memoryPath)//c_null_char)
+    nbnd = this%bndlist%Count()
+    allocate (bnd_path(max(2 * nbnd * LENMEMPATH, 1)))
+    allocate (bnd_text(max(2 * nbnd * LENPACKAGENAME, 1)))
+    allocate (ftype(max(nbnd * LENFTYPE, 1)))
+    do i = 1, nbnd
+      packobj => GetBndFromList(this%bndlist, i)
+      k = 2 * (i - 1) * LENMEMPATH
+      do j = 1, LENMEMPATH
+        bnd_path(k + j) = packobj%memoryPath(j:j)
+        bnd_path(k + LENMEMPATH + j) = packobj%input_mempath(j:j)
+      end do
+      k = 2 * (i - 1) * LENPACKAGENAME
+      do j = 1, LENPACKAGENAME
+        bnd_text(k + j) = packobj%text(j:j)
+        bnd_text(k + LENPACKAGENAME + j) = packobj%packName(j:j)
+      end do
+      k = (i - 1) * LENFTYPE
+      do j = 1, LENFTYPE
+        ftype(k + j) = packobj%filtyp(j:j)
+      end do
+    end do
+    call gwf_rs_packages(this%rs, nbnd, LENMEMPATH, bnd_path, LENPACKAGENAME, &
+                         bnd_text, LENFTYPE, ftype, this%dis%get_dis_enum())
+  end subroutine gwf_rs_init
 
   !> @brief Free the stage arguments in Rust
   !<

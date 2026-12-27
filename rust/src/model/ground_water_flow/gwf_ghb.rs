@@ -4,6 +4,7 @@ pub mod ffi;
 
 use crate::model::model_utilities::boundary_package::Boundaries;
 use crate::utilities::constants::DZERO;
+use crate::utilities::fortran_format::{f, g};
 
 /// Diagonal and right-hand side terms of each boundary (ghb_cf); a
 /// boundary without a cell is left as it is.
@@ -20,41 +21,50 @@ pub fn cf(b: &Boundaries, cond: &[f64], bhead: &[f64], hcof: &mut [f64], rhs: &m
     }
 }
 
-/// The head of a boundary is below the bottom of a convertible cell.
-pub const CK_HEAD: i32 = 1;
-/// The conductance multiplier of a boundary is negative.
-pub const CK_MULT: i32 = 2;
-/// The conductance of a boundary is negative.
-pub const CK_COND: i32 = 4;
-
-/// The problems of each boundary (ghb_ck), as a sum of the `CK_` flags;
-/// `auxmult` holds the conductance multiplier of each boundary, or is empty.
+/// The problems of each boundary (ghb_ck): its head below the bottom of a
+/// convertible cell, or a negative conductance multiplier or conductance;
+/// `bot` and `icelltype` are those of each cell.
 pub fn check(
-    nodelist: &[i32],
+    b: &Boundaries,
     bhead: &[f64],
     cond: &[f64],
-    auxmult: &[f64],
     bot: &[f64],
     icelltype: &[i32],
-    flags: &mut [i32],
-) {
-    for i in 0..nodelist.len() {
-        flags[i] = 0;
-        let node = nodelist[i];
-        if node == 0 {
-            continue;
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (i, &h) in bhead.iter().enumerate().take(b.nbound()) {
+        let Some(n) = b.node(i) else { continue };
+        let k = i + 1;
+        if h < bot[n] && icelltype[n] != 0 {
+            errors.push(format!(
+                "GHB BOUNDARY ({k}) HEAD ({}) IS LESS THAN CELL BOTTOM ({})",
+                f(10, 3, h),
+                f(10, 3, bot[n])
+            ));
         }
-        let n = node as usize - 1;
-        if bhead[i] < bot[n] && icelltype[n] != 0 {
-            flags[i] += CK_HEAD;
-        }
-        if !auxmult.is_empty() && auxmult[i] < DZERO {
-            flags[i] += CK_MULT;
-        }
-        if cond[i] < DZERO {
-            flags[i] += CK_COND;
-        }
+        errors.extend(cond_errors(b, "GHB", cond, i));
     }
+    errors
+}
+
+/// The errors of a negative conductance multiplier or conductance of
+/// boundary `i` of a package of type `ftype` (ghb_ck, riv_ck, drn_ck).
+pub fn cond_errors(b: &Boundaries, ftype: &str, cond: &[f64], i: usize) -> Vec<String> {
+    let mut errors = Vec::new();
+    let k = i + 1;
+    if b.iauxmultcol > 0 && b.aux(b.iauxmultcol, i) < DZERO {
+        errors.push(format!(
+            "{ftype} BOUNDARY ({k}) CONDUCTANCE MULTIPLIER ({}) IS LESS THAN ZERO",
+            g(10, 3, None, b.aux(b.iauxmultcol, i))
+        ));
+    }
+    if cond[i] < DZERO {
+        errors.push(format!(
+            "{ftype} BOUNDARY ({k}) CONDUCTANCE ({}) IS LESS THAN ZERO",
+            g(10, 3, None, cond[i])
+        ));
+    }
+    errors
 }
 
 #[cfg(test)]
@@ -80,17 +90,30 @@ mod tests {
     }
 
     #[test]
-    fn check_flags_each_problem() {
-        let mut flags = [9; 3];
-        check(
-            &[1, 2, 0],
+    fn check_reports_each_problem() {
+        let b = Boundaries {
+            nodelist: &[1, 2, 0],
+            ibound: &[],
+            xnew: &[],
+            naux: 1,
+            iauxmultcol: 1,
+            auxvar: &[-2.0, 1.0, 1.0],
+            viscratio: &[],
+        };
+        let errors = check(
+            &b,
             &[0.5, 0.5, 0.5],
             &[1.0, -1.0, -1.0],
-            &[-2.0, 1.0, 1.0],
             &[1.0, 0.0],
             &[1, 1],
-            &mut flags,
         );
-        assert_eq!(flags, [CK_HEAD + CK_MULT, CK_COND, 0]);
+        assert_eq!(
+            errors,
+            [
+                "GHB BOUNDARY (1) HEAD (     0.500) IS LESS THAN CELL BOTTOM (     1.000)",
+                "GHB BOUNDARY (1) CONDUCTANCE MULTIPLIER ( -2.00    ) IS LESS THAN ZERO",
+                "GHB BOUNDARY (2) CONDUCTANCE ( -1.00    ) IS LESS THAN ZERO",
+            ]
+        );
     }
 }

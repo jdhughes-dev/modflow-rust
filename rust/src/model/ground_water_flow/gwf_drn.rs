@@ -2,8 +2,10 @@
 
 pub mod ffi;
 
+use crate::model::ground_water_flow::gwf_ghb::cond_errors;
 use crate::model::model_utilities::boundary_package::Boundaries;
 use crate::utilities::constants::{DONE, DTWO, DZERO};
+use crate::utilities::fortran_format::f;
 use crate::utilities::smoothing_functions::{
     s_q_saturation, s_q_saturation_derivative, s_quadratic_saturation,
 };
@@ -20,18 +22,48 @@ pub struct Drains<'a> {
 /// Drainage depth and the top and bottom of the scaling interval of drain
 /// i (get_drain_elevations).
 fn elevations(b: &Boundaries, d: &Drains, i: usize) -> (f64, f64, f64) {
-    let drnelev = d.elev[i];
     let drndepth = if d.iauxddrncol > 0 {
         b.aux(d.iauxddrncol, i)
     } else {
         DZERO
     };
+    let (drntop, drnbot) = scaling_interval(d.elev[i], drndepth);
+    (drndepth, drntop, drnbot)
+}
+
+/// The top and bottom of the scaling interval of a drain at elevation
+/// `drnelev` with drainage depth `drndepth`.
+fn scaling_interval(drnelev: f64, drndepth: f64) -> (f64, f64) {
     if drndepth != DZERO {
         let elev = drnelev + drndepth;
-        (drndepth, elev.max(drnelev), elev.min(drnelev))
+        (elev.max(drnelev), elev.min(drnelev))
     } else {
-        (drndepth, drnelev, drnelev)
+        (drnelev, drnelev)
     }
+}
+
+/// The problems of each drain (drn_ck): its bottom below the bottom of a
+/// convertible cell, or a negative conductance multiplier or conductance;
+/// `bot` and `icelltype` are those of each cell.
+pub fn check(b: &Boundaries, d: &Drains, bot: &[f64], icelltype: &[i32]) -> Vec<String> {
+    let mut errors = Vec::new();
+    for i in 0..b.nbound() {
+        let Some(n) = b.node(i) else { continue };
+        let k = i + 1;
+        let (drndepth, _, drnbot) = elevations(b, d, i);
+        if drnbot < bot[n] && icelltype[n] != 0 {
+            let (a, x) = (f(10, 3, drnbot), f(10, 3, bot[n]));
+            errors.push(if drndepth != DZERO {
+                format!(
+                    "SCALED-CONDUCTANCE DRN BOUNDARY ({k}) BOTTOM ELEVATION ({a}) IS LESS THAN CELL BOTTOM ({x})"
+                )
+            } else {
+                format!("DRN BOUNDARY ({k}) ELEVATION ({a}) IS LESS THAN CELL BOTTOM ({x})")
+            });
+        }
+        errors.extend(cond_errors(b, "DRN", d.cond, i));
+    }
+    errors
 }
 
 /// Fraction of the conductance that applies at the head in cell n, and

@@ -5,7 +5,7 @@ pub mod ffi;
 
 use std::io::{self, Write};
 
-use crate::utilities::constants::{DHALF, DONE, DZERO};
+use crate::utilities::constants::{DHALF, DIS, DISV, DONE, DZERO};
 use crate::utilities::sin_cos::sin_cos;
 use crate::utilities::smoothing_functions::s_quadratic_saturation;
 
@@ -327,6 +327,28 @@ pub fn write_grid_file<'a>(
     Ok(())
 }
 
+/// A user node (1-based) as the listing file names it (nodeu_to_string):
+/// (k,i,j) in a DIS grid of `nrow` rows and `ncol` columns, (k,j) in a DISV
+/// grid of `ncol` cells per layer, and (n) otherwise.
+pub fn nodeu_to_string(distype: i32, nrow: usize, ncol: usize, nodeu: usize) -> String {
+    match distype {
+        DIS => {
+            let ncpl = nrow * ncol;
+            let k = (nodeu - 1) / ncpl + 1;
+            let ij = nodeu - (k - 1) * ncpl;
+            let i = (ij - 1) / ncol + 1;
+            let j = ij - (i - 1) * ncol;
+            format!("({k},{i},{j})")
+        }
+        DISV => {
+            let k = (nodeu - 1) / ncol + 1;
+            let j = nodeu - (k - 1) * ncol;
+            format!("({k},{j})")
+        }
+        _ => format!("({nodeu})"),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -386,5 +408,12 @@ mod tests {
         assert_eq!(&out[400..421], b"CRS CHARACTER NDIM 1 ");
         assert_eq!(&out[500..504], &2i32.to_ne_bytes());
         assert_eq!(&out[out.len() - 10..], b"EPSG:26916");
+    }
+
+    #[test]
+    fn nodes_are_named_by_grid_type() {
+        assert_eq!(nodeu_to_string(DIS, 2, 3, 11), "(2,2,2)");
+        assert_eq!(nodeu_to_string(DISV, 1, 4, 6), "(2,2)");
+        assert_eq!(nodeu_to_string(3, 1, 1, 6), "(6)");
     }
 }

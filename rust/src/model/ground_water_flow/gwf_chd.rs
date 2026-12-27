@@ -4,6 +4,7 @@ pub mod ffi;
 
 use crate::model::model_utilities::boundary_package::Boundaries;
 use crate::utilities::constants::DZERO;
+use crate::utilities::fortran_format::g0;
 
 /// Set the head of each constant-head cell, new and old (chd_ad).
 pub fn ad(b: &Boundaries, head: &[f64], xnew: &mut [f64], xold: &mut [f64]) {
@@ -12,6 +13,33 @@ pub fn ad(b: &Boundaries, head: &[f64], xnew: &mut [f64], xold: &mut [f64]) {
         xnew[n] = b.mult(head[i], i);
         xold[n] = xnew[n];
     }
+}
+
+/// The constant heads below the bottom of a convertible cell (chd_ck);
+/// `bot` and `icelltype` are those of each cell, and `cell` names a cell
+/// (0-based) as the listing file does.
+pub fn check(
+    b: &Boundaries,
+    head: &[f64],
+    bot: &[f64],
+    icelltype: &[i32],
+    cell: &dyn Fn(usize) -> String,
+) -> Vec<String> {
+    let mut errors = Vec::new();
+    for (i, &value) in head.iter().enumerate().take(b.nbound()) {
+        let Some(n) = b.node(i) else { continue };
+        let h = b.mult(value, i);
+        if h < bot[n] && icelltype[n] != 0 {
+            errors.push(format!(
+                "CHD BOUNDARY {} HEAD ({}) IS LESS THAN CELL BOTTOM ({}) FOR CELL {}",
+                i + 1,
+                g0(h),
+                g0(bot[n]),
+                cell(n)
+            ));
+        }
+    }
+    errors
 }
 
 /// Flows of each constant-head cell (calc_chd_rate).
