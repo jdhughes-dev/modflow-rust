@@ -1,5 +1,7 @@
 //! C entry points for the binary output files of InputOutputModule that
-//! Rust opens and writes.
+//! Rust opens and writes, and the one way Rust writes a line to any output
+//! file, its own or one the Fortran opened, such as a listing file
+//! ([`write_line`]).
 //!
 //! # Safety
 //! Each text is given with its length in bytes, `auxtxt` holds `naux`
@@ -20,6 +22,44 @@ use super::{
 
 /// The binary output files of the hybrid's single simulation.
 static UNITS: LazyLock<Mutex<BinaryUnits>> = LazyLock::new(|| Mutex::new(BinaryUnits::default()));
+
+/// The Fortran routine that writes `len` bytes of `line` as a line to a
+/// unit the Fortran opened, or flushes the unit when `len` is negative.
+pub type FortranWriteLine = extern "C" fn(iu: i32, line: *const u8, len: i32);
+
+/// The Fortran's line writer, which it gives when it opens its first file.
+static FORTRAN_WRITE: Mutex<Option<FortranWriteLine>> = Mutex::new(None);
+
+/// Give Rust the Fortran's line writer.
+#[unsafe(no_mangle)]
+pub extern "C" fn output_rs_set_writer(f: FortranWriteLine) {
+    *FORTRAN_WRITE.lock().unwrap() = Some(f);
+}
+
+/// Write `line` as a line to unit `iu`: to the file Rust holds for the
+/// unit, or through the Fortran to a unit it opened, such as a listing
+/// file. Nothing is written for a unit below 1 or without a writer (in the
+/// Rust tests).
+pub(crate) fn write_line(iu: i32, line: &[u8]) {
+    if iu <= 0 || write_bytes(iu, line, true, false) == 0 {
+        return;
+    }
+    let f = *FORTRAN_WRITE.lock().unwrap();
+    if let Some(f) = f {
+        f(iu, line.as_ptr(), line.len() as i32);
+    }
+}
+
+/// Flush unit `iu`, as for [`write_line`].
+pub(crate) fn flush_unit(iu: i32) {
+    if iu <= 0 || write_bytes(iu, &[], false, true) == 0 {
+        return;
+    }
+    let f = *FORTRAN_WRITE.lock().unwrap();
+    if let Some(f) = f {
+        f(iu, std::ptr::null(), -1);
+    }
+}
 
 /// The bytes of a Fortran text of `n` characters at `p`.
 unsafe fn text<'a>(p: *const c_char, n: i32) -> &'a [u8] {

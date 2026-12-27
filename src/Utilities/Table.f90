@@ -2,13 +2,12 @@
 ! intercell flows, and the inflows and the outflows for
 ! an advanced package.
 !
-! The table is formatted in Rust (rust/src/utilities/table.rs), which hands
-! each record back to write_record to be written to the table's unit.
+! The table is formatted and written in Rust (rust/src/utilities/table.rs),
+! which writes each record to the table's unit.
 module TableModule
 
   use iso_c_binding, only: c_int, c_long_long, c_double, c_char, c_ptr, &
-                           c_funptr, c_funloc, c_null_ptr, c_associated, &
-                           c_f_pointer
+                           c_null_ptr, c_associated
   use KindModule, only: I4B, I8B, DP
   use ConstantsModule, only: LINELENGTH, LENBUDTXT
   use SimModule, only: store_error
@@ -51,14 +50,13 @@ module TableModule
 
   interface
     function table_rs_new(title, ltitle, maxbound, ntableterm, iout, &
-                          transient, lineseparator, sep, finalize, write) &
+                          transient, lineseparator, sep, finalize) &
       result(h) bind(C, name='table_rs_new')
-      import :: c_int, c_char, c_ptr, c_funptr
+      import :: c_int, c_char, c_ptr
       character(kind=c_char), dimension(*), intent(in) :: title
       integer(c_int), value :: ltitle, maxbound, ntableterm, iout
       integer(c_int), value :: transient, lineseparator, finalize
       character(kind=c_char), value :: sep
-      type(c_funptr), value :: write
       type(c_ptr) :: h
     end function table_rs_new
     subroutine table_rs_destroy(h) bind(C, name='table_rs_destroy')
@@ -207,7 +205,7 @@ contains
     this%ntableterm = ntableterm
     this%rs = table_rs_new(this%title, len(this%title), maxbound, &
                            ntableterm, iout, itransient, ilinesep, sep, &
-                           ifinalize, c_funloc(write_record))
+                           ifinalize)
   end subroutine table_df
 
   !< @brief Initialize data for a column
@@ -240,40 +238,6 @@ contains
       call store_error(errmsg, terminate=.TRUE.)
     end if
   end subroutine initialize_column
-
-  !< @brief Write a table record from Rust to unit iout
-  !!
-  !! Kind 0 writes the line, 1 a blank line and the line, 2 two blank
-  !! lines, and 3 flushes the unit.
-  !<
-  subroutine write_record(iout, ikind, line, nchar) bind(C)
-    ! -- dummy
-    integer(c_int), value :: iout !< unit
-    integer(c_int), value :: ikind !< kind of record
-    type(c_ptr), value :: line !< record text
-    integer(c_int), value :: nchar !< number of characters
-    ! -- local
-    character(kind=c_char), pointer :: chars(:)
-    character(len=nchar) :: s
-    integer(I4B) :: i
-    !
-    if (nchar > 0) then
-      call c_f_pointer(line, chars, [nchar])
-      do i = 1, nchar
-        s(i:i) = chars(i)
-      end do
-    end if
-    select case (ikind)
-    case (0)
-      write (iout, '(1x,a)') s
-    case (1)
-      write (iout, '(/,1x,a)') s
-    case (2)
-      write (iout, '(/)')
-    case (3)
-      flush (iout)
-    end select
-  end subroutine write_record
 
   !< @brief Public method to finalize the table
   !<

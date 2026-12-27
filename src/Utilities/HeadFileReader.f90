@@ -11,7 +11,7 @@ module HeadFileReaderModule
                                     BinaryFileHeaderType, HeaderC, &
                                     set_base_header, bfr_read_bytes, &
                                     bfr_unit_pos, bfr_unit_seek, &
-                                    bfr_unit_rewind, bfr_write_line, &
+                                    bfr_unit_rewind, &
                                     bfr_rs_new, bfr_rs_destroy, &
                                     bfr_rs_read_header, bfr_rs_read_record, &
                                     bfr_rs_initialize, bfr_rs_counts, &
@@ -61,8 +61,7 @@ contains
     this%nlay = 0
     call this%connect()
     ncrbud = 0
-    istat = bfr_rs_initialize(this%rs, iu, iout, c_funloc(bfr_write_line), &
-                              ncrbud)
+    istat = bfr_rs_initialize(this%rs, iu, iout, ncrbud)
     ! -- the head array of the last record initialize read
     call this%sync(A_HEAD)
   end subroutine initialize
@@ -97,8 +96,7 @@ contains
     end if
     !
     call this%connect()
-    success = bfr_rs_read_record(this%rs, this%inunit, iout_opt, &
-                                 c_funloc(bfr_write_line)) > 0
+    success = bfr_rs_read_record(this%rs, this%inunit, iout_opt) > 0
     if (success) then
       call this%sync(A_HEAD)
     else

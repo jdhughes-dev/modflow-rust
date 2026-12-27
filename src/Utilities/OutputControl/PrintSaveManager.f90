@@ -5,8 +5,7 @@
 !<
 module PrintSaveManagerModule
 
-  use iso_c_binding, only: c_int, c_char, c_ptr, c_funptr, c_funloc, &
-                           c_null_ptr, c_associated, c_f_pointer
+  use iso_c_binding, only: c_int, c_char, c_ptr, c_null_ptr, c_associated
   use KindModule, only: DP, I4B, LGP
   use ConstantsModule, only: LINELENGTH
   use SimModule, only: store_error
@@ -50,24 +49,22 @@ module PrintSaveManagerModule
       import :: c_ptr
       type(c_ptr), value :: h
     end subroutine psm_rs_init
-    function psm_rs_read(h, line, len, iout, write, msg, lmsg) result(ierr) &
+    function psm_rs_read(h, line, len, iout, msg, lmsg) result(ierr) &
       bind(C, name='psm_rs_read')
-      import :: c_ptr, c_int, c_char, c_funptr
+      import :: c_ptr, c_int, c_char
       type(c_ptr), value :: h
       character(kind=c_char), dimension(*), intent(in) :: line
       integer(c_int), value :: len, iout
-      type(c_funptr), value :: write
       character(kind=c_char), dimension(*), intent(inout) :: msg
       integer(c_int), value :: lmsg
       integer(c_int) :: ierr
     end function psm_rs_read
-    function psm_rs_set(h, action, laction, setting, lsetting, iout, write, &
-                        msg, lmsg) result(ierr) bind(C, name='psm_rs_set')
-      import :: c_ptr, c_int, c_char, c_funptr
+    function psm_rs_set(h, action, laction, setting, lsetting, iout, msg, &
+                        lmsg) result(ierr) bind(C, name='psm_rs_set')
+      import :: c_ptr, c_int, c_char
       type(c_ptr), value :: h
       character(kind=c_char), dimension(*), intent(in) :: action, setting
       integer(c_int), value :: laction, lsetting, iout
-      type(c_funptr), value :: write
       character(kind=c_char), dimension(*), intent(inout) :: msg
       integer(c_int), value :: lmsg
       integer(c_int) :: ierr
@@ -146,8 +143,7 @@ contains
     ! local
     character(len=LINELENGTH) :: msg
 
-    if (psm_rs_read(this%rs, linein, len(linein), iout, &
-                    c_funloc(write_line), msg, len(msg)) /= 0) &
+    if (psm_rs_read(this%rs, linein, len(linein), iout, msg, len(msg)) /= 0) &
       call store_error(trim(msg), terminate=.TRUE.)
   end subroutine read
 
@@ -161,29 +157,9 @@ contains
     character(len=LINELENGTH) :: msg
 
     if (psm_rs_set(this%rs, ocaction, len(ocaction), ocsetting, &
-                   len(ocsetting), iout, c_funloc(write_line), msg, &
-                   len(msg)) /= 0) &
+                   len(ocsetting), iout, msg, len(msg)) /= 0) &
       call store_error(trim(msg), terminate=.TRUE.)
   end subroutine set
-
-  !> @brief Write a listing line from Rust to unit iout
-  subroutine write_line(iout, line, nchar) bind(C)
-    integer(c_int), value :: iout !< unit
-    type(c_ptr), value :: line !< line text
-    integer(c_int), value :: nchar !< number of characters
-    ! local
-    character(kind=c_char), pointer :: chars(:)
-    character(len=nchar) :: s
-    integer(I4B) :: i
-
-    if (nchar > 0) then
-      call c_f_pointer(line, chars, [nchar])
-      do i = 1, nchar
-        s(i:i) = chars(i)
-      end do
-    end if
-    write (iout, '(a)') s
-  end subroutine write_line
 
   !> @brief Determine if printing is enabled for this time step.
   logical function should_print(this, kstp, endofperiod)

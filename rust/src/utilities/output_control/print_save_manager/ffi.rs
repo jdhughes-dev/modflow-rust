@@ -8,9 +8,7 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::PrintSaveManager;
-
-/// Fortran routine that writes `len` characters of `line` to unit `iout`.
-pub type WriteLine = extern "C" fn(iout: i32, line: *const u8, len: i32);
+use crate::utilities::input_output::ffi::write_line;
 
 unsafe fn text<'a>(s: *const u8, len: i32) -> &'a [u8] {
     if s.is_null() || len <= 0 {
@@ -22,19 +20,11 @@ unsafe fn text<'a>(s: *const u8, len: i32) -> &'a [u8] {
 
 /// Write the listing lines to `iout` if it is positive and return 0, or
 /// copy the error message into `msg`, blank-padded, and return 1.
-unsafe fn report(
-    r: Result<Vec<String>, String>,
-    iout: i32,
-    write: WriteLine,
-    msg: *mut u8,
-    lmsg: i32,
-) -> i32 {
+unsafe fn report(r: Result<Vec<String>, String>, iout: i32, msg: *mut u8, lmsg: i32) -> i32 {
     match r {
         Ok(lines) => {
-            if iout > 0 {
-                for l in lines {
-                    write(iout, l.as_ptr(), l.len() as i32);
-                }
+            for l in lines {
+                write_line(iout, l.as_bytes());
             }
             0
         }
@@ -75,13 +65,12 @@ pub unsafe extern "C" fn psm_rs_read(
     line: *const u8,
     len: i32,
     iout: i32,
-    write: WriteLine,
     msg: *mut u8,
     lmsg: i32,
 ) -> i32 {
     unsafe {
         let r = h.read(text(line, len));
-        report(r, iout, write, msg, lmsg)
+        report(r, iout, msg, lmsg)
     }
 }
 
@@ -95,13 +84,12 @@ pub unsafe extern "C" fn psm_rs_set(
     setting: *const u8,
     lsetting: i32,
     iout: i32,
-    write: WriteLine,
     msg: *mut u8,
     lmsg: i32,
 ) -> i32 {
     unsafe {
         let r = h.set(text(action, laction), text(setting, lsetting));
-        report(r, iout, write, msg, lmsg)
+        report(r, iout, msg, lmsg)
     }
 }
 

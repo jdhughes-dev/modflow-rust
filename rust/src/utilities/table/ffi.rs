@@ -7,17 +7,13 @@
 // the safety contract is the module's, not each function's
 #![allow(clippy::missing_safety_doc)]
 
-use super::{Table, TableOptions};
+use super::{OUT_BLANK, OUT_FLUSH, OUT_LINE, OUT_TITLE, Table, TableOptions};
+use crate::utilities::input_output::ffi::{flush_unit, write_line};
 
-/// Fortran routine that writes a record of `len` characters of `line` to
-/// unit `iout` with format kind `kind` (see the `OUT_*` values).
-pub type WriteRecord = extern "C" fn(iout: i32, kind: i32, line: *const u8, len: i32);
-
-/// A table with the unit and routine its records are written with.
+/// A table with the unit its records are written to.
 pub struct TableHandle {
     t: Table,
     iout: i32,
-    write: WriteRecord,
 }
 
 unsafe fn text<'a>(s: *const u8, len: i32) -> &'a [u8] {
@@ -31,7 +27,20 @@ unsafe fn text<'a>(s: *const u8, len: i32) -> &'a [u8] {
 /// Write the queued records.
 fn flush(h: &mut TableHandle) {
     for (kind, line) in h.t.out.drain(..) {
-        (h.write)(h.iout, kind, line.as_ptr(), line.len() as i32);
+        let indented = || [b" ".as_slice(), &line].concat();
+        match kind {
+            OUT_LINE => write_line(h.iout, &indented()),
+            OUT_TITLE => {
+                write_line(h.iout, b"");
+                write_line(h.iout, &indented());
+            }
+            OUT_BLANK => {
+                write_line(h.iout, b"");
+                write_line(h.iout, b"");
+            }
+            OUT_FLUSH => flush_unit(h.iout),
+            _ => {}
+        }
     }
 }
 
@@ -57,7 +66,6 @@ pub unsafe extern "C" fn table_rs_new(
     lineseparator: i32,
     sep: u8,
     finalize: i32,
-    write: WriteRecord,
 ) -> *mut TableHandle {
     let o = TableOptions {
         maxbound,
@@ -68,7 +76,7 @@ pub unsafe extern "C" fn table_rs_new(
         finalize: finalize != 0,
     };
     let t = Table::new(unsafe { text(title, ltitle) }, o);
-    Box::into_raw(Box::new(TableHandle { t, iout, write }))
+    Box::into_raw(Box::new(TableHandle { t, iout }))
 }
 
 /// Free a table.

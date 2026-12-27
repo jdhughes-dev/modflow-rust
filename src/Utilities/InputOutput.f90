@@ -10,7 +10,8 @@ module InputOutputModule
                              TABLEFT, TABCENTER, TABRIGHT, TABSTRING, &
                              TABUCSTRING, TABINTEGER, TABREAL, DZERO
   use MessageModule, only: write_message
-  use iso_c_binding, only: c_int, c_double, c_char
+  use iso_c_binding, only: c_int, c_double, c_char, c_ptr, c_funptr, &
+                           c_funloc, c_f_pointer
   private
   public :: GetUnit, UPCASE, URWORD, ULSTLB, UBDSV4, ubdsv06, UBDSVB, UCOLNO, &
             ULAPRW, ULASAV, ubdsv1, ubdsvc, ubdsvd, UWWORD, same_word, &
@@ -31,6 +32,10 @@ module InputOutputModule
       integer(c_int), intent(out) :: iuop
       integer(c_int) :: istat
     end function output_rs_open
+    subroutine output_rs_set_writer(f) bind(C, name='output_rs_set_writer')
+      import :: c_funptr
+      type(c_funptr), value :: f
+    end subroutine output_rs_set_writer
     function output_rs_is_open(iu) result(iopen) &
       bind(C, name='output_rs_is_open')
       import :: c_int
@@ -98,6 +103,10 @@ module InputOutputModule
       integer(c_int) :: istat
     end function output_rs_list_entry
   end interface
+
+  !> @brief Whether Rust was given write_unit_line, which it writes the
+  !! lines of the files the Fortran opened with
+  logical :: writer_given = .false.
 
 contains
 
@@ -183,6 +192,12 @@ contains
       ! -- Get a free unit number
       if (iu <= 0) then
         call freeunitnumber(iu)
+      end if
+      !
+      ! -- Give Rust the routine it writes lines to Fortran units with
+      if (.not. writer_given) then
+        call output_rs_set_writer(c_funloc(write_unit_line))
+        writer_given = .true.
       end if
       !
       ! -- Check if file is already open
@@ -739,8 +754,34 @@ contains
     write (ibdchn) nlist
   end subroutine UBDSV4
 
-  !> @brief Stop with an error when Rust could not write a record to a
-  !! binary output file it holds (istat nonzero)
+  !> @brief Write a line from Rust to a unit the Fortran opened
+  !!
+  !! A negative number of characters flushes the unit instead.
+  !<
+  subroutine write_unit_line(iu, line, nchar) bind(C)
+    integer(c_int), value :: iu !< unit
+    type(c_ptr), value :: line !< line text
+    integer(c_int), value :: nchar !< number of characters
+    ! -- local
+    character(kind=c_char), pointer :: chars(:)
+    character(len=max(nchar, 0)) :: s
+    integer(I4B) :: i
+    !
+    if (nchar < 0) then
+      flush (iu)
+      return
+    end if
+    if (nchar > 0) then
+      call c_f_pointer(line, chars, [nchar])
+      do i = 1, nchar
+        s(i:i) = chars(i)
+      end do
+    end if
+    write (iu, '(a)') s
+  end subroutine write_unit_line
+
+  !> @brief Write a line to a binary output file Rust holds, stopping with
+  !! an error when Rust could not
   !<
   subroutine rs_write_line(iu, text)
     integer(I4B), intent(in) :: iu !< unit number of a file Rust holds

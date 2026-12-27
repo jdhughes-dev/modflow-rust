@@ -17,8 +17,7 @@ module BinaryFileReaderModule
   private
   public :: BinaryFileHeaderType, BinaryFileReaderType, HeaderC
   public :: set_base_header
-  public :: bfr_read_bytes, bfr_unit_pos, bfr_unit_seek, bfr_unit_rewind, &
-            bfr_write_line
+  public :: bfr_read_bytes, bfr_unit_pos, bfr_unit_seek, bfr_unit_rewind
   public :: bfr_rs_new, bfr_rs_destroy, bfr_rs_read_header, &
             bfr_rs_read_record, bfr_rs_initialize, bfr_rs_counts, &
             bfr_rs_array_len, bfr_rs_copy_f64, bfr_rs_copy_i32, &
@@ -138,20 +137,18 @@ module BinaryFileReaderModule
       integer(c_int), value :: iu
       integer(c_int) :: istat
     end function bfr_rs_read_header
-    function bfr_rs_read_record(h, iu, iout, write) result(istat) &
+    function bfr_rs_read_record(h, iu, iout) result(istat) &
       bind(C, name='bfr_rs_read_record')
-      import :: c_ptr, c_int, c_funptr
+      import :: c_ptr, c_int
       type(c_ptr), value :: h
       integer(c_int), value :: iu, iout
-      type(c_funptr), value :: write
       integer(c_int) :: istat
     end function bfr_rs_read_record
-    function bfr_rs_initialize(h, iu, iout, write, ncrbud) result(istat) &
+    function bfr_rs_initialize(h, iu, iout, ncrbud) result(istat) &
       bind(C, name='bfr_rs_initialize')
-      import :: c_ptr, c_int, c_funptr
+      import :: c_ptr, c_int
       type(c_ptr), value :: h
       integer(c_int), value :: iu, iout
-      type(c_funptr), value :: write
       integer(c_int), intent(inout) :: ncrbud
       integer(c_int) :: istat
     end function bfr_rs_initialize
@@ -377,24 +374,5 @@ contains
 
     rewind (iu)
   end subroutine bfr_unit_rewind
-
-  !> @brief Write a listing line from Rust to unit iout
-  subroutine bfr_write_line(iout, line, nchar) bind(C)
-    integer(c_int), value :: iout !< unit
-    type(c_ptr), value :: line !< line text
-    integer(c_int), value :: nchar !< number of characters
-    ! local
-    character(kind=c_char), pointer :: chars(:)
-    character(len=nchar) :: s
-    integer(I4B) :: i
-
-    if (nchar > 0) then
-      call c_f_pointer(line, chars, [nchar])
-      do i = 1, nchar
-        s(i:i) = chars(i)
-      end do
-    end if
-    write (iout, '(a)') s
-  end subroutine bfr_write_line
 
 end module BinaryFileReaderModule

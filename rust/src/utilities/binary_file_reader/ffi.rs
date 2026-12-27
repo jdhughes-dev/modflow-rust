@@ -14,9 +14,7 @@ use super::{BinaryFileReader, Header, PosFn, ReadBytesFn, RewindFn, SeekError, S
 use crate::model::model_utilities::boundary_package::ffi::values_mut;
 use crate::utilities::budget_file_reader::{BudgetFileReader, InvalidMethod};
 use crate::utilities::head_file_reader::HeadFileReader;
-
-/// Fortran routine that writes `nchar` bytes of `line` to unit `iout`.
-pub type WriteLineFn = extern "C" fn(iout: i32, line: *const u8, nchar: i32);
+use crate::utilities::input_output::ffi::write_line;
 
 /// Kinds of reader.
 pub const HEAD: i32 = 1;
@@ -67,9 +65,9 @@ impl Reader {
     }
 }
 
-fn write_lines(h: &mut Reader, iout: i32, write: WriteLineFn) {
+fn write_lines(h: &mut Reader, iout: i32) {
     for l in h.lines() {
-        write(iout, l.as_ptr(), l.len() as i32);
+        write_line(iout, l.as_bytes());
     }
 }
 
@@ -145,19 +143,14 @@ pub extern "C" fn bfr_rs_read_header(h: &mut Reader, iu: i32) -> i32 {
 /// Read the next record: what it read (1 for a head record, a READ_ value
 /// for a budget record), 0 if none, or -1 for an invalid method code.
 #[unsafe(no_mangle)]
-pub extern "C" fn bfr_rs_read_record(
-    h: &mut Reader,
-    iu: i32,
-    iout: i32,
-    write: WriteLineFn,
-) -> i32 {
+pub extern "C" fn bfr_rs_read_record(h: &mut Reader, iu: i32, iout: i32) -> i32 {
     h.unit.iu = iu;
     let Reader { unit, kind } = h;
     let s = match kind {
         Kind::Head(r) => r.read_record(unit, true) as i32,
         Kind::Budget(r) => status(r.read_record(unit, iout, true)),
     };
-    write_lines(h, iout, write);
+    write_lines(h, iout);
     s
 }
 
@@ -165,13 +158,7 @@ pub extern "C" fn bfr_rs_read_record(
 /// file `ncrbud` is set (see `BudgetFileReader::initialize`). 0, or -1 for
 /// an invalid method code.
 #[unsafe(no_mangle)]
-pub extern "C" fn bfr_rs_initialize(
-    h: &mut Reader,
-    iu: i32,
-    iout: i32,
-    write: WriteLineFn,
-    ncrbud: &mut i32,
-) -> i32 {
+pub extern "C" fn bfr_rs_initialize(h: &mut Reader, iu: i32, iout: i32, ncrbud: &mut i32) -> i32 {
     h.unit.iu = iu;
     let Reader { unit, kind } = h;
     let s = match kind {
@@ -187,7 +174,7 @@ pub extern "C" fn bfr_rs_initialize(
             Err(_) => -1,
         },
     };
-    write_lines(h, iout, write);
+    write_lines(h, iout);
     s
 }
 

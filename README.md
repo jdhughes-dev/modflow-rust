@@ -687,8 +687,16 @@ CSUB output arrays and the observation output files, text and binary:
 `obs.rs` builds each record and writes it to its unit, ending and
 flushing a line as the Fortran did. Rust opens and writes the particle
 track files too (binary, CSV, and header), each buffered record written by
-`prt_trk_rs_flush`. The Fortran still writes the listing files and
-the budget, convergence, and strain CSV files. Arrays printed with a user format are still written by the
+`prt_trk_rs_flush`. The Fortran still opens the listing files and
+the budget, convergence, and strain CSV files. Rust writes a line to any
+output file the same way (`write_line` in `input_output/ffi.rs`): to the
+file it holds for the unit, or through the one Fortran routine
+(`write_unit_line`, which the Fortran gives Rust when it opens its first
+file) to a unit the Fortran opened, so Rust and Fortran lines stay in
+order in the same buffer. The tables, the output control messages, and
+the binary file readers write their listing lines this way. Since some
+2,300 Fortran writes in about 135 upstream files still go to the listing
+files, the Fortran keeps them open until those writes move to Rust. Arrays printed with a user format are still written by the
 Fortran.
 
 STO: `gwf_sto.rs` computes the default storage terms (formulate,

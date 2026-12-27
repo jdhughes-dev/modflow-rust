@@ -13,7 +13,7 @@ module BudgetFileReaderModule
                                     BinaryFileHeaderType, HeaderC, &
                                     set_base_header, bfr_read_bytes, &
                                     bfr_unit_pos, bfr_unit_seek, &
-                                    bfr_unit_rewind, bfr_write_line, &
+                                    bfr_unit_rewind, &
                                     bfr_rs_new, bfr_rs_destroy, &
                                     bfr_rs_read_header, bfr_rs_read_record, &
                                     bfr_rs_initialize, bfr_rs_counts, &
@@ -88,8 +88,7 @@ contains
     this%nbudterms = 0
     ncrbud = 0
     call this%connect()
-    if (bfr_rs_initialize(this%rs, iu, iout, c_funloc(bfr_write_line), &
-                          ncrbud) /= 0) then
+    if (bfr_rs_initialize(this%rs, iu, iout, ncrbud) /= 0) then
       call this%sync(0)
       call this%invalid_method()
     end if
@@ -130,8 +129,7 @@ contains
     end if
     !
     call this%connect()
-    istat = bfr_rs_read_record(this%rs, this%inunit, iout_opt, &
-                               c_funloc(bfr_write_line))
+    istat = bfr_rs_read_record(this%rs, this%inunit, iout_opt)
     if (istat < 0) then
       call this%sync(0)
       call this%invalid_method()
