@@ -12,7 +12,7 @@
 use std::ffi::{CStr, c_char, c_void};
 use std::sync::{LazyLock, Mutex};
 
-use super::{Kind, MemoryStore};
+use super::{CharstrReader, Kind, MemoryStore};
 
 /// The hybrid's single store (AGENTS.md).
 static STORE: LazyLock<Mutex<MemoryStore>> = LazyLock::new(|| Mutex::new(MemoryStore::new()));
@@ -117,6 +117,35 @@ pub unsafe extern "C" fn mem_rs_view_strings(
         );
         id as i32
     }
+}
+
+/// Add a variable for the `n` strings of the `CharacterStringType` array of
+/// Fortran record `handle`; return its id.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mem_rs_view_charstr(
+    path: *const c_char,
+    name: *const c_char,
+    len: *const i32,
+    n: *const i32,
+    handle: *mut c_void,
+) -> i32 {
+    unsafe {
+        let id = STORE.lock().unwrap().view_charstr(
+            str_arg(path),
+            str_arg(name),
+            (*len).max(0) as usize,
+            (*n).max(0) as usize,
+            handle as *mut u8,
+        );
+        id as i32
+    }
+}
+
+/// Set the Fortran function that reads the strings of a
+/// `CharacterStringType` array.
+#[unsafe(no_mangle)]
+pub extern "C" fn mem_rs_set_charstr_reader(f: CharstrReader) {
+    STORE.lock().unwrap().charstr_reader = Some(f);
 }
 
 /// View the `n` strings of a variable at their new address `data`.

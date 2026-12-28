@@ -165,6 +165,15 @@ module GwfModule
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
     end function gwf_rs_rp_next
+    subroutine gwf_rs_oc_set(h, input, n, lencname, cnames, psms, idataun) &
+      bind(C, name='gwf_rs_oc')
+      import :: c_ptr, c_char, c_int
+      type(c_ptr), value :: h
+      character(kind=c_char), dimension(*), intent(in) :: input, cnames
+      integer(c_int), value :: n, lencname
+      type(c_ptr), dimension(*), intent(in) :: psms
+      integer(c_int), dimension(*), intent(in) :: idataun
+    end subroutine gwf_rs_oc_set
     subroutine gwf_rs_sto_input(h, path) bind(C, name='gwf_rs_sto_input')
       import :: c_ptr, c_char
       type(c_ptr), value :: h
@@ -306,6 +315,7 @@ module GwfModule
     procedure, private :: gwf_packages
     procedure :: gwf_rs_refresh
     procedure, private :: gwf_rs_init
+    procedure, private :: gwf_rs_oc
     procedure, private :: bnd_ck_errors
     procedure :: gwf_rp_stage
     procedure :: gwf_ad_stage
@@ -1190,7 +1200,37 @@ contains
     if (this%insto > 0) then
       call gwf_rs_sto_input(this%rs, trim(this%sto%input_mempath)//c_null_char)
     end if
+    if (this%inoc > 0) call this%gwf_rs_oc()
   end subroutine gwf_rs_init
+
+  !> @brief Give Rust the output control of the model: the name, print/save
+  !! manager, and save unit of each variable it controls
+  !<
+  subroutine gwf_rs_oc(this)
+    ! -- dummy
+    class(GwfModelType) :: this
+    ! -- local
+    integer(I4B), parameter :: lencname = 16
+    character(kind=c_char), dimension(:), allocatable :: cnames
+    type(c_ptr), dimension(:), allocatable :: psms
+    integer(c_int), dimension(:), allocatable :: idataun
+    integer(I4B) :: i, j, n
+    !
+    if (.not. associated(this%oc%ocds)) return
+    n = size(this%oc%ocds)
+    allocate (cnames(max(n * lencname, 1)))
+    allocate (psms(max(n, 1)))
+    allocate (idataun(max(n, 1)))
+    do i = 1, n
+      do j = 1, lencname
+        cnames((i - 1) * lencname + j) = this%oc%ocds(i)%cname(j:j)
+      end do
+      psms(i) = this%oc%ocds(i)%psm%handle()
+      idataun(i) = this%oc%ocds(i)%idataun
+    end do
+    call gwf_rs_oc_set(this%rs, trim(this%oc%input_mempath)//c_null_char, &
+                       n, lencname, cnames, psms, idataun)
+  end subroutine gwf_rs_oc
 
   !> @brief Free the stage arguments in Rust
   !<

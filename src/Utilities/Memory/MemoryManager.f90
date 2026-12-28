@@ -1,7 +1,7 @@
 module MemoryManagerModule
 
   use iso_c_binding, only: c_ptr, c_int, c_char, c_null_char, c_f_pointer, &
-                           c_loc, c_null_ptr
+                           c_loc, c_null_ptr, c_funloc, c_funptr
   use KindModule, only: DP, LGP, I4B, I8B
   use ConstantsModule, only: DZERO, DONE, &
                              DEM3, DEM6, DEM9, DEP3, DEP6, DEP9, &
@@ -53,6 +53,7 @@ module MemoryManagerModule
   integer(I8B) :: nvalues_aint = 0
   integer(I8B) :: nvalues_adbl = 0
   integer(I4B) :: iprmem = 0
+  logical(LGP) :: charstr_reader_given = .false.
 
   ! kinds of values in the Rust memory store
   integer(I4B), parameter :: RS_INTEGER = 1
@@ -102,6 +103,19 @@ module MemoryManagerModule
       type(c_ptr), value :: data
       integer(c_int) :: id
     end function mem_rs_view_strings
+    function mem_rs_view_charstr(path, name, ilen, n, handle) result(id) &
+      bind(C, name='mem_rs_view_charstr')
+      import :: c_char, c_int, c_ptr
+      character(kind=c_char), dimension(*), intent(in) :: path, name
+      integer(c_int), intent(in) :: ilen, n
+      type(c_ptr), value :: handle
+      integer(c_int) :: id
+    end function mem_rs_view_charstr
+    subroutine mem_rs_set_charstr_reader(f) &
+      bind(C, name='mem_rs_set_charstr_reader')
+      import :: c_funptr
+      type(c_funptr), value :: f
+    end subroutine mem_rs_set_charstr_reader
     subroutine mem_rs_move_strings(id, n, data) &
       bind(C, name='mem_rs_move_strings')
       import :: c_int, c_ptr
@@ -259,6 +273,46 @@ contains
     end do
     cptr = mem_rs_reallocate(id, size(ashape), cshape)
   end function rs_reallocate
+
+  !> @brief Let the Rust store read the strings of a record's
+  !! CharacterStringType array, through charstr_element
+  !<
+  subroutine rs_view_charstr(mt)
+    type(MemoryType), pointer, intent(inout) :: mt !< record of the array
+    if (.not. charstr_reader_given) then
+      call mem_rs_set_charstr_reader(c_funloc(charstr_element))
+      charstr_reader_given = .true.
+    end if
+    mt%id = mem_rs_view_charstr(trim(mt%path)//c_null_char, &
+                                trim(mt%name)//c_null_char, &
+                                mt%element_size, mt%isize, c_loc(mt))
+  end subroutine rs_view_charstr
+
+  !> @brief Copy string i of the CharacterStringType array of the record
+  !! at handle to out, at most nout characters; return its length
+  !<
+  function charstr_element(handle, i, out, nout) result(n) &
+    bind(C, name='charstr_element')
+    type(c_ptr), value :: handle !< address of the record
+    integer(c_int), value :: i !< string number
+    character(kind=c_char), dimension(*), intent(inout) :: out !< the string
+    integer(c_int), value :: nout !< room in out
+    integer(c_int) :: n
+    type(MemoryType), pointer :: mt
+    integer(I4B) :: j
+    n = 0
+    call c_f_pointer(handle, mt)
+    if (.not. associated(mt%acharstr1d)) return
+    if (i < 1 .or. i > size(mt%acharstr1d)) return
+    n = mt%acharstr1d(i)%strlen()
+    block
+      character(len=n) :: str
+      str = mt%acharstr1d(i)
+      do j = 1, min(n, nout)
+        out(j) = str(j:j)
+      end do
+    end block
+  end function charstr_element
 
   !> @brief Address of a string array for the Rust store, null when empty
   !<
@@ -748,6 +802,7 @@ contains
     mt%name = name
     mt%path = mem_path
     write (mt%memtype, "(a,' LEN=',i0,' (',i0,')')") 'STRING', ilen, nrow
+    call rs_view_charstr(mt)
     !
     ! -- add deferred length character array to the memory manager list
     call memorystore%add(mt)
@@ -1333,6 +1388,7 @@ contains
     mt%name = name
     mt%path = mem_path
     write (mt%memtype, "(a,' LEN=',i0,' (',i0,')')") 'STRING', ilen, isize
+    call rs_view_charstr(mt)
     !
     ! -- set master information
     mt%master = .false.
@@ -1508,6 +1564,7 @@ contains
       mt%acharstr1d => acharstr1d
       mt%element_size = ilen
       mt%isize = isize
+      if (mt%id > 0) call mem_rs_move_strings(mt%id, isize, c_loc(mt))
       mt%nrealloc = mt%nrealloc + 1
       mt%master = .true.
       nvalues_astr = nvalues_astr + isize - isize_old

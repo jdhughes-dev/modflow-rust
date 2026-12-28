@@ -16,9 +16,9 @@ use super::{
     BND_BD, BND_BUDOBJ, BND_CF, BND_CK, BND_CK_MSG, BND_CQ, BND_FC, BND_FN, BND_RP_LOG,
     BUDGET_FINALIZE, BUDGET_RESET, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK,
     CSUB_CQ, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages,
-    HFB_CQ, HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ, STO_FC,
-    STO_FN, STO_RP, Stage, TIMES_PRINT, ad_stages, advance_heads, bd_stages, cf_stages, cq_stages,
-    fc_stages, next_stage, ot_stages, rp_stages,
+    HFB_CQ, HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, OC_RP, STO_BD, STO_CQ,
+    STO_FC, STO_FN, STO_RP, Stage, TIMES_PRINT, ad_stages, advance_heads, bd_stages, cf_stages,
+    cq_stages, fc_stages, next_stage, ot_stages, rp_stages,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -93,6 +93,8 @@ use crate::utilities::constants::{DIS, DISV};
 use crate::utilities::input_output::ffi::write_line;
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
+use crate::utilities::output_control::print_save_manager::PrintSaveManager;
+use crate::utilities::output_control::{OcRow, period_settings};
 use crate::utilities::sparse::csr_diagsum;
 use crate::utilities::table::ffi::write_records;
 use std::ffi::{CStr, c_char};
@@ -492,6 +494,9 @@ pub struct GwfModel {
     messages: Vec<String>,
     /// the input context memory path of the STO package, empty without one
     sto_input: String,
+    /// output control: its input context memory path and the name,
+    /// print/save manager, and save unit of each variable it controls
+    oc: Option<GwfOc>,
     buy_bnd: Vec<BuyBndCfArgs>,
     npf_cf: Option<NpfCfArgs>,
     buy_cf: Option<BuyCfArgs>,
@@ -799,6 +804,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         distype: 0,
         messages: Vec::new(),
         sto_input: String::new(),
+        oc: None,
         buy_bnd: Vec::new(),
         npf_cf: None,
         buy_cf: None,
@@ -849,6 +855,113 @@ pub unsafe extern "C" fn gwf_rs_packages(
             .collect();
     }
     h.distype = distype;
+}
+
+/// The output control of a GWF model, as Rust reads its period blocks.
+pub struct GwfOc {
+    input: String,
+    cnames: Vec<String>,
+    psms: Vec<*mut PrintSaveManager>,
+    idataun: Vec<i32>,
+}
+
+/// Set the output control of the model: its input context memory path and
+/// the `n` variables it controls, each a name of `lencname` characters in
+/// `cnames`, a print/save manager in `psms`, and a save unit in `idataun`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_oc(
+    h: &mut GwfModel,
+    input: *const c_char,
+    n: i32,
+    lencname: i32,
+    cnames: *const u8,
+    psms: *const *mut PrintSaveManager,
+    idataun: *const i32,
+) {
+    let n = n.max(0) as usize;
+    let len = lencname.max(0) as usize;
+    unsafe {
+        let chars = values(cnames, n * len);
+        h.oc = Some(GwfOc {
+            input: CStr::from_ptr(input).to_str().unwrap_or("").to_string(),
+            cnames: chars
+                .chunks(len.max(1))
+                .map(|c| String::from_utf8_lossy(c).trim_end().to_string())
+                .collect(),
+            psms: values(psms, n).to_vec(),
+            idataun: values(idataun, n).to_vec(),
+        });
+    }
+}
+
+/// Read the output control period block of the stress period, if it has
+/// one, into the print/save managers, writing the settings to the listing
+/// file (oc_rp); returns false, for the Fortran to run the stage and report
+/// the error, when a setting has one.
+unsafe fn oc_rp(h: &GwfModel) -> bool {
+    let Some(oc) = &h.oc else {
+        return false;
+    };
+    if oc.input.is_empty() {
+        return true;
+    }
+    let path = format!("{}/OC", h.path);
+    with_store(|store| unsafe {
+        let iout: i32 = store.scalar(&path, "IOUT");
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        let iper: i32 = store.scalar(&oc.input, "IPER");
+        if iper != kper {
+            write_line(iout, b"");
+            write_line(
+                iout,
+                format!(
+                    " OUTPUT CONTROL FOR STRESS PERIOD {kper} IS REPEATED USING SETTINGS FROM A PREVIOUS STRESS PERIOD."
+                )
+                .as_bytes(),
+            );
+            return true;
+        }
+        let nlist = store.scalar::<i32>(&oc.input, "NBOUND").max(0) as usize;
+        let actions = store.strings(&oc.input, "OCACTION");
+        let rtypes = store.strings(&oc.input, "RTYPE");
+        let settings = store.strings(&oc.input, "SETTING");
+        if actions.len() < nlist || rtypes.len() < nlist || settings.len() < nlist {
+            return false;
+        }
+        let rows: Vec<OcRow> = (0..nlist)
+            .map(|n| OcRow {
+                action: actions[n].clone(),
+                rtype: rtypes[n].clone(),
+                setting: settings[n].clone(),
+            })
+            .collect();
+        let Some((psms, lines)) = period_settings(&oc.cnames, &oc.idataun, &rows) else {
+            return false;
+        };
+        let p = store.data_of(&path, "IPEROC") as *mut i32;
+        if !p.is_null() {
+            *p = iper;
+        }
+        write_line(iout, b"");
+        write_line(
+            iout,
+            format!(" BEGIN READING OUTPUT CONTROL FOR STRESS PERIOD {iper}").as_bytes(),
+        );
+        for l in lines {
+            write_line(iout, l.as_bytes());
+        }
+        for (to, from) in oc.psms.iter().zip(psms) {
+            if !to.is_null() {
+                **to = from;
+            }
+        }
+        write_line(iout, b"");
+        write_line(
+            iout,
+            format!(" END READING OUTPUT CONTROL FOR STRESS PERIOD {iper}").as_bytes(),
+        );
+        true
+    })
 }
 
 /// Set the input context memory path of the model's STO package.
@@ -1284,6 +1397,7 @@ pub unsafe extern "C" fn gwf_rs_rp_next(
         let ran = match s.code {
             BND_RP_LOG => unsafe { log_bnd(h, (s.ip - 1).max(0) as usize) },
             STO_RP => unsafe { sto_rp(h) },
+            OC_RP => unsafe { oc_rp(h) },
             _ => false,
         };
         (!ran).then_some(s)

@@ -11,14 +11,16 @@ pub mod ffi;
 use std::collections::HashMap;
 
 /// Type of a variable's values. Fortran logicals are stored as 4-byte
-/// integers. Character strings of a length are always Fortran's: the store
-/// only views them.
+/// integers. Character strings are always Fortran's: the store views those
+/// of a fixed length where they are, and reads each string of a
+/// `CharacterStringType` array (of any length) through the Fortran.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     Integer,
     Double,
     Logical,
     Character(usize),
+    CharacterString(usize),
 }
 
 /// Where a variable's values are.
@@ -78,9 +80,14 @@ fn new_storage(kind: Kind, n: usize) -> Storage {
     match kind {
         Kind::Integer | Kind::Logical => Storage::Integers(vec![0; n]),
         Kind::Double => Storage::Doubles(vec![0.0; n]),
-        Kind::Character(_) => Storage::Released,
+        Kind::Character(_) | Kind::CharacterString(_) => Storage::Released,
     }
 }
+
+/// The Fortran function that copies string `i` (1-based) of the
+/// `CharacterStringType` array of a Fortran record, `handle`, to `out`, at
+/// most `len` characters, and returns the string's length.
+pub type CharstrReader = extern "C" fn(handle: *mut u8, i: i32, out: *mut u8, len: i32) -> i32;
 
 /// Variables in the order they were added. A variable's id is its position
 /// plus one, so 0 can mean none. The same path and name may be added more
@@ -89,6 +96,8 @@ fn new_storage(kind: Kind, n: usize) -> Storage {
 pub struct MemoryStore {
     vars: Vec<Variable>,
     index: HashMap<(String, String), usize>,
+    /// how strings of `CharacterStringType` arrays are read
+    pub charstr_reader: Option<CharstrReader>,
 }
 
 impl MemoryStore {
@@ -211,6 +220,28 @@ impl MemoryStore {
         })
     }
 
+    /// Add a variable for the `CharacterStringType` array of the Fortran
+    /// record `handle`, its strings read with `charstr_reader`; return its
+    /// id.
+    pub fn view_charstr(
+        &mut self,
+        path: &str,
+        name: &str,
+        len: usize,
+        n: usize,
+        handle: *mut u8,
+    ) -> usize {
+        self.add(Variable {
+            path: path.to_string(),
+            name: name.to_string(),
+            kind: Kind::CharacterString(len),
+            shape: vec![n],
+            storage: Storage::Borrowed(handle),
+            master: None,
+            nrealloc: 0,
+        })
+    }
+
     /// View the strings of a variable at their new address after Fortran
     /// reallocated them with `n` values.
     pub fn move_strings(&mut self, id: usize, n: usize, data: *mut u8) {
@@ -227,15 +258,23 @@ impl MemoryStore {
         let Some(id) = self.find(path, name) else {
             return Vec::new();
         };
+        let reader = self.charstr_reader;
         let var = &mut self.vars[id - 1];
-        let Kind::Character(len) = var.kind else {
-            return Vec::new();
-        };
         let n = var.len();
-        let p = var.data() as *const u8;
-        if p.is_null() || len == 0 {
+        let p = var.data();
+        if p.is_null() {
             return Vec::new();
         }
+        let len = match var.kind {
+            Kind::Character(len) if len > 0 => len,
+            Kind::CharacterString(_) => {
+                let Some(read) = reader else {
+                    return Vec::new();
+                };
+                return (1..=n as i32).map(|i| read_charstr(read, p, i)).collect();
+            }
+            _ => return Vec::new(),
+        };
         // SAFETY: Fortran holds n strings of len bytes at p
         let bytes = unsafe { std::slice::from_raw_parts(p, n * len) };
         bytes
@@ -317,6 +356,20 @@ impl MemoryStore {
     }
 }
 
+/// String `i` (1-based) of the `CharacterStringType` array of Fortran
+/// record `handle`, without trailing blanks.
+fn read_charstr(read: CharstrReader, handle: *mut u8, i: i32) -> String {
+    let mut buf = vec![b' '; 64];
+    let mut n = read(handle, i, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+    if n > buf.len() {
+        buf.resize(n, b' ');
+        n = read(handle, i, buf.as_mut_ptr(), buf.len() as i32).max(0) as usize;
+    }
+    String::from_utf8_lossy(&buf[..n.min(buf.len())])
+        .trim_end()
+        .to_string()
+}
+
 /// Columns and rows of a 1d or 2d shape; a 1d array is one row.
 fn columns_rows(shape: &[usize]) -> (usize, usize) {
     match shape {
@@ -391,5 +444,32 @@ mod tests {
         store.move_strings(id, 3, c.as_mut_ptr());
         assert_eq!(store.strings("P", "AUXNAME"), ["", "X", "RCH"]);
         assert!(store.strings("P", "NONE").is_empty());
+    }
+
+    /// Strings of a fake Fortran record: a list of Rust strings.
+    extern "C" fn read_test(handle: *mut u8, i: i32, out: *mut u8, len: i32) -> i32 {
+        let list = unsafe { &*(handle as *const Vec<String>) };
+        let s = list[(i - 1) as usize].as_bytes();
+        let n = s.len().min(len as usize);
+        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), out, n) };
+        s.len() as i32
+    }
+
+    #[test]
+    fn character_string_arrays_are_read_through_the_fortran() {
+        let mut store = MemoryStore::new();
+        let mut list = vec!["PRINT".to_string(), "x".repeat(100), "SAVE  ".to_string()];
+        let handle = &mut list as *mut Vec<String> as *mut u8;
+        let id = store.view_charstr("OC", "OCACTION", 300, 2, handle);
+        assert!(store.strings("OC", "OCACTION").is_empty());
+        store.charstr_reader = Some(read_test);
+        assert_eq!(
+            store.strings("OC", "OCACTION"),
+            ["PRINT".to_string(), "x".repeat(100)]
+        );
+        store.move_strings(id, 3, handle);
+        assert_eq!(store.strings("OC", "OCACTION")[2], "SAVE");
+        store.release(id);
+        assert!(store.strings("OC", "OCACTION").is_empty());
     }
 }

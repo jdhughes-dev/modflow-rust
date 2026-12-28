@@ -25,7 +25,7 @@ impl Selection<'_> {
 }
 
 /// A selection of time steps read from settings (TimeStepSelectType).
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct TimeStepSelect {
     pub all: bool,
     pub first: bool,

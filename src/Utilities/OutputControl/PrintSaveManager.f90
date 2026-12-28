@@ -34,6 +34,7 @@ module PrintSaveManagerModule
     procedure :: should_save
     procedure :: any_save
     procedure :: ot_flags
+    procedure :: handle
   end type PrintSaveManagerType
 
   interface
@@ -212,5 +213,13 @@ contains
     iend = 0
     if (endofperiod) iend = 1
   end function iend
+
+  !> @brief The print/save manager in Rust, for a Rust model to set
+  !<
+  function handle(this) result(h)
+    class(PrintSaveManagerType) :: this
+    type(c_ptr) :: h
+    h = this%rs
+  end function handle
 
 end module PrintSaveManagerModule

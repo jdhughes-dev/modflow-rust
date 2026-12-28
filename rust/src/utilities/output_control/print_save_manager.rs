@@ -6,7 +6,7 @@ use crate::model::model_utilities::time_step_select::TimeStepSelect;
 use crate::utilities::input_output::urword;
 
 /// The steps a variable is printed and saved at.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct PrintSaveManager {
     pub save_steps: TimeStepSelect,
     pub print_steps: TimeStepSelect,

@@ -120,8 +120,9 @@ against `bin/`.
    code can find any numeric array by path and name. Fixed-length strings
    stay allocated by the Fortran, since Fortran cannot portably point a
    character variable at memory it did not allocate, but the store views
-   them, so Rust can read them by path and name too. `CharacterStringType`
-   arrays (they hold Fortran-allocated components), the record table, and
+   them, so Rust can read them by path and name too, and it reads each
+   string of a `CharacterStringType` array (whose strings the Fortran
+   allocates one by one) through a Fortran function. The record table and
    the memory summary stay in the Fortran until the code that uses them is
    ported.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
@@ -353,7 +354,11 @@ column), checks in, and reassigns numeric values through the store, and
 strings are still allocated by the Fortran; `allocate_str` and
 `allocate_str1d` add a variable that views them (`mem_rs_view_strings`),
 and `reallocate_str1d` gives it their new address, so `MemoryStore::string`
-and `strings` read them where the Fortran keeps them. New values are zero;
+and `strings` read them where the Fortran keeps them. For a
+`CharacterStringType` array (`allocate_charstr1d`, `checkin_charstr1d`) the
+variable holds the address of the Fortran record instead, and `strings`
+copies each string out through `charstr_element`, which the Fortran
+registers the first time it adds one (`mem_rs_set_charstr_reader`). New values are zero;
 Fortran `allocate` left them undefined.
 
 ## GWF kernels
@@ -489,7 +494,13 @@ reports (with the auxiliary multiplier). For STO, Rust reads the period's
 storage type and sets `ISS`, writing the period lines; it hands the stage
 back to the Fortran when STO has a TVS package or integrates storage
 changes, or when the storage type is not known (the Fortran then reports
-the error).
+the error). For OC, Rust reads the period block's actions, record types,
+and settings, sets the print/save manager of each variable (the Fortran
+gives Rust their handles and save units once, in `gwf_rs_init`), and
+writes the settings to the listing file; it checks every row before
+writing, and hands the stage back to the Fortran, which reports the error,
+when a record type or setting is not known or a variable is saved with no
+file.
 
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
 the stages Rust runs. It is created once, at the end of `gwf_ar`
