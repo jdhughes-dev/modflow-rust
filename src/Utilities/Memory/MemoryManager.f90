@@ -1,7 +1,7 @@
 module MemoryManagerModule
 
   use iso_c_binding, only: c_ptr, c_int, c_char, c_null_char, c_f_pointer, &
-                           c_loc
+                           c_loc, c_null_ptr
   use KindModule, only: DP, LGP, I4B, I8B
   use ConstantsModule, only: DZERO, DONE, &
                              DEM3, DEM6, DEM9, DEP3, DEP6, DEP9, &
@@ -94,6 +94,20 @@ module MemoryManagerModule
     end subroutine mem_rs_reassign
     subroutine mem_rs_clear() bind(C, name='mem_rs_clear')
     end subroutine mem_rs_clear
+    function mem_rs_view_strings(path, name, ilen, rank, n, data) result(id) &
+      bind(C, name='mem_rs_view_strings')
+      import :: c_char, c_int, c_ptr
+      character(kind=c_char), dimension(*), intent(in) :: path, name
+      integer(c_int), intent(in) :: ilen, rank, n
+      type(c_ptr), value :: data
+      integer(c_int) :: id
+    end function mem_rs_view_strings
+    subroutine mem_rs_move_strings(id, n, data) &
+      bind(C, name='mem_rs_move_strings')
+      import :: c_int, c_ptr
+      integer(c_int), intent(in) :: id, n
+      type(c_ptr), value :: data
+    end subroutine mem_rs_move_strings
   end interface
 
   interface mem_allocate
@@ -245,6 +259,18 @@ contains
     end do
     cptr = mem_rs_reallocate(id, size(ashape), cshape)
   end function rs_reallocate
+
+  !> @brief Address of a string array for the Rust store, null when empty
+  !<
+  function str1d_loc(astr) result(cptr)
+    character(len=*), dimension(:), pointer, contiguous, intent(in) :: astr !< strings
+    type(c_ptr) :: cptr !< address of the first string
+    if (size(astr) > 0) then
+      cptr = c_loc(astr)
+    else
+      cptr = c_null_ptr
+    end if
+  end function str1d_loc
 
   !> @brief Shape for c_f_pointer, with a negative extent as zero
   !<
@@ -588,8 +614,11 @@ contains
     ! -- allocate memory type
     allocate (mt)
     !
-    ! -- set memory type
+    ! -- set memory type; the Rust store views the string
     mt%strsclr => sclr
+    mt%id = mem_rs_view_strings(trim(mem_path)//c_null_char, &
+                                trim(name)//c_null_char, ilen, 0, 1, &
+                                c_loc(sclr))
     mt%element_size = ilen
     mt%isize = 1
     mt%name = name
@@ -652,8 +681,11 @@ contains
     ! -- allocate memory type
     allocate (mt)
     !
-    ! -- set memory type
+    ! -- set memory type; the Rust store views the strings
     mt%astr1d => astr1d
+    mt%id = mem_rs_view_strings(trim(mem_path)//c_null_char, &
+                                trim(name)//c_null_char, ilen, 1, nrow, &
+                                str1d_loc(astr1d))
     mt%element_size = ilen
     mt%isize = isize
     mt%name = name
@@ -1379,6 +1411,7 @@ contains
       !
       ! -- reset memory manager values
       mt%astr1d => astr
+      if (mt%id > 0) call mem_rs_move_strings(mt%id, nrow, str1d_loc(astr))
       mt%element_size = ilen
       mt%isize = isize
       mt%nrealloc = mt%nrealloc + 1

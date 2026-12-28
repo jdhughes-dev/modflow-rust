@@ -11,12 +11,14 @@ pub mod ffi;
 use std::collections::HashMap;
 
 /// Type of a variable's values. Fortran logicals are stored as 4-byte
-/// integers.
+/// integers. Character strings of a length are always Fortran's: the store
+/// only views them.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Kind {
     Integer,
     Double,
     Logical,
+    Character(usize),
 }
 
 /// Where a variable's values are.
@@ -76,6 +78,7 @@ fn new_storage(kind: Kind, n: usize) -> Storage {
     match kind {
         Kind::Integer | Kind::Logical => Storage::Integers(vec![0; n]),
         Kind::Double => Storage::Doubles(vec![0.0; n]),
+        Kind::Character(_) => Storage::Released,
     }
 }
 
@@ -185,6 +188,69 @@ impl MemoryStore {
             master: Some((master_path.to_string(), master_name.to_string())),
             nrealloc: 0,
         })
+    }
+
+    /// Add a variable that views Fortran character strings of length `len`
+    /// at `data`; return its id.
+    pub fn view_strings(
+        &mut self,
+        path: &str,
+        name: &str,
+        len: usize,
+        shape: &[usize],
+        data: *mut u8,
+    ) -> usize {
+        self.add(Variable {
+            path: path.to_string(),
+            name: name.to_string(),
+            kind: Kind::Character(len),
+            shape: shape.to_vec(),
+            storage: Storage::Borrowed(data),
+            master: None,
+            nrealloc: 0,
+        })
+    }
+
+    /// View the strings of a variable at their new address after Fortran
+    /// reallocated them with `n` values.
+    pub fn move_strings(&mut self, id: usize, n: usize, data: *mut u8) {
+        if let Some(var) = self.get_mut(id) {
+            var.storage = Storage::Borrowed(data);
+            var.shape = vec![n];
+            var.nrealloc += 1;
+        }
+    }
+
+    /// The character strings of the variable with a path and name, without
+    /// trailing blanks; empty when there is none.
+    pub fn strings(&mut self, path: &str, name: &str) -> Vec<String> {
+        let Some(id) = self.find(path, name) else {
+            return Vec::new();
+        };
+        let var = &mut self.vars[id - 1];
+        let Kind::Character(len) = var.kind else {
+            return Vec::new();
+        };
+        let n = var.len();
+        let p = var.data() as *const u8;
+        if p.is_null() || len == 0 {
+            return Vec::new();
+        }
+        // SAFETY: Fortran holds n strings of len bytes at p
+        let bytes = unsafe { std::slice::from_raw_parts(p, n * len) };
+        bytes
+            .chunks(len)
+            .map(|c| String::from_utf8_lossy(c).trim_end().to_string())
+            .collect()
+    }
+
+    /// The character string of the scalar variable with a path and name,
+    /// without trailing blanks; empty when there is none.
+    pub fn string(&mut self, path: &str, name: &str) -> String {
+        self.strings(path, name)
+            .into_iter()
+            .next()
+            .unwrap_or_default()
     }
 
     /// Give a variable a new shape and its own zeroed values, keeping the
@@ -309,5 +375,21 @@ mod tests {
         assert_eq!(store.find("A", "X"), Some(a));
         store.release(a);
         assert!(store.get_mut(a).unwrap().data().is_null());
+    }
+
+    #[test]
+    fn strings_are_read_where_fortran_keeps_them() {
+        let mut store = MemoryStore::new();
+        let mut a = *b"STAGE COND  ";
+        store.view_strings("P", "AUXNAME", 6, &[2], a.as_mut_ptr());
+        assert_eq!(store.strings("P", "AUXNAME"), ["STAGE", "COND"]);
+        let mut b = *b"TRANSIENT   ";
+        store.view_strings("P", "STORAGE", 12, &[], b.as_mut_ptr());
+        assert_eq!(store.string("P", "STORAGE"), "TRANSIENT");
+        let mut c = *b"      X     RCH   ";
+        let id = store.find("P", "AUXNAME").unwrap();
+        store.move_strings(id, 3, c.as_mut_ptr());
+        assert_eq!(store.strings("P", "AUXNAME"), ["", "X", "RCH"]);
+        assert!(store.strings("P", "NONE").is_empty());
     }
 }

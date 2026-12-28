@@ -26,19 +26,24 @@ unsafe fn text<'a>(s: *const u8, len: i32) -> &'a [u8] {
 
 /// Write the queued records.
 fn flush(h: &mut TableHandle) {
-    for (kind, line) in h.t.out.drain(..) {
+    write_records(&mut h.t, h.iout);
+}
+
+/// Write the records table `t` queued to unit `iout`.
+pub(crate) fn write_records(t: &mut Table, iout: i32) {
+    for (kind, line) in t.out.drain(..) {
         let indented = || [b" ".as_slice(), &line].concat();
         match kind {
-            OUT_LINE => write_line(h.iout, &indented()),
+            OUT_LINE => write_line(iout, &indented()),
             OUT_TITLE => {
-                write_line(h.iout, b"");
-                write_line(h.iout, &indented());
+                write_line(iout, b"");
+                write_line(iout, &indented());
             }
             OUT_BLANK => {
-                write_line(h.iout, b"");
-                write_line(h.iout, b"");
+                write_line(iout, b"");
+                write_line(iout, b"");
             }
-            OUT_FLUSH => flush_unit(h.iout),
+            OUT_FLUSH => flush_unit(iout),
             _ => {}
         }
     }

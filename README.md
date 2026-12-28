@@ -117,11 +117,13 @@ against `bin/`.
 3. Memory manager in Rust with a C interface the Fortran memory manager
    wraps. BMI reads through it unchanged. Numeric variables are allocated,
    reallocated, aliased, and freed by the Rust store (see below), so Rust
-   code can find any numeric array by path and name. Strings, the record
-   table, and the memory summary stay in the Fortran until the code that
-   uses them is ported: Fortran cannot portably point a character variable
-   at memory it did not allocate, and `CharacterStringType` arrays hold
-   Fortran-allocated components.
+   code can find any numeric array by path and name. Fixed-length strings
+   stay allocated by the Fortran, since Fortran cannot portably point a
+   character variable at memory it did not allocate, but the store views
+   them, so Rust can read them by path and name too. `CharacterStringType`
+   arrays (they hold Fortran-allocated components), the record table, and
+   the memory summary stay in the Fortran until the code that uses them is
+   ported.
 4. GWF numerical kernels by package: DIS/DISV/DISU, IC, NPF, STO, the
    boundary packages, OC and budget output, then the advanced packages.
    Done: the DIS, DISV, and DISU grids and their connections, IC, the STO
@@ -347,9 +349,12 @@ keeps its own variable.
 
 `MemoryManager.f90` allocates, reallocates (keeping the overlap of each
 column), checks in, and reassigns numeric values through the store, and
-`Memory.F90` frees a record's values there. Character strings are still
-allocated by the Fortran. New values are zero; Fortran `allocate` left them
-undefined.
+`Memory.F90` frees a record's values there. Fixed-length character
+strings are still allocated by the Fortran; `allocate_str` and
+`allocate_str1d` add a variable that views them (`mem_rs_view_strings`),
+and `reallocate_str1d` gives it their new address, so `MemoryStore::string`
+and `strings` read them where the Fortran keeps them. New values are zero;
+Fortran `allocate` left them undefined.
 
 ## GWF kernels
 
@@ -475,7 +480,16 @@ heads (the heads become the old heads, or the old heads are restored on a
 retry), and orders the advance of each package, the VSC terms and input
 check of each boundary package, and the observations; the Fortran runs
 each stage except the input checks of GHB, RIV, DRN, and CHD, which Rust
-makes itself (see Packages in Rust).
+makes itself (see Packages in Rust), and two read-and-prepare stages. For
+the period input of a list-based boundary package (CHD, WEL, DRN, GHB,
+RIV, RCH, and EVT, with PRINT_INPUT), Rust writes the table of boundaries
+to the listing file from the memory store, its headers from the package's
+list label and auxiliary names and its values the ones each package
+reports (with the auxiliary multiplier). For STO, Rust reads the period's
+storage type and sets `ISS`, writing the period lines; it hands the stage
+back to the Fortran when STO has a TVS package or integrates storage
+changes, or when the storage type is not known (the Fortran then reports
+the error).
 
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
 the stages Rust runs. It is created once, at the end of `gwf_ar`

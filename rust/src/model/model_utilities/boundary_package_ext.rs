@@ -8,6 +8,14 @@
 
 pub mod ffi;
 
+use crate::utilities::input_output::{TABCENTER, TABLEFT};
+use crate::utilities::table::{LINELENGTH, Table, TableOptions};
+
+/// Length of a boundary name (LENBOUNDNAME).
+const LENBOUNDNAME: usize = 40;
+/// Length of an auxiliary variable name (LENAUXNAME).
+const LENAUXNAME: usize = 16;
+
 /// The cell of a boundary was found.
 pub const CELL_OK: i32 = 0;
 /// The cell id is not in the grid (check_cellid).
@@ -95,6 +103,125 @@ pub fn nodeu_to_nlist(
     }
 }
 
+/// The input of a list-based boundary package for a stress period, as the
+/// listing file shows it.
+pub struct InputList<'a> {
+    /// column headers (listlabel)
+    pub listlabel: &'a str,
+    /// grid shape: (nlay, nrow, ncol), (nlay, ncpl), or (nodes)
+    pub mshape: &'a [i32],
+    /// node of each boundary
+    pub nodelist: &'a [i32],
+    /// values of each boundary column (bound_value), one per boundary
+    pub columns: &'a [Vec<f64>],
+    /// boundary names, if the package has them
+    pub boundnames: Option<&'a [String]>,
+    /// auxiliary variable names
+    pub auxnames: &'a [String],
+    /// auxiliary values, one per name for each boundary
+    pub auxvar: &'a [f64],
+}
+
+/// Text padded with blanks, or cut, to `n` characters.
+fn padded(text: &str, n: usize) -> Vec<u8> {
+    let mut b = text.as_bytes().to_vec();
+    b.resize(n, b' ');
+    b
+}
+
+/// The layer, row, and column of node `n` in a grid of `nlay` layers of
+/// `nrow` rows and `ncol` columns, all -1 when there is no such node
+/// (get_ijk).
+fn get_ijk(n: i32, nrow: i32, ncol: i32, nlay: i32) -> (i32, i32, i32) {
+    if n < 1 || n > nlay * nrow * ncol {
+        return (-1, -1, -1);
+    }
+    let k = (n - 1) / (ncol * nrow) + 1;
+    let ij = n - (k - 1) * ncol * nrow;
+    let i = (ij - 1) / ncol + 1;
+    (k, i, ij - (i - 1) * ncol)
+}
+
+/// The table of a period's boundaries written to the listing file, its
+/// records queued (write_lstfile). The column headers are read from the
+/// list label in fields: the sequence number up to `NO.`, 7 characters for
+/// each grid dimension, and 16 for each value.
+pub fn input_table(l: &InputList) -> Table {
+    let ndim = l.mshape.len();
+    let ldim = l.columns.len();
+    let naux = l.auxnames.len();
+    let named = l.boundnames.is_some();
+    let first = l.listlabel.find("NO.").map_or(7, |p| p + 4);
+    let mut widths = vec![first];
+    widths.extend(std::iter::repeat_n(7, ndim));
+    widths.extend(std::iter::repeat_n(16, ldim + usize::from(named) + naux));
+    let label = l.listlabel.as_bytes();
+    let mut pos = 0;
+    let mut words = Vec::new();
+    for w in &widths {
+        let end = (pos + w).min(label.len());
+        let field = String::from_utf8_lossy(&label[pos.min(end)..end]).to_string();
+        words.push(padded(&field, LINELENGTH));
+        pos += w;
+    }
+    let ntabcols = widths.len();
+    let nbound = l.nodelist.len();
+    let mut t = Table::new(
+        b" ",
+        TableOptions {
+            maxbound: nbound as i32,
+            ntableterm: ntabcols,
+            transient: false,
+            lineseparator: true,
+            sep: b' ',
+            finalize: true,
+        },
+    );
+    let _ = t.initialize_column(&words[0], 10, TABCENTER);
+    for w in &words[1..=ndim] {
+        let _ = t.initialize_column(w, 7, TABCENTER);
+    }
+    for w in &words[1 + ndim..1 + ndim + ldim] {
+        let _ = t.initialize_column(w, 16, TABCENTER);
+    }
+    if named {
+        let _ = t.initialize_column(&padded("BOUNDNAME", LINELENGTH), LENBOUNDNAME, TABLEFT);
+    }
+    for name in l.auxnames {
+        let _ = t.initialize_column(&padded(name, LENAUXNAME), 16, TABCENTER);
+    }
+    for (ii, &nod) in l.nodelist.iter().enumerate() {
+        let _ = t.add_integer(ii as i32 + 1);
+        match l.mshape {
+            [nlay, nrow, ncol] => {
+                let (k, i, j) = get_ijk(nod, *nrow, *ncol, *nlay);
+                let _ = t.add_integer(k);
+                let _ = t.add_integer(i);
+                let _ = t.add_integer(j);
+            }
+            [nlay, ncpl] => {
+                let (k, _, j) = get_ijk(nod, 1, *ncpl, *nlay);
+                let _ = t.add_integer(k);
+                let _ = t.add_integer(j);
+            }
+            _ => {
+                let _ = t.add_integer(nod);
+            }
+        }
+        for c in l.columns {
+            let _ = t.add_real(c[ii]);
+        }
+        if let Some(names) = l.boundnames {
+            let name = names.get(ii).map_or("", |s| s.as_str());
+            let _ = t.add_string(&padded(name, LENBOUNDNAME));
+        }
+        for jj in 0..naux {
+            let _ = t.add_real(l.auxvar[ii * naux + jj]);
+        }
+    }
+    t
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -147,5 +274,36 @@ mod tests {
         nodeu_to_nlist(&[3, 1], &[0, 1, 2], &mut nodelist, &mut status);
         assert_eq!(nodelist, [2, 0]);
         assert_eq!(status, [CELL_OK, CELL_INACTIVE]);
+    }
+
+    #[test]
+    fn input_table_shows_each_boundary() {
+        let label = format!(
+            "{:>6}{:>7}{:>7}{:>7}{:>16}{:>16}",
+            "NO.", "LAYER", "ROW", "COL", "STAGE", "CONDUCTANCE"
+        );
+        let columns = vec![vec![1.5, 2.0], vec![10.0, 20.0]];
+        let names = vec!["A".to_string(), "B".to_string()];
+        let aux = vec!["MULT".to_string()];
+        let mut t = input_table(&InputList {
+            listlabel: &label,
+            mshape: &[2, 3, 4],
+            nodelist: &[1, 24],
+            columns: &columns,
+            boundnames: Some(&names),
+            auxnames: &aux,
+            auxvar: &[0.5, 0.25],
+        });
+        let text: Vec<String> = t
+            .out
+            .drain(..)
+            .map(|(_, l)| String::from_utf8_lossy(&l).trim_end().to_string())
+            .collect();
+        assert!(text[1].contains("NO.") && text[1].contains("BOUNDNAME"));
+        assert_eq!(
+            text[4],
+            "    2         2       3       4     2.00000000       20.0000000      B                                         0.250000000"
+        );
+        assert_eq!(text.len(), 8);
     }
 }

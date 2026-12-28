@@ -91,6 +91,45 @@ pub unsafe extern "C" fn mem_rs_checkin(
     }
 }
 
+/// Add a variable that views `n` Fortran character strings of length `len`
+/// at `data` (`rank` 0 for a scalar); return its id.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mem_rs_view_strings(
+    path: *const c_char,
+    name: *const c_char,
+    len: *const i32,
+    rank: *const i32,
+    n: *const i32,
+    data: *mut c_void,
+) -> i32 {
+    unsafe {
+        let shape = if *rank > 0 {
+            vec![(*n).max(0) as usize]
+        } else {
+            Vec::new()
+        };
+        let id = STORE.lock().unwrap().view_strings(
+            str_arg(path),
+            str_arg(name),
+            (*len).max(0) as usize,
+            &shape,
+            data as *mut u8,
+        );
+        id as i32
+    }
+}
+
+/// View the `n` strings of a variable at their new address `data`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn mem_rs_move_strings(id: *const i32, n: *const i32, data: *mut c_void) {
+    unsafe {
+        STORE
+            .lock()
+            .unwrap()
+            .move_strings(*id as usize, (*n).max(0) as usize, data as *mut u8);
+    }
+}
+
 /// Give a variable a new shape, keeping the overlapping values; return the
 /// address of its values.
 #[unsafe(no_mangle)]

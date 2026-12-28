@@ -13,12 +13,12 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_BD, BND_BUDOBJ, BND_CF, BND_CK, BND_CK_MSG, BND_CQ, BND_FC, BND_FN, BUDGET_FINALIZE,
-    BUDGET_RESET, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK, CSUB_CQ,
-    CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ,
-    HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ, STO_FC, STO_FN,
-    Stage, TIMES_PRINT, ad_stages, advance_heads, bd_stages, cf_stages, cq_stages, fc_stages,
-    next_stage, ot_stages, rp_stages,
+    BND_BD, BND_BUDOBJ, BND_CF, BND_CK, BND_CK_MSG, BND_CQ, BND_FC, BND_FN, BND_RP_LOG,
+    BUDGET_FINALIZE, BUDGET_RESET, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK,
+    CSUB_CQ, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages,
+    HFB_CQ, HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, STO_BD, STO_CQ, STO_FC,
+    STO_FN, STO_RP, Stage, TIMES_PRINT, ad_stages, advance_heads, bd_stages, cf_stages, cq_stages,
+    fc_stages, next_stage, ot_stages, rp_stages,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -79,6 +79,7 @@ use crate::model::model_utilities::boundary_package::ffi::{
 use crate::model::model_utilities::boundary_package::{
     accumulate_discharge, accumulate_positive_rhs, assemble_diagonal, cq_simrate, cq_simtomvr,
 };
+use crate::model::model_utilities::boundary_package_ext::{InputList, input_table};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
 use crate::model::model_utilities::discretization_base::nodeu_to_string;
 use crate::model::model_utilities::package_mover;
@@ -89,9 +90,11 @@ use crate::model::model_utilities::xt3d_interface::ffi::{
 };
 use crate::utilities::budget::{Budget, LENBUDTXT, rate_accumulator};
 use crate::utilities::constants::{DIS, DISV};
+use crate::utilities::input_output::ffi::write_line;
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
 use crate::utilities::sparse::csr_diagsum;
+use crate::utilities::table::ffi::write_records;
 use std::ffi::{CStr, c_char};
 
 // Boundary packages whose cf stage Rust runs (BndCfArgs.kind)
@@ -487,6 +490,8 @@ pub struct GwfModel {
     distype: i32,
     /// the errors of the last boundary package check Rust ran
     messages: Vec<String>,
+    /// the input context memory path of the STO package, empty without one
+    sto_input: String,
     buy_bnd: Vec<BuyBndCfArgs>,
     npf_cf: Option<NpfCfArgs>,
     buy_cf: Option<BuyCfArgs>,
@@ -793,6 +798,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         bnd_ftypes: Vec::new(),
         distype: 0,
         messages: Vec::new(),
+        sto_input: String::new(),
         buy_bnd: Vec::new(),
         npf_cf: None,
         buy_cf: None,
@@ -843,6 +849,129 @@ pub unsafe extern "C" fn gwf_rs_packages(
             .collect();
     }
     h.distype = distype;
+}
+
+/// Set the input context memory path of the model's STO package.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_sto_input(h: &mut GwfModel, path: *const c_char) {
+    h.sto_input = unsafe { CStr::from_ptr(path) }
+        .to_str()
+        .unwrap_or("")
+        .to_string();
+}
+
+/// Read the storage type of the stress period, steady state or transient,
+/// when the STO package has a period block for it, and write it to the
+/// listing file (sto_rp); returns false, for the Fortran to run the stage,
+/// when the package integrates storage changes or has a TVS package, or
+/// the storage type is not known.
+unsafe fn sto_rp(h: &GwfModel) -> bool {
+    let sto = format!("{}/STO", h.path);
+    let input = &h.sto_input;
+    with_store(|store| unsafe {
+        if input.is_empty()
+            || store.scalar::<i32>(&sto, "INTEGRATECHANGES") != 0
+            || store.scalar::<i32>(&sto, "INTVS") != 0
+        {
+            return false;
+        }
+        if store.scalar::<i32>(&sto, "INUNIT") <= 0 {
+            return true;
+        }
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        if store.scalar::<i32>(input, "IPER") != kper {
+            return true;
+        }
+        let (iss, css) = match store.string(input, "STORAGE").as_str() {
+            "STEADY-STATE" => (1, "STEADY-STATE"),
+            "TRANSIENT" => (0, "TRANSIENT"),
+            _ => return false,
+        };
+        let iout: i32 = store.scalar(&sto, "IOUT");
+        write_line(iout, b"");
+        write_line(iout, b"");
+        write_line(iout, b" PROCESSING STORAGE PERIOD DATA");
+        let p = store.data_of(&h.path, "ISS") as *mut i32;
+        if !p.is_null() {
+            *p = iss;
+        }
+        write_line(iout, b" END PROCESSING STORAGE PERIOD DATA");
+        write_line(iout, b"");
+        write_line(iout, b"");
+        write_line(iout, format!(" STRESS PERIOD {kper} IS {css}").as_bytes());
+        write_line(iout, b"");
+        true
+    })
+}
+
+/// Write the period's input of boundary package `i` (0-based) to its
+/// listing file when the package prints its input (bnd_rp_log); returns
+/// false for a package type Rust does not know. The advanced packages
+/// write their input as they read it.
+unsafe fn log_bnd(h: &GwfModel, i: usize) -> bool {
+    let (Some((pkg, input)), Some(ftype)) = (h.bnd_paths.get(i), h.bnd_ftypes.get(i)) else {
+        return false;
+    };
+    let names: &[&str] = match ftype.as_str() {
+        "CHD" => &["HEAD"],
+        "WEL" => &["Q"],
+        "DRN" => &["ELEV", "COND"],
+        "GHB" => &["BHEAD", "COND"],
+        "RIV" => &["STAGE", "COND", "RBOT"],
+        "RCH" => &["RECHARGE"],
+        "EVT" => &["SURFACE", "RATE", "DEPTH"],
+        "MAW" | "SFR" | "LAK" | "UZF" => return true,
+        _ => return false,
+    };
+    // the column scaled by the auxiliary multiplier
+    let scaled = match ftype.as_str() {
+        "DRN" | "GHB" | "RIV" | "EVT" => 1,
+        _ => 0,
+    };
+    let dis = format!("{}/DIS", h.path);
+    with_store(|store| unsafe {
+        if store.scalar::<i32>(pkg, "IPRPAK") == 0 || store.scalar::<i32>(pkg, "ISADVPAK") != 0 {
+            return;
+        }
+        let nb = store.scalar::<i32>(pkg, "NBOUND").max(0) as usize;
+        let naux = store.scalar::<i32>(pkg, "NAUX").max(0) as usize;
+        let iauxmultcol = store.scalar::<i32>(pkg, "IAUXMULTCOL");
+        let iout = store.scalar::<i32>(pkg, "IOUT");
+        let listlabel = store.string(pkg, "LISTLABEL");
+        let mut auxnames = store.strings(pkg, "AUXNAME");
+        auxnames.resize(naux, String::new());
+        let boundnames =
+            (store.scalar::<i32>(pkg, "INAMEDBOUND") != 0).then(|| store.strings(pkg, "BOUNDNAME"));
+        let ndim = store.len_of(&dis, "MSHAPE");
+        let mshape = values(store.data_of(&dis, "MSHAPE") as *const i32, ndim).to_vec();
+        let nodelist = values(store.data_of(pkg, "NODELIST") as *const i32, nb).to_vec();
+        let auxvar = if naux > 0 {
+            values(store.data_of(input, "AUXVAR") as *const f64, naux * nb).to_vec()
+        } else {
+            Vec::new()
+        };
+        let mut columns = Vec::new();
+        for (jj, name) in names.iter().enumerate() {
+            let mut c = values(store.data_of(input, name) as *const f64, nb).to_vec();
+            if jj == scaled && iauxmultcol > 0 {
+                for (ii, v) in c.iter_mut().enumerate() {
+                    *v *= auxvar[ii * naux + iauxmultcol as usize - 1];
+                }
+            }
+            columns.push(c);
+        }
+        let mut t = input_table(&InputList {
+            listlabel: &listlabel,
+            mshape: &mshape,
+            nodelist: &nodelist,
+            columns: &columns,
+            boundnames: boundnames.as_deref(),
+            auxnames: &auxnames,
+            auxvar: &auxvar,
+        });
+        write_records(&mut t, iout);
+    });
+    true
 }
 
 /// Check the values of boundary package `i` (0-based) of a GWF model when
@@ -1141,7 +1270,8 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
 /// (`readnewdata` 1), written to `code` and `ip`; returns 1, or 0 when no
 /// stage is left. The Fortran runs each.
 #[unsafe(no_mangle)]
-pub extern "C" fn gwf_rs_rp_next(
+pub unsafe extern "C" fn gwf_rs_rp_next(
+    h: &GwfModel,
     p: &GwfPackages,
     readnewdata: i32,
     next: &mut i32,
@@ -1150,7 +1280,14 @@ pub extern "C" fn gwf_rs_rp_next(
 ) -> i32 {
     let stages = rp_stages(p, readnewdata != 0);
     let mut k = (*next).max(0) as usize;
-    let found = next_stage(&stages, &mut k, Some);
+    let found = next_stage(&stages, &mut k, |s| {
+        let ran = match s.code {
+            BND_RP_LOG => unsafe { log_bnd(h, (s.ip - 1).max(0) as usize) },
+            STO_RP => unsafe { sto_rp(h) },
+            _ => false,
+        };
+        (!ran).then_some(s)
+    });
     *next = k as i32;
     put_stage(found, code, ip)
 }

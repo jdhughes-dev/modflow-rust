@@ -155,15 +155,21 @@ module GwfModule
       type(c_ptr), value :: h
       type(GwfModelArgsType), intent(in) :: a
     end subroutine gwf_rs_set
-    function gwf_rs_rp_next(p, readnewdata, next, code, ip) result(more) &
+    function gwf_rs_rp_next(h, p, readnewdata, next, code, ip) result(more) &
       bind(C, name='gwf_rs_rp_next')
-      import :: GwfPackagesType, c_int
+      import :: c_ptr, GwfPackagesType, c_int
+      type(c_ptr), value :: h
       type(GwfPackagesType), intent(in) :: p
       integer(c_int), value :: readnewdata
       integer(c_int), intent(inout) :: next
       integer(c_int), intent(out) :: code, ip
       integer(c_int) :: more
     end function gwf_rs_rp_next
+    subroutine gwf_rs_sto_input(h, path) bind(C, name='gwf_rs_sto_input')
+      import :: c_ptr, c_char
+      type(c_ptr), value :: h
+      character(kind=c_char), dimension(*), intent(in) :: path
+    end subroutine gwf_rs_sto_input
     subroutine gwf_rs_packages(h, nbnd, lenpath, bnd_path, lentext, &
                                bnd_text, lenftype, ftype, distype) &
       bind(C, name='gwf_rs_packages')
@@ -609,12 +615,14 @@ contains
     integer(I4B) :: irdnew, next, code, ipak
     !
     ! -- run the read and prepare stages in the order Rust gives; there are
-    !    none unless TDIS reads new data this time step
+    !    none unless TDIS reads new data this time step. Rust writes the
+    !    period input of the list-based boundary packages itself.
     irdnew = 0
     if (readnewdata) irdnew = 1
+    call this%gwf_rs_init()
     call this%gwf_packages(p)
     next = 0
-    do while (gwf_rs_rp_next(p, irdnew, next, code, ipak) /= 0)
+    do while (gwf_rs_rp_next(this%rs, p, irdnew, next, code, ipak) /= 0)
       call this%gwf_rp_stage(code, ipak)
     end do
   end subroutine gwf_rp
@@ -1179,6 +1187,9 @@ contains
     end do
     call gwf_rs_packages(this%rs, nbnd, LENMEMPATH, bnd_path, LENPACKAGENAME, &
                          bnd_text, LENFTYPE, ftype, this%dis%get_dis_enum())
+    if (this%insto > 0) then
+      call gwf_rs_sto_input(this%rs, trim(this%sto%input_mempath)//c_null_char)
+    end if
   end subroutine gwf_rs_init
 
   !> @brief Free the stage arguments in Rust
