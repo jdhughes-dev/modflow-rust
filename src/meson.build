@@ -269,7 +269,7 @@ modflow_sources = files(
     'Model' / 'GroundWaterTransport' / 'gwt-src.f90',
     'Model' / 'GroundWaterTransport' / 'gwt-uzt.f90',
     upstream_src / 'Model' / 'OverlandFlow' / 'olf.f90',
-    upstream_src / 'Model' / 'SurfaceWaterFlow' / 'swf.f90',
+    'Model' / 'SurfaceWaterFlow' / 'swf.f90',
     'Model' / 'SurfaceWaterFlow' / 'swf-cxs.f90',
     'Model' / 'SurfaceWaterFlow' / 'swf-dfw.f90',
     'Model' / 'SurfaceWaterFlow' / 'swf-ic.f90',

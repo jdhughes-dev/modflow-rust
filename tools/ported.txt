@@ -103,6 +103,7 @@ src/Model/SurfaceWaterFlow/swf-ic.f90                                     59d54d
 src/Model/SurfaceWaterFlow/swf-pcp.f90                                    ac574e02b521414e106fe6fa18cc108979f5a03c  src/Model/SurfaceWaterFlow/swf-pcp.f90
 src/Model/SurfaceWaterFlow/swf-sto.f90                                    11ba91c77c43e8d3d3e55b211575f6335e74aa05  src/Model/SurfaceWaterFlow/swf-sto.f90
 src/Model/SurfaceWaterFlow/swf-zdg.f90                                    a9b627660b83e20148895310659fbf0cb9110a64  src/Model/SurfaceWaterFlow/swf-zdg.f90
+src/Model/SurfaceWaterFlow/swf.f90                                        05d0668dfd059fc31f45e045195f1359c12f6086  src/Model/SurfaceWaterFlow/swf.f90
 src/Model/TransportModel/Gradient/CachedGradient.f90                      244abf2f4bc1b4c4528c0a7af6c6d0afd0e1681e  rust/src/model/transport_model/gradient/least_squares_gradient.rs
 src/Model/TransportModel/Gradient/LeastSquaresGradient.f90                d89e1beb270b374f3d27d4ff2dfe1f9e96b1f898  rust/src/model/transport_model/gradient/least_squares_gradient.rs
 src/Model/TransportModel/InterpolationScheme/AdvSchemeEnum.f90            4efb6f3428b6685f5d839a3b9e0a750e2878135e  rust/src/model/transport_model/interpolation_scheme.rs
