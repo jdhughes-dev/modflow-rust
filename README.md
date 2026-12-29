@@ -875,9 +875,10 @@ at a zero depth gradient, EVP evaporation (reduced as a cell dries), and
 PCP precipitation. The Fortran reads their input, adds the terms to the
 matrix, and writes their budgets and observations.
 
-`swf.f90` replaces the upstream file only to set the ICELLTYPE array
-written to the SWF binary grid file to zero. Upstream passes an
-unset array, so the file held whatever was left in memory.
+`swf.f90` replaces the upstream file only to write the DFW cell type
+(one for every cell) as the ICELLTYPE of the SWF binary grid file, as
+MODFLOW-ORG/modflow6#3407 does. Upstream passes an unset array, so the
+file held whatever was left in memory.
 
 The CHF-GWF and OLF-GWF exchanges (`exchange/exg_swfgwf.rs`) compute the
 flow between a surface water cell and the GWF cell below it, a bed
