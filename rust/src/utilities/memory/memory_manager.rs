@@ -283,6 +283,32 @@ impl MemoryStore {
             .collect()
     }
 
+    /// Write `values` to the first strings of the fixed-length character
+    /// variable with a path and name, each padded with blanks or cut to the
+    /// variable's length; returns false when there is no such variable.
+    pub fn set_strings(&mut self, path: &str, name: &str, values: &[String]) -> bool {
+        let Some(id) = self.find(path, name) else {
+            return false;
+        };
+        let var = &mut self.vars[id - 1];
+        let Kind::Character(len) = var.kind else {
+            return false;
+        };
+        let n = var.len().min(values.len());
+        let p = var.data();
+        if p.is_null() {
+            return n == 0;
+        }
+        // SAFETY: Fortran holds var.len() strings of len bytes at p
+        let bytes = unsafe { std::slice::from_raw_parts_mut(p, n * len) };
+        for (chunk, v) in bytes.chunks_mut(len).zip(values) {
+            chunk.fill(b' ');
+            let k = v.len().min(len);
+            chunk[..k].copy_from_slice(&v.as_bytes()[..k]);
+        }
+        true
+    }
+
     /// The character string of the scalar variable with a path and name,
     /// without trailing blanks; empty when there is none.
     pub fn string(&mut self, path: &str, name: &str) -> String {
@@ -444,6 +470,12 @@ mod tests {
         store.move_strings(id, 3, c.as_mut_ptr());
         assert_eq!(store.strings("P", "AUXNAME"), ["", "X", "RCH"]);
         assert!(store.strings("P", "NONE").is_empty());
+        assert!(store.set_strings(
+            "P",
+            "AUXNAME",
+            &["AB".to_string(), "TOOLONGNAME".to_string()]
+        ));
+        assert_eq!(store.strings("P", "AUXNAME"), ["AB", "TOOLON", "RCH"]);
     }
 
     /// Strings of a fake Fortran record: a list of Rust strings.

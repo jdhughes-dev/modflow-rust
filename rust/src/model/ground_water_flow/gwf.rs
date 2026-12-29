@@ -100,6 +100,8 @@ pub const MVR_RP: i32 = 87;
 pub const BND_RP: i32 = 88;
 pub const BND_RP_LOG: i32 = 89;
 pub const BND_RP_OBS: i32 = 90;
+/// CSUB observations of the period, after Rust reads CSUB's period input
+pub const CSUB_RP_OBS: i32 = 92;
 /// Check whether the stress period is steady state.
 pub const STEADY_CHECK: i32 = 91;
 // advance stages

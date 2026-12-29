@@ -3,12 +3,14 @@ module GwfModule
   use KindModule, only: DP, I4B
   use ConstantsModule, only: LENFTYPE, LENMEMPATH, LENPAKLOC, DZERO, &
                              DTEN, LENPACKAGETYPE, LENPACKAGENAME
-  use SimModule, only: count_errors, store_error, store_error_filename
+  use SimModule, only: count_errors, store_error, store_error_filename, &
+                       give_rust_warnings
   use BaseModelModule, only: BaseModelType
   use SimVariablesModule, only: errmsg
   use NumericalModelModule, only: NumericalModelType
   use BndModule, only: BndType, BndFcArgsType, BndCfArgsType, AddBndToList, &
                        GetBndFromList
+  use BndExtModule, only: BndExtType
   use BaseDisModule, only: GridArgsType
   use GwfIcModule, only: GwfIcType
   use GwfNpfModule, only: GwfNpfType, NpfObjectArgsType, NpfCfArgsType
@@ -133,11 +135,15 @@ module GwfModule
   integer(I4B), parameter :: NPF_RP = 80, BUY_RP = 81, VSC_RP = 82, &
                              HFB_RP = 83, OC_RP = 84, STO_RP = 85, &
                              CSUB_RP = 86, MVR_RP = 87, BND_RP = 88, &
-                             BND_RP_LOG = 89, BND_RP_OBS = 90, STEADY_CHECK = 91
+                            BND_RP_LOG = 89, BND_RP_OBS = 90, STEADY_CHECK = 91, &
+                             CSUB_RP_OBS = 92
   integer(I4B), parameter :: VSC_AD = 100, NPF_AD = 101, STO_AD = 102, &
                              CSUB_AD = 103, BUY_AD = 104, MVR_AD = 105, &
                              BND_AD = 106, VSC_AD_BND = 107, BND_CK = 108, &
                              OBS_AD = 109, BND_CK_MSG = 110
+  !> how a boundary package reads its period input (gwf_rs_bnd_flags)
+  integer(I4B), parameter :: BND_ARRAYS = 1, BND_ARRAYGRID = 2, BND_EXT = 4, &
+                             BND_OBS = 8
 
   interface
     function gwf_rs_create(path, con_path) result(h) &
@@ -174,11 +180,18 @@ module GwfModule
       type(c_ptr), dimension(*), intent(in) :: psms
       integer(c_int), dimension(*), intent(in) :: idataun
     end subroutine gwf_rs_oc_set
-    subroutine gwf_rs_sto_input(h, path) bind(C, name='gwf_rs_sto_input')
+    subroutine gwf_rs_bnd_flags_set(h, n, flags) &
+      bind(C, name='gwf_rs_bnd_flags')
+      import :: c_ptr, c_int
+      type(c_ptr), value :: h
+      integer(c_int), value :: n
+      integer(c_int), dimension(*), intent(in) :: flags
+    end subroutine gwf_rs_bnd_flags_set
+    subroutine gwf_rs_input(h, ftype, path) bind(C, name='gwf_rs_input')
       import :: c_ptr, c_char
       type(c_ptr), value :: h
-      character(kind=c_char), dimension(*), intent(in) :: path
-    end subroutine gwf_rs_sto_input
+      character(kind=c_char), dimension(*), intent(in) :: ftype, path
+    end subroutine gwf_rs_input
     subroutine gwf_rs_packages(h, nbnd, lenpath, bnd_path, lentext, &
                                bnd_text, lenftype, ftype, distype) &
       bind(C, name='gwf_rs_packages')
@@ -316,6 +329,7 @@ module GwfModule
     procedure :: gwf_rs_refresh
     procedure, private :: gwf_rs_init
     procedure, private :: gwf_rs_oc
+    procedure, private :: gwf_rs_bnd_flags
     procedure, private :: bnd_ck_errors
     procedure :: gwf_rp_stage
     procedure :: gwf_ad_stage
@@ -660,6 +674,8 @@ contains
       call this%sto%sto_rp()
     case (CSUB_RP)
       call this%csub%csub_rp()
+    case (CSUB_RP_OBS)
+      call this%csub%csub_rp_obs()
     case (MVR_RP)
       call this%mvr%mvr_rp()
     case (BND_RP)
@@ -1198,10 +1214,53 @@ contains
     call gwf_rs_packages(this%rs, nbnd, LENMEMPATH, bnd_path, LENPACKAGENAME, &
                          bnd_text, LENFTYPE, ftype, this%dis%get_dis_enum())
     if (this%insto > 0) then
-      call gwf_rs_sto_input(this%rs, trim(this%sto%input_mempath)//c_null_char)
+      call gwf_rs_input(this%rs, 'STO'//c_null_char, &
+                        trim(this%sto%input_mempath)//c_null_char)
     end if
+    if (this%inhfb > 0) then
+      call gwf_rs_input(this%rs, 'HFB'//c_null_char, &
+                        trim(this%hfb%input_mempath)//c_null_char)
+    end if
+    if (this%incsub > 0) then
+      call gwf_rs_input(this%rs, 'CSUB'//c_null_char, &
+                        trim(this%csub%input_mempath)//c_null_char)
+    end if
+    if (this%inmvr > 0) then
+      call gwf_rs_input(this%rs, 'MVR'//c_null_char, &
+                        trim(this%mvr%input_mempath)//c_null_char)
+    end if
+    call give_rust_warnings()
+    call this%gwf_rs_bnd_flags()
     if (this%inoc > 0) call this%gwf_rs_oc()
   end subroutine gwf_rs_init
+
+  !> @brief Tell Rust how each boundary package reads its period input
+  !<
+  subroutine gwf_rs_bnd_flags(this)
+    ! -- dummy
+    class(GwfModelType) :: this
+    ! -- local
+    class(BndType), pointer :: packobj
+    integer(c_int), dimension(:), allocatable :: flags
+    integer(I4B) :: i, nbnd
+    !
+    nbnd = this%bndlist%Count()
+    allocate (flags(max(nbnd, 1)))
+    flags = 0
+    do i = 1, nbnd
+      packobj => GetBndFromList(this%bndlist, i)
+      if (associated(packobj%obs)) then
+        if (packobj%obs%npakobs > 0) flags(i) = flags(i) + BND_OBS
+      end if
+      select type (packobj)
+      class is (BndExtType)
+        flags(i) = flags(i) + BND_EXT
+        if (packobj%readasarrays) flags(i) = flags(i) + BND_ARRAYS
+        if (packobj%readarraygrid) flags(i) = flags(i) + BND_ARRAYGRID
+      end select
+    end do
+    call gwf_rs_bnd_flags_set(this%rs, nbnd, flags)
+  end subroutine gwf_rs_bnd_flags
 
   !> @brief Give Rust the output control of the model: the name, print/save
   !! manager, and save unit of each variable it controls

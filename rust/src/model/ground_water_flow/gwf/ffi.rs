@@ -13,12 +13,13 @@
 #![allow(clippy::missing_safety_doc)]
 
 use super::{
-    BND_BD, BND_BUDOBJ, BND_CF, BND_CK, BND_CK_MSG, BND_CQ, BND_FC, BND_FN, BND_RP_LOG,
-    BUDGET_FINALIZE, BUDGET_RESET, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, CSUB_BD, CSUB_CHECK,
-    CSUB_CQ, CSUB_FC, CSUB_FN, FLOWJA_DIAGSUM, FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages,
-    HFB_CQ, HFB_FC, MVR_FC, NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, OC_RP, STO_BD, STO_CQ,
-    STO_FC, STO_FN, STO_RP, Stage, TIMES_PRINT, ad_stages, advance_heads, bd_stages, cf_stages,
-    cq_stages, fc_stages, next_stage, ot_stages, rp_stages,
+    BND_BD, BND_BUDOBJ, BND_CF, BND_CK, BND_CK_MSG, BND_CQ, BND_FC, BND_FN, BND_RP, BND_RP_LOG,
+    BND_RP_OBS, BUDGET_FINALIZE, BUDGET_RESET, BUY_CF, BUY_CF_BND, BUY_CQ, BUY_FC, BUY_FN, BUY_RP,
+    CSUB_BD, CSUB_CHECK, CSUB_CQ, CSUB_FC, CSUB_FN, CSUB_RP, CSUB_RP_OBS, FLOWJA_DIAGSUM,
+    FLOWJA_ZERO, GNC_CQ, GNC_FC, GNC_FN, GwfPackages, HFB_CQ, HFB_FC, HFB_RP, MVR_FC, MVR_RP,
+    NPF_CF, NPF_CF_MSG, NPF_CQ, NPF_FC, NPF_FN, NPF_RP, OC_RP, STEADY_CHECK, STO_BD, STO_CQ,
+    STO_FC, STO_FN, STO_RP, Stage, TIMES_PRINT, VSC_RP, ad_stages, advance_heads, bd_stages,
+    cf_stages, cq_stages, fc_stages, next_stage, ot_stages, rp_stages,
 };
 use crate::exchange::ghost_node::ffi::{
     GncObjectArgs, GncStageArgs, run_cq_stage as run_gnc_cq, run_stage as run_gnc,
@@ -40,6 +41,10 @@ use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
 use crate::model::ground_water_flow::gwf_hfb::ffi::{
     HfbStageArgs, run_cq_stage as run_hfb_cq, run_fc_stage as run_hfb_fc,
     stage_args_from_store as hfb_from_store, xt3d_barriers as hfb_xt3d_barriers,
+};
+use crate::model::ground_water_flow::gwf_hfb::{
+    Barriers as HfbBarriers, Grid as HfbGrid, condsat_modify as hfb_condsat_modify,
+    condsat_reset as hfb_condsat_reset, locate as hfb_locate,
 };
 use crate::model::ground_water_flow::gwf_lak::ffi::{
     LakArgs, LakStageArrays, run_cf_stage as run_lak_cf, run_cq_solve as run_lak_cq_solve,
@@ -79,7 +84,9 @@ use crate::model::model_utilities::boundary_package::ffi::{
 use crate::model::model_utilities::boundary_package::{
     accumulate_discharge, accumulate_positive_rhs, assemble_diagonal, cq_simrate, cq_simtomvr,
 };
-use crate::model::model_utilities::boundary_package_ext::{InputList, input_table};
+use crate::model::model_utilities::boundary_package_ext::{
+    CELL_OK, InputList, cellid_to_nlist, input_table, nodeu_to_nlist,
+};
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
 use crate::model::model_utilities::discretization_base::nodeu_to_string;
 use crate::model::model_utilities::package_mover;
@@ -90,13 +97,17 @@ use crate::model::model_utilities::xt3d_interface::ffi::{
 };
 use crate::utilities::budget::{Budget, LENBUDTXT, rate_accumulator};
 use crate::utilities::constants::{DIS, DISV};
+use crate::utilities::fortran_format::{i as fmt_i, pg};
 use crate::utilities::input_output::ffi::write_line;
+use crate::utilities::input_output::{TABCENTER, TABLEFT};
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
 use crate::utilities::output_control::print_save_manager::PrintSaveManager;
 use crate::utilities::output_control::{OcRow, period_settings};
+use crate::utilities::sim::ffi::store_warning;
 use crate::utilities::sparse::csr_diagsum;
 use crate::utilities::table::ffi::write_records;
+use crate::utilities::table::{Table, TableOptions};
 use std::ffi::{CStr, c_char};
 
 // Boundary packages whose cf stage Rust runs (BndCfArgs.kind)
@@ -490,10 +501,14 @@ pub struct GwfModel {
     bnd_ftypes: Vec<String>,
     /// the grid type of the model's discretization (DIS, DISV, or DISU)
     distype: i32,
+    /// how each boundary package reads its period input: BND_ARRAYS,
+    /// BND_ARRAYGRID, and BND_EXT bits (`gwf_rs_bnd_flags`)
+    bnd_flags: Vec<i32>,
     /// the errors of the last boundary package check Rust ran
     messages: Vec<String>,
-    /// the input context memory path of the STO package, empty without one
-    sto_input: String,
+    /// the input context memory path of each package Rust reads period
+    /// input for, by package type (STO, HFB, ...)
+    inputs: Vec<(String, String)>,
     /// output control: its input context memory path and the name,
     /// print/save manager, and save unit of each variable it controls
     oc: Option<GwfOc>,
@@ -803,7 +818,8 @@ pub unsafe extern "C" fn gwf_rs_create(
         bnd_ftypes: Vec::new(),
         distype: 0,
         messages: Vec::new(),
-        sto_input: String::new(),
+        inputs: Vec::new(),
+        bnd_flags: Vec::new(),
         oc: None,
         buy_bnd: Vec::new(),
         npf_cf: None,
@@ -855,6 +871,401 @@ pub unsafe extern "C" fn gwf_rs_packages(
             .collect();
     }
     h.distype = distype;
+}
+
+/// NPF reads period input only for its TVK package (npf_rp); returns
+/// false, for the Fortran to run TVK, when there is one.
+unsafe fn npf_rp(h: &GwfModel) -> bool {
+    let npf = format!("{}/NPF", h.path);
+    with_store(|store| unsafe { store.scalar::<i32>(&npf, "INTVK") == 0 })
+}
+
+/// BUY and VSC check at the first time step that each species has a
+/// concentration (buy_rp, vsc_rp); returns false at that step, for the
+/// Fortran to check, which holds the concentrations.
+unsafe fn first_step_only(_h: &GwfModel) -> bool {
+    with_store(|store| unsafe {
+        store.scalar::<i32>("TDIS", "KSTP") * store.scalar::<i32>("TDIS", "KPER") != 1
+    })
+}
+
+/// Warn when a steady-state period uses adaptive time steps
+/// (steady_period_check).
+unsafe fn steady_period_check(h: &GwfModel) -> bool {
+    let warn = with_store(|store| unsafe {
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        let nper = store.len_of("ATS", "KPERATS");
+        let kperats = values(store.data_of("ATS", "KPERATS") as *const i32, nper);
+        (store.scalar::<i32>(&h.path, "ISS") == 1
+            && kper >= 1
+            && kperats.get(kper as usize - 1).is_some_and(|&k| k > 0))
+        .then_some(kper)
+    });
+    if let Some(kper) = warn {
+        store_warning(&format!(
+            "GWF Model ({}) is steady state for period {kper} and adaptive time \
+             stepping is active.  Adaptive time stepping may not work properly \
+             for steady-state conditions.",
+            h.path
+        ));
+    }
+    true
+}
+
+/// Read the barriers of the stress period, if HFB has a period block for
+/// it, and put them in the saturated conductances (hfb_rp); returns false,
+/// for the Fortran to run the stage and report the errors, when a cell is
+/// not in the grid or a barrier is not on a connection or shares one.
+unsafe fn hfb_rp(h: &GwfModel) -> bool {
+    let input = h.input("HFB");
+    if input.is_empty() {
+        return false;
+    }
+    let hfb = format!("{}/HFB", h.path);
+    let dis = format!("{}/DIS", h.path);
+    let npf = format!("{}/NPF", h.path);
+    let con = &h.con_path;
+    let distype = h.distype;
+    let mut warnings = Vec::new();
+    let ran = with_store(|store| unsafe {
+        let iout: i32 = store.scalar(&hfb, "IOUT");
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        if store.scalar::<i32>(input, "IPER") != kper {
+            write_line(iout, b"");
+            write_line(iout, b" REUSING HFBS FROM LAST STRESS PERIOD");
+            return true;
+        }
+        // the grid
+        let nodes = store.scalar::<i32>(&dis, "NODES").max(0) as usize;
+        let nodesuser = store.scalar::<i32>(&dis, "NODESUSER").max(0) as usize;
+        let ndim = store.len_of(&dis, "MSHAPE");
+        let mshape = values(store.data_of(&dis, "MSHAPE") as *const i32, ndim).to_vec();
+        let reduced = nodes < nodesuser;
+        let nodereduced = if reduced {
+            values(store.data_of(&dis, "NODEREDUCED") as *const i32, nodesuser).to_vec()
+        } else {
+            Vec::new()
+        };
+        let nodeuser = if reduced {
+            values(store.data_of(&dis, "NODEUSER") as *const i32, nodes).to_vec()
+        } else {
+            Vec::new()
+        };
+        let (nrow, ncol) = match mshape.as_slice() {
+            [_, nrow, ncol] => (*nrow as usize, *ncol as usize),
+            [_, ncpl] => (1, *ncpl as usize),
+            _ => (1, 1),
+        };
+        let cell = |nodeu: i32| nodeu_to_string(distype, nrow, ncol, nodeu.max(0) as usize);
+        let cell_of = |noder: i32| {
+            let nodeu = if reduced {
+                nodeuser[noder as usize - 1]
+            } else {
+                noder
+            };
+            cell(nodeu)
+        };
+        // the period's barriers, as the cells' reduced node numbers
+        let nbound = store.scalar::<i32>(input, "NBOUND").max(0) as usize;
+        let cellids1 =
+            values(store.data_of(input, "CELLID1") as *const i32, ndim * nbound).to_vec();
+        let cellids2 =
+            values(store.data_of(input, "CELLID2") as *const i32, ndim * nbound).to_vec();
+        let hydchr_in = values(store.data_of(input, "HYDCHR") as *const f64, nbound).to_vec();
+        let user_node = |c: &[i32]| match mshape.as_slice() {
+            [nlay, nrow, ncol] => get_node(c[0], c[1], c[2], *nlay, *nrow, *ncol),
+            [nlay, ncpl] => get_node(c[0], 1, c[1], *nlay, 1, *ncpl),
+            _ => c[0],
+        };
+        let mut noden = Vec::new();
+        let mut nodem = Vec::new();
+        let mut hydchr = Vec::new();
+        let mut excluded = Vec::new();
+        for n in 0..nbound {
+            let nodeu1 = user_node(&cellids1[n * ndim..(n + 1) * ndim]);
+            let nodeu2 = user_node(&cellids2[n * ndim..(n + 1) * ndim]);
+            let mut noder = [0; 2];
+            for (k, nodeu) in [nodeu1, nodeu2].into_iter().enumerate() {
+                if nodeu < 1 || nodeu as usize > nodesuser {
+                    return false;
+                }
+                noder[k] = if reduced {
+                    nodereduced[nodeu as usize - 1]
+                } else {
+                    nodeu
+                };
+            }
+            if noder[0] <= 0 || noder[1] <= 0 {
+                let short = |s: String| s.chars().take(20).collect::<String>();
+                excluded.push(format!(
+                    "HFB connection between inactive cell(s) will be excluded: {} to {}.",
+                    short(cell(nodeu1)),
+                    short(cell(nodeu2))
+                ));
+                continue;
+            }
+            noden.push(noder[0]);
+            nodem.push(noder[1]);
+            hydchr.push(hydchr_in[n]);
+        }
+        let nhfb = noden.len();
+        let maxhfb = store.scalar::<i32>(&hfb, "MAXHFB").max(0) as usize;
+        if nhfb > maxhfb {
+            return false;
+        }
+        // where each barrier is in the connections
+        let ia_len = store.len_of(con, "IA");
+        let nja = store.len_of(con, "JA");
+        let njas = store.len_of(con, "HWVA");
+        let ia = values(store.data_of(con, "IA") as *const i32, ia_len);
+        let ja = values(store.data_of(con, "JA") as *const i32, nja);
+        let jas = values(store.data_of(con, "JAS") as *const i32, nja);
+        let g = HfbGrid {
+            ia,
+            ja,
+            jas,
+            ihc: values(store.data_of(con, "IHC") as *const i32, njas),
+            hwva: values(store.data_of(con, "HWVA") as *const f64, njas),
+            top: values(store.data_of(&dis, "TOP") as *const f64, nodes),
+            bot: values(store.data_of(&dis, "BOT") as *const f64, nodes),
+            icelltype: values(store.data_of(&npf, "ICELLTYPE") as *const i32, nodes),
+        };
+        let mut idxloc = vec![0; nhfb];
+        let mut dup = vec![0; nhfb];
+        hfb_locate(&g, &noden, &nodem, njas, &mut idxloc, &mut dup);
+        if idxloc.iter().zip(&dup).any(|(&i, &d)| i == 0 || d != 0) {
+            return false;
+        }
+        // restore the conductances of the last period's barriers
+        let condsat = values_mut(store.data_of(&npf, "CONDSAT") as *mut f64, njas);
+        let old_n = store.scalar::<i32>(&hfb, "NHFB").max(0) as usize;
+        let old_idxloc = values(store.data_of(&hfb, "IDXLOC") as *const i32, old_n);
+        let csatsav = values_mut(store.data_of(&hfb, "CSATSAV") as *mut f64, maxhfb);
+        hfb_condsat_reset(jas, old_idxloc, condsat, &csatsav[..old_n]);
+        // the new barriers
+        let iprpak: i32 = store.scalar(&hfb, "IPRPAK");
+        write_line(iout, b"");
+        write_line(iout, b"");
+        write_line(iout, b" READING HFB DATA");
+        if iprpak > 0 {
+            write_line(
+                iout,
+                format!(
+                    "{:>10}{:>20}{:>20}{:>15}",
+                    "HFB NUM", "CELL1", "CELL2", "HYDCHR"
+                )
+                .as_bytes(),
+            );
+        }
+        let p = store.data_of(&hfb, "NHFB") as *mut i32;
+        *p = nhfb as i32;
+        values_mut(store.data_of(&hfb, "NODEN") as *mut i32, maxhfb)[..nhfb]
+            .copy_from_slice(&noden);
+        values_mut(store.data_of(&hfb, "NODEM") as *mut i32, maxhfb)[..nhfb]
+            .copy_from_slice(&nodem);
+        values_mut(store.data_of(&hfb, "HYDCHR") as *mut f64, maxhfb)[..nhfb]
+            .copy_from_slice(&hydchr);
+        values_mut(store.data_of(&hfb, "IDXLOC") as *mut i32, maxhfb)[..nhfb]
+            .copy_from_slice(&idxloc);
+        if iprpak != 0 {
+            let a20 = |s: String| {
+                let s: String = s.trim().chars().take(20).collect();
+                format!("{s:>20}")
+            };
+            for i in 0..nhfb {
+                write_line(
+                    iout,
+                    format!(
+                        "{}{}{}{}",
+                        fmt_i(10, i as i64 + 1),
+                        a20(cell_of(noden[i])),
+                        a20(cell_of(nodem[i])),
+                        pg(15, 6, hydchr[i])
+                    )
+                    .as_bytes(),
+                );
+            }
+        }
+        write_line(
+            iout,
+            format!("   {nhfb} HFBs READ FOR STRESS PERIOD {kper}").as_bytes(),
+        );
+        write_line(iout, b" END READING HFB DATA");
+        // put the barriers in the saturated conductances
+        let inewton: i32 = store.scalar(&hfb, "INEWTON");
+        let b = HfbBarriers {
+            noden: &noden,
+            nodem: &nodem,
+            idxloc: &idxloc,
+            hydchr: &hydchr,
+        };
+        hfb_condsat_modify(&g, &b, inewton, condsat, &mut csatsav[..nhfb]);
+        warnings = excluded;
+        true
+    });
+    for w in warnings {
+        store_warning(&w);
+    }
+    ran
+}
+
+/// Read the cells with a starting effective stress of the stress period,
+/// if CSUB has a period block for it, and write them to the listing file
+/// when CSUB prints its input (csub_rp); the Fortran then runs the CSUB
+/// observations of the period (CSUB_RP_OBS). Returns false, for the
+/// Fortran to run the stage and report the error, when a cell is not in
+/// the grid.
+unsafe fn csub_rp(h: &GwfModel) -> bool {
+    let input = h.input("CSUB");
+    if input.is_empty() {
+        return false;
+    }
+    let csub = format!("{}/CSUB", h.path);
+    let dis = format!("{}/DIS", h.path);
+    let distype = h.distype;
+    with_store(|store| unsafe {
+        let iout: i32 = store.scalar(&csub, "IOUT");
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        if store.scalar::<i32>(input, "IPER") != kper {
+            write_line(iout, b"");
+            write_line(iout, b" REUSING CSUBS FROM LAST STRESS PERIOD");
+            return true;
+        }
+        let nb_input = store.data_of(input, "NBOUND") as *const i32;
+        let nbound = if nb_input.is_null() {
+            store.scalar::<i32>(&csub, "NBOUND")
+        } else {
+            *nb_input
+        };
+        let nb = nbound.max(0) as usize;
+        let maxsig0 = store.len_of(&csub, "NODELISTSIG0");
+        let nodes = store.scalar::<i32>(&dis, "NODES").max(0) as usize;
+        let nodesuser = store.scalar::<i32>(&dis, "NODESUSER").max(0) as usize;
+        let ndim = store.len_of(&dis, "MSHAPE");
+        let mshape = values(store.data_of(&dis, "MSHAPE") as *const i32, ndim).to_vec();
+        let reduced = nodes < nodesuser;
+        let nodereduced = if reduced {
+            values(store.data_of(&dis, "NODEREDUCED") as *const i32, nodesuser)
+        } else {
+            &[]
+        };
+        let nodeuser = if reduced {
+            values(store.data_of(&dis, "NODEUSER") as *const i32, nodes)
+        } else {
+            &[]
+        };
+        let cellids = values(store.data_of(input, "CELLID") as *const i32, ndim * nb);
+        let sig0 = values(store.data_of(input, "SIG0") as *const f64, nb);
+        // the reduced node of each cell, 0 for an inactive cell
+        let mut noders = Vec::with_capacity(nb);
+        for n in 0..nb {
+            let c = &cellids[n * ndim..(n + 1) * ndim];
+            let nodeu = match mshape.as_slice() {
+                [nlay, nrow, ncol] => get_node(c[0], c[1], c[2], *nlay, *nrow, *ncol),
+                [nlay, ncpl] => get_node(c[0], 1, c[1], *nlay, 1, *ncpl),
+                _ => c[0],
+            };
+            if nodeu < 1 || nodeu as usize > nodesuser {
+                return false;
+            }
+            noders.push(if reduced {
+                nodereduced[nodeu as usize - 1]
+            } else {
+                nodeu
+            });
+        }
+        if nb > maxsig0 {
+            return false;
+        }
+        *(store.data_of(&csub, "NBOUND") as *mut i32) = nbound;
+        let nodelistsig0 = values_mut(store.data_of(&csub, "NODELISTSIG0") as *mut i32, maxsig0);
+        let iprpak: i32 = store.scalar(&csub, "IPRPAK");
+        let mut t = (iprpak != 0).then(|| {
+            let title = format!(
+                "CSUB PACKAGE (CSUB) DATA FOR PERIOD {}",
+                fmt_i(6, kper as i64)
+            );
+            let mut t = Table::new(
+                title.as_bytes(),
+                TableOptions {
+                    maxbound: 1,
+                    ntableterm: 2,
+                    transient: false,
+                    lineseparator: true,
+                    sep: b' ',
+                    finalize: false,
+                },
+            );
+            let pad = |s: &str| format!("{s:<300}");
+            let _ = t.initialize_column(pad("CELLID").as_bytes(), 20, TABCENTER);
+            let _ = t.initialize_column(pad("SIG0").as_bytes(), 15, TABLEFT);
+            t
+        });
+        let (nrow, ncol) = match mshape.as_slice() {
+            [_, nrow, ncol] => (*nrow as usize, *ncol as usize),
+            [_, ncpl] => (1, *ncpl as usize),
+            _ => (1, 1),
+        };
+        for n in 0..nb {
+            let noder = noders[n];
+            if noder <= 0 {
+                continue;
+            }
+            nodelistsig0[n] = noder;
+            if let Some(t) = t.as_mut() {
+                let nodeu = if reduced {
+                    nodeuser[noder as usize - 1]
+                } else {
+                    noder
+                };
+                let cell = nodeu_to_string(distype, nrow, ncol, nodeu as usize);
+                let cell: String = cell.chars().take(20).collect();
+                let _ = t.add_string(format!("{cell:<20}").as_bytes());
+                let _ = t.add_real(sig0[n]);
+            }
+        }
+        if let Some(mut t) = t {
+            t.finalize_table();
+            write_records(&mut t, iout);
+        }
+        true
+    })
+}
+
+/// When MVR has no period block for the stress period, the movers of the
+/// last one are used again (mvr_rp); returns false, for the Fortran to
+/// read the movers, when it has one.
+unsafe fn mvr_reuse(h: &GwfModel) -> bool {
+    let input = h.input("MVR");
+    if input.is_empty() {
+        return false;
+    }
+    let mvr = format!("{}/MVR", h.path);
+    with_store(|store| unsafe {
+        if store.scalar::<i32>(&mvr, "INUNIT") == 0 {
+            return true;
+        }
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        if store.scalar::<i32>(input, "IPER") == kper {
+            return false;
+        }
+        let iout: i32 = store.scalar(&mvr, "IOUT");
+        write_line(iout, b"");
+        write_line(iout, b" REUSING MVRS FROM LAST STRESS PERIOD");
+        true
+    })
+}
+
+/// The user node number of layer `ilay`, row `irow`, and column `icol` of a
+/// grid of `nlay` layers of `nrow` rows and `ncol` columns, or -1 when there
+/// is no such cell (get_node).
+fn get_node(ilay: i32, irow: i32, icol: i32, nlay: i32, nrow: i32, ncol: i32) -> i32 {
+    let inside = |c: i32, n: i32| c > 0 && c <= n;
+    if inside(ilay, nlay) && inside(irow, nrow) && inside(icol, ncol) {
+        icol + ncol * (irow - 1) + (ilay - 1) * nrow * ncol
+    } else {
+        -1
+    }
 }
 
 /// The output control of a GWF model, as Rust reads its period blocks.
@@ -964,13 +1375,30 @@ unsafe fn oc_rp(h: &GwfModel) -> bool {
     })
 }
 
-/// Set the input context memory path of the model's STO package.
+/// Set the input context memory path of the model's package of type
+/// `ftype` (such as STO or HFB).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gwf_rs_sto_input(h: &mut GwfModel, path: *const c_char) {
-    h.sto_input = unsafe { CStr::from_ptr(path) }
-        .to_str()
-        .unwrap_or("")
-        .to_string();
+pub unsafe extern "C" fn gwf_rs_input(h: &mut GwfModel, ftype: *const c_char, path: *const c_char) {
+    let text = |p: *const c_char| {
+        unsafe { CStr::from_ptr(p) }
+            .to_str()
+            .unwrap_or("")
+            .to_string()
+    };
+    let (ftype, path) = (text(ftype), text(path));
+    h.inputs.retain(|(f, _)| *f != ftype);
+    h.inputs.push((ftype, path));
+}
+
+impl GwfModel {
+    /// The input context memory path of the package of type `ftype`, empty
+    /// when the model has none.
+    fn input(&self, ftype: &str) -> &str {
+        self.inputs
+            .iter()
+            .find(|(f, _)| f == ftype)
+            .map_or("", |(_, p)| p.as_str())
+    }
 }
 
 /// Read the storage type of the stress period, steady state or transient,
@@ -980,7 +1408,7 @@ pub unsafe extern "C" fn gwf_rs_sto_input(h: &mut GwfModel, path: *const c_char)
 /// the storage type is not known.
 unsafe fn sto_rp(h: &GwfModel) -> bool {
     let sto = format!("{}/STO", h.path);
-    let input = &h.sto_input;
+    let input = h.input("STO");
     with_store(|store| unsafe {
         if input.is_empty()
             || store.scalar::<i32>(&sto, "INTEGRATECHANGES") != 0
@@ -1013,6 +1441,129 @@ unsafe fn sto_rp(h: &GwfModel) -> bool {
         write_line(iout, b"");
         write_line(iout, format!(" STRESS PERIOD {kper} IS {css}").as_bytes());
         write_line(iout, b"");
+        true
+    })
+}
+
+/// The boundary package reads its period input as arrays (READASARRAYS).
+const BND_ARRAYS: i32 = 1;
+/// The boundary package reads user node numbers (READARRAYGRID).
+const BND_ARRAYGRID: i32 = 2;
+/// The boundary package is list based (BndExtType).
+const BND_EXT: i32 = 4;
+/// The boundary package has observations.
+const BND_OBS: i32 = 8;
+
+/// Set how each of the `n` boundary packages reads its period input.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn gwf_rs_bnd_flags(h: &mut GwfModel, n: i32, flags: *const i32) {
+    h.bnd_flags = unsafe { values(flags, n.max(0) as usize) }.to_vec();
+}
+
+/// Read the boundaries of the stress period of boundary package `i`
+/// (0-based), if its input has them: their number, node list, and names,
+/// and for CHD the cells' IBOUND (bnd_rp). Rust reads CHD, WEL, GHB, RIV,
+/// and DRN list input without viscosity; returns false, for the Fortran to
+/// read, for other packages or input, or when a cell is not in the active
+/// grid or is already a constant head, which the Fortran reports.
+unsafe fn bnd_rp(h: &GwfModel, i: usize) -> bool {
+    let (Some((pkg, input)), Some(ftype)) = (h.bnd_paths.get(i), h.bnd_ftypes.get(i)) else {
+        return false;
+    };
+    let flags = h.bnd_flags.get(i).copied().unwrap_or(0);
+    if !matches!(ftype.as_str(), "CHD" | "WEL" | "GHB" | "RIV" | "DRN")
+        || flags & BND_EXT == 0
+        || flags & BND_ARRAYS != 0
+    {
+        return false;
+    }
+    let dis = format!("{}/DIS", h.path);
+    with_store(|store| unsafe {
+        if store.scalar::<i32>(pkg, "IVSC") != 0 {
+            return false;
+        }
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        if store.scalar::<i32>(input, "IPER") != kper {
+            return true;
+        }
+        // the period's boundaries, checked before anything changes
+        let nb_input = store.data_of(input, "NBOUND") as *const i32;
+        let nb = if nb_input.is_null() {
+            store.scalar::<i32>(pkg, "NBOUND")
+        } else {
+            *nb_input
+        };
+        let nbu = nb.max(0) as usize;
+        let maxbound = store.len_of(pkg, "NODELIST");
+        if nbu > maxbound {
+            return false;
+        }
+        let nodes = store.scalar::<i32>(&dis, "NODES").max(0) as usize;
+        let nodesuser: i32 = store.scalar(&dis, "NODESUSER");
+        let nodereduced = if (nodes as i32) < nodesuser {
+            values(
+                store.data_of(&dis, "NODEREDUCED") as *const i32,
+                nodesuser as usize,
+            )
+        } else {
+            &[]
+        };
+        let mut nodelist = vec![0; nbu];
+        let mut status = vec![0; nbu];
+        let arraygrid = flags & BND_ARRAYGRID != 0;
+        if arraygrid {
+            let nodeulist = values(store.data_of(input, "NODEULIST") as *const i32, nbu);
+            nodeu_to_nlist(nodeulist, nodereduced, &mut nodelist, &mut status);
+        } else {
+            let ndim = store.scalar::<i32>(&dis, "NDIM").max(0) as usize;
+            let mshape = values(store.data_of(&dis, "MSHAPE") as *const i32, ndim);
+            let cellid = values(store.data_of(input, "CELLID") as *const i32, ndim * nbu);
+            let mut nodeu = vec![0; nbu];
+            cellid_to_nlist(
+                cellid,
+                mshape,
+                nodereduced,
+                &mut nodelist,
+                &mut nodeu,
+                &mut status,
+            );
+        }
+        if status.iter().any(|&st| st != CELL_OK) {
+            return false;
+        }
+        // a constant head cell is marked in IBOUND, and only one package
+        // may hold it
+        let ibound_new = if ftype == "CHD" {
+            let ibound = values(store.data_of(&h.path, "IBOUND") as *const i32, nodes);
+            let ibcnum: i32 = store.scalar(pkg, "IBCNUM");
+            let nb_old = store.scalar::<i32>(pkg, "NBOUND").max(0) as usize;
+            let old = values(store.data_of(pkg, "NODELIST") as *const i32, nb_old);
+            let mut ib = ibound.to_vec();
+            for &node in old {
+                ib[node as usize - 1] = ibcnum;
+            }
+            for &node in &nodelist {
+                let k = node as usize - 1;
+                if ib[k] < 0 {
+                    return false;
+                }
+                ib[k] = -ibcnum;
+            }
+            Some(ib)
+        } else {
+            None
+        };
+        // the new boundaries
+        *(store.data_of(pkg, "NBOUND") as *mut i32) = nb;
+        values_mut(store.data_of(pkg, "NODELIST") as *mut i32, maxbound)[..nbu]
+            .copy_from_slice(&nodelist);
+        if let Some(ib) = ibound_new {
+            values_mut(store.data_of(&h.path, "IBOUND") as *mut i32, nodes).copy_from_slice(&ib);
+        }
+        if !arraygrid && store.scalar::<i32>(pkg, "INAMEDBOUND") != 0 {
+            let names = store.strings(input, "BOUNDNAME");
+            store.set_strings(pkg, "BOUNDNAME", &names);
+        }
         true
     })
 }
@@ -1394,10 +1945,29 @@ pub unsafe extern "C" fn gwf_rs_rp_next(
     let stages = rp_stages(p, readnewdata != 0);
     let mut k = (*next).max(0) as usize;
     let found = next_stage(&stages, &mut k, |s| {
+        if s.code == CSUB_RP && unsafe { csub_rp(h) } {
+            return Some(Stage {
+                code: CSUB_RP_OBS,
+                ip: s.ip,
+            });
+        }
+        if s.code == MVR_RP && unsafe { mvr_reuse(h) } {
+            return None;
+        }
         let ran = match s.code {
             BND_RP_LOG => unsafe { log_bnd(h, (s.ip - 1).max(0) as usize) },
             STO_RP => unsafe { sto_rp(h) },
             OC_RP => unsafe { oc_rp(h) },
+            NPF_RP => unsafe { npf_rp(h) },
+            BUY_RP | VSC_RP => unsafe { first_step_only(h) },
+            HFB_RP => unsafe { hfb_rp(h) },
+            BND_RP => unsafe { bnd_rp(h, (s.ip - 1).max(0) as usize) },
+            // a package's observations find their boundaries in the Fortran
+            BND_RP_OBS => h
+                .bnd_flags
+                .get((s.ip - 1).max(0) as usize)
+                .is_some_and(|f| f & BND_OBS == 0),
+            STEADY_CHECK => unsafe { steady_period_check(h) },
             _ => false,
         };
         (!ran).then_some(s)

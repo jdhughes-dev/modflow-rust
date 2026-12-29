@@ -620,7 +620,7 @@ module GwfCsubModule
     !! Method to read and prepare the observations for the CSUB package.
     !!
     !<
-    procedure, private :: csub_rp_obs
+    procedure :: csub_rp_obs
     !> @brief Set the observations for this time step
     !!
     !! Method to set the CSUB package observations for this time step.

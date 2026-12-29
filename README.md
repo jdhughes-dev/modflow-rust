@@ -502,6 +502,26 @@ writing, and hands the stage back to the Fortran, which reports the error,
 when a record type or setting is not known or a variable is saved with no
 file.
 
+The other read-and-prepare stages follow the same rule: Rust reads the
+period input from the memory store, checks it on copies, and changes
+nothing (handing the stage to the Fortran, which reports the error) when
+an input error would be found.
+- HFB: the barriers of the period (or the reuse line), their cells and the
+  inactive-cell warnings (through `store_warning`, which the Fortran
+  registers), the printed table, and the saturated conductances restored
+  for the last period's barriers and combined with the new ones.
+- CHD, WEL, GHB, RIV, and DRN with list input and no viscosity: the
+  number of boundaries, their node list and names, and for CHD the IBOUND
+  of its cells. Array input, RCH and EVT (whose top-cell option the Fortran
+  holds), viscosity, and the advanced packages stay in the Fortran.
+- CSUB: the cells with a starting effective stress and their printed
+  table; the Fortran then finds the period's observations (CSUB_RP_OBS).
+- NPF without TVK, BUY and VSC after the first time step, MVR without a
+  period block (the reuse line), the steady-state check with its ATS
+  warning, and the observations of a package that has none are run or
+  skipped by Rust. TVK, the BUY and VSC concentration check, the MVR
+  movers, and observations are still read by the Fortran.
+
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
 the stages Rust runs. It is created once, at the end of `gwf_ar`
 (`gwf_rs_init`), with the memory path, input context memory path, budget

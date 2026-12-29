@@ -36,6 +36,10 @@ module SimModule
       type(SimControlType), intent(inout) :: c
       integer(c_int) :: goon
     end function sim_rs_converge_check
+    subroutine sim_rs_set_warning(f) bind(C, name='sim_rs_set_warning')
+      use, intrinsic :: iso_c_binding, only: c_funptr
+      type(c_funptr), value :: f
+    end subroutine sim_rs_set_warning
   end interface
 
   private
@@ -47,6 +51,7 @@ module SimModule
   public :: initial_message
   public :: final_message
   public :: store_warning
+  public :: give_rust_warnings
   public :: deprecation_warning
   public :: store_note
   public :: count_warnings
@@ -568,5 +573,26 @@ contains
     end do
 
   end subroutine sim_closefiles
+
+  !> @brief Let Rust store warnings, through store_warning_line
+  !<
+  subroutine give_rust_warnings()
+    use, intrinsic :: iso_c_binding, only: c_funloc
+    call sim_rs_set_warning(c_funloc(store_warning_line))
+  end subroutine give_rust_warnings
+
+  !> @brief Store a warning of nchar characters Rust gives
+  !<
+  subroutine store_warning_line(line, nchar) bind(C)
+    use, intrinsic :: iso_c_binding, only: c_char, c_int
+    integer(c_int), value :: nchar !< number of characters
+    character(kind=c_char), dimension(nchar), intent(in) :: line !< warning
+    character(len=nchar) :: msg
+    integer(I4B) :: i
+    do i = 1, nchar
+      msg(i:i) = line(i)
+    end do
+    call store_warning(msg)
+  end subroutine store_warning_line
 
 end module SimModule
