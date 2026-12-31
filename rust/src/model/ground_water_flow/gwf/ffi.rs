@@ -1478,7 +1478,8 @@ pub unsafe extern "C" fn gwf_rs_bnd_flags(
 /// (0-based), if its input has them: their number, node list, and names,
 /// for CHD the cells' IBOUND, and for RCH and EVT the cells on top of
 /// each boundary (bnd_rp, rch_rp, evt_rp). Rust reads CHD, WEL, GHB, RIV,
-/// and DRN list input without viscosity, and RCH and EVT list or array
+/// and DRN list input (with viscosity, the conductances read are kept in
+/// CONDINPUT), and RCH and EVT list or array
 /// input; returns false, for the Fortran to read, for other packages or
 /// input, or when the input has an error the Fortran reports: a cell not
 /// in the active grid or already a constant head, a layer number not in
@@ -1498,7 +1499,13 @@ unsafe fn bnd_rp(h: &GwfModel, i: usize) -> bool {
     }
     let dis = format!("{}/DIS", h.path);
     with_store(|store| unsafe {
-        if !et && store.scalar::<i32>(pkg, "IVSC") != 0 {
+        // with viscosity, GHB, RIV, and DRN keep the conductances read
+        let ivsc = if et {
+            0
+        } else {
+            store.scalar::<i32>(pkg, "IVSC")
+        };
+        if ivsc != 0 && ivsc != 1 {
             return false;
         }
         let kper: i32 = store.scalar("TDIS", "KPER");
@@ -1517,7 +1524,7 @@ unsafe fn bnd_rp(h: &GwfModel, i: usize) -> bool {
         };
         let nbu = nb.max(0) as usize;
         let maxbound = store.len_of(pkg, "NODELIST");
-        if nbu > maxbound {
+        if nbu > maxbound || (ivsc == 1 && store.len_of(pkg, "CONDINPUT") < nbu) {
             return false;
         }
         let nodes = store.scalar::<i32>(&dis, "NODES").max(0) as usize;
@@ -1600,6 +1607,11 @@ unsafe fn bnd_rp(h: &GwfModel, i: usize) -> bool {
             store.set_strings(pkg, "BOUNDNAME", &names);
         }
         set_tops(top, &nodelist);
+        if ivsc == 1 {
+            // the conductances before the viscosity ratio (store_user_cond)
+            let cond = values(store.data_of(pkg, "COND") as *const f64, nbu).to_vec();
+            values_mut(store.data_of(pkg, "CONDINPUT") as *mut f64, nbu).copy_from_slice(&cond);
+        }
         true
     })
 }

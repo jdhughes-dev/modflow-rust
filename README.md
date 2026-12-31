@@ -510,10 +510,11 @@ an input error would be found.
   inactive-cell warnings (through `store_warning`, which the Fortran
   registers), the printed table, and the saturated conductances restored
   for the last period's barriers and combined with the new ones.
-- CHD, WEL, GHB, RIV, and DRN with list input and no viscosity: the
-  number of boundaries, their node list and names, and for CHD the IBOUND
-  of its cells. Viscosity, array input of other packages, and the advanced
-  packages stay in the Fortran.
+- CHD, WEL, GHB, RIV, and DRN with list input: the number of boundaries,
+  their node list and names, for CHD the IBOUND of its cells, and with
+  viscosity the conductances read, kept in CONDINPUT for the viscosity
+  ratio. Array input of other packages and the advanced packages stay in
+  the Fortran.
 - RCH and EVT with list input, or with array input on a DIS or DISV grid
   (the layer of each column, when the period gives it): the node list, the
   EVT depth proportions checked, and the cells on top of each boundary,
