@@ -75,6 +75,7 @@ module EvtModule
     procedure :: bnd_fc => evt_fc
     procedure :: bnd_fc_args => evt_fc_args
     procedure :: bnd_cf_args => evt_cf_args
+    procedure :: top_loc => evt_top_loc
     procedure, private :: evt_rs_args
     procedure :: bnd_da => evt_da
     procedure :: define_listlabel => evt_define_listlabel
@@ -548,6 +549,19 @@ contains
     this%eargs_rs = this%evt_rs_args()
     a%evt = c_loc(this%eargs_rs)
   end function evt_cf_args
+
+  !> @brief Address of the cells on top of each boundary for Rust
+  !!
+  !! Null with FIXED_CELL, when the boundaries stay in their cells.
+  !<
+  function evt_top_loc(this) result(p)
+    class(EvtType), target :: this
+    type(c_ptr) :: p
+    !
+    p = c_null_ptr
+    if (this%fixed_cell) return
+    if (associated(this%nodesontop)) p = c_loc(this%nodesontop)
+  end function evt_top_loc
 
   !> @brief Deallocate
   !<

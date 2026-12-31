@@ -103,6 +103,34 @@ pub fn nodeu_to_nlist(
     }
 }
 
+/// The node list of a boundary package read as arrays, one boundary for
+/// each cell of a layer: `ilay` gives the layer of each of the `ncpl` cells
+/// of a layer in a grid of `nlay` layers (nlarray_to_nodelist of DIS and
+/// DISV). A cell not in the active grid keeps its reduced node number, 0 or
+/// less. Returns None, for the Fortran to report, when a layer number is not
+/// in the grid or `maxbound` is smaller than `ncpl`.
+pub fn layer_array_to_nlist(
+    ilay: &[i32],
+    nlay: i32,
+    nodereduced: &[i32],
+    maxbound: usize,
+) -> Option<Vec<i32>> {
+    let ncpl = ilay.len();
+    if ncpl > maxbound {
+        return None;
+    }
+    let mut nodelist = vec![0; maxbound];
+    for j in 0..ncpl {
+        let il = ilay[j];
+        if il < 1 || il > nlay {
+            return None;
+        }
+        let nodeu = (il - 1) * ncpl as i32 + j as i32 + 1;
+        nodelist[j] = reduced_node(nodeu, nodereduced);
+    }
+    Some(nodelist)
+}
+
 /// The input of a list-based boundary package for a stress period, as the
 /// listing file shows it.
 pub struct InputList<'a> {
@@ -225,6 +253,18 @@ pub fn input_table(l: &InputList) -> Table {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn layer_array_gives_a_boundary_in_each_column() {
+        // two layers of three cells; the second cell of layer 2 is excluded
+        let nodereduced = [1, 2, 3, 4, 0, 5];
+        let nodelist = layer_array_to_nlist(&[1, 2, 2], 2, &nodereduced, 4).unwrap();
+        assert_eq!(nodelist, [1, 0, 5, 0]);
+        let nodelist = layer_array_to_nlist(&[2, 1, 1], 2, &[], 3).unwrap();
+        assert_eq!(nodelist, [4, 2, 3]);
+        assert!(layer_array_to_nlist(&[1, 3, 1], 2, &[], 3).is_none());
+        assert!(layer_array_to_nlist(&[1, 1, 1], 2, &[], 2).is_none());
+    }
 
     #[test]
     fn cell_ids_of_a_structured_grid() {

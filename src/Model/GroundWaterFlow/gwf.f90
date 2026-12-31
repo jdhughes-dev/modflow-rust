@@ -180,12 +180,13 @@ module GwfModule
       type(c_ptr), dimension(*), intent(in) :: psms
       integer(c_int), dimension(*), intent(in) :: idataun
     end subroutine gwf_rs_oc_set
-    subroutine gwf_rs_bnd_flags_set(h, n, flags) &
+    subroutine gwf_rs_bnd_flags_set(h, n, flags, tops) &
       bind(C, name='gwf_rs_bnd_flags')
       import :: c_ptr, c_int
       type(c_ptr), value :: h
       integer(c_int), value :: n
       integer(c_int), dimension(*), intent(in) :: flags
+      type(c_ptr), dimension(*), intent(in) :: tops
     end subroutine gwf_rs_bnd_flags_set
     subroutine gwf_rs_input(h, ftype, path) bind(C, name='gwf_rs_input')
       import :: c_ptr, c_char
@@ -1242,13 +1243,17 @@ contains
     ! -- local
     class(BndType), pointer :: packobj
     integer(c_int), dimension(:), allocatable :: flags
+    type(c_ptr), dimension(:), allocatable :: tops
     integer(I4B) :: i, nbnd
     !
     nbnd = this%bndlist%Count()
     allocate (flags(max(nbnd, 1)))
+    allocate (tops(max(nbnd, 1)))
     flags = 0
+    tops = c_null_ptr
     do i = 1, nbnd
       packobj => GetBndFromList(this%bndlist, i)
+      tops(i) = packobj%top_loc()
       if (associated(packobj%obs)) then
         if (packobj%obs%npakobs > 0) flags(i) = flags(i) + BND_OBS
       end if
@@ -1259,7 +1264,7 @@ contains
         if (packobj%readarraygrid) flags(i) = flags(i) + BND_ARRAYGRID
       end select
     end do
-    call gwf_rs_bnd_flags_set(this%rs, nbnd, flags)
+    call gwf_rs_bnd_flags_set(this%rs, nbnd, flags, tops)
   end subroutine gwf_rs_bnd_flags
 
   !> @brief Give Rust the output control of the model: the name, print/save

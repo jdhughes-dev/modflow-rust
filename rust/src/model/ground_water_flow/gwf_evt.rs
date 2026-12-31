@@ -108,9 +108,44 @@ pub fn cf(
     }
 }
 
+/// Whether the depth proportions `pxdp` (`nseg - 1` for each of `nbound`
+/// boundaries) of a rate-depth curve of `nseg` segments lie between 0 and 1
+/// and increase (check_pxdp); the Fortran reports any that do not.
+pub fn pxdp_valid(pxdp: &[f64], nseg: usize, nbound: usize) -> bool {
+    let nm1 = nseg.saturating_sub(1);
+    for n in 0..nbound {
+        let mut pxdp1 = DZERO;
+        for i in 0..nseg {
+            let pxdp2 = if i + 1 < nseg {
+                let v = pxdp[n * nm1 + i];
+                if v <= DZERO || v >= DONE {
+                    return false;
+                }
+                v
+            } else {
+                DONE
+            };
+            if pxdp2 - pxdp1 < DZERO {
+                return false;
+            }
+            pxdp1 = pxdp2;
+        }
+    }
+    true
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pxdp_must_rise_from_zero_to_one() {
+        assert!(pxdp_valid(&[0.2, 0.6, 0.1, 0.9], 3, 2));
+        assert!(!pxdp_valid(&[0.6, 0.2], 3, 1));
+        assert!(!pxdp_valid(&[0.0, 0.5], 3, 1));
+        assert!(!pxdp_valid(&[0.5, 1.0], 3, 1));
+        assert!(pxdp_valid(&[], 1, 4));
+    }
 
     fn boundaries<'a>(xnew: &'a [f64]) -> Boundaries<'a> {
         Boundaries {

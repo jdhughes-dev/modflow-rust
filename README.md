@@ -512,8 +512,13 @@ an input error would be found.
   for the last period's barriers and combined with the new ones.
 - CHD, WEL, GHB, RIV, and DRN with list input and no viscosity: the
   number of boundaries, their node list and names, and for CHD the IBOUND
-  of its cells. Array input, RCH and EVT (whose top-cell option the Fortran
-  holds), viscosity, and the advanced packages stay in the Fortran.
+  of its cells. Viscosity, array input of other packages, and the advanced
+  packages stay in the Fortran.
+- RCH and EVT with list input, or with array input on a DIS or DISV grid
+  (the layer of each column, when the period gives it): the node list, the
+  EVT depth proportions checked, and the cells on top of each boundary,
+  which the Fortran allocates and gives Rust (`top_loc`, null with
+  FIXED_CELL).
 - CSUB: the cells with a starting effective stress and their printed
   table; the Fortran then finds the period's observations (CSUB_RP_OBS).
 - NPF without TVK, BUY and VSC after the first time step, MVR without a

@@ -50,6 +50,7 @@ module RchModule
     procedure :: bnd_fc => rch_fc
     procedure :: bnd_fc_args => rch_fc_args
     procedure :: bnd_cf_args => rch_cf_args
+    procedure :: top_loc => rch_top_loc
     procedure :: bnd_da => rch_da
     procedure :: set_nodesontop
     procedure :: define_listlabel => rch_define_listlabel
@@ -315,6 +316,19 @@ contains
     if (a%kind /= BND_CF_RCH) return
     if (.not. this%fixed_cell) a%nodesontop = c_loc(this%nodesontop)
   end function rch_cf_args
+
+  !> @brief Address of the cells on top of each boundary for Rust
+  !!
+  !! Null with FIXED_CELL, when the boundaries stay in their cells.
+  !<
+  function rch_top_loc(this) result(p)
+    class(RchType), target :: this
+    type(c_ptr) :: p
+    !
+    p = c_null_ptr
+    if (this%fixed_cell) return
+    if (associated(this%nodesontop)) p = c_loc(this%nodesontop)
+  end function rch_top_loc
 
   !> @brief Deallocate memory
   !<

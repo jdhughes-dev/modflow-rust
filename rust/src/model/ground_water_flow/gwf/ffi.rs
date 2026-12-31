@@ -37,6 +37,7 @@ use crate::model::ground_water_flow::gwf_csub::ffi::{
 use crate::model::ground_water_flow::gwf_drn::Drains;
 use crate::model::ground_water_flow::gwf_drn::ffi::{drn_qformvr, gwf_drn_cf, gwf_drn_fn};
 use crate::model::ground_water_flow::gwf_evt::ffi::{EvtArgs, gwf_evt_cf};
+use crate::model::ground_water_flow::gwf_evt::pxdp_valid;
 use crate::model::ground_water_flow::gwf_ghb::ffi::gwf_ghb_cf;
 use crate::model::ground_water_flow::gwf_hfb::ffi::{
     HfbStageArgs, run_cq_stage as run_hfb_cq, run_fc_stage as run_hfb_fc,
@@ -85,7 +86,7 @@ use crate::model::model_utilities::boundary_package::{
     accumulate_discharge, accumulate_positive_rhs, assemble_diagonal, cq_simrate, cq_simtomvr,
 };
 use crate::model::model_utilities::boundary_package_ext::{
-    CELL_OK, InputList, cellid_to_nlist, input_table, nodeu_to_nlist,
+    CELL_OK, InputList, cellid_to_nlist, input_table, layer_array_to_nlist, nodeu_to_nlist,
 };
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
 use crate::model::model_utilities::discretization_base::nodeu_to_string;
@@ -504,6 +505,9 @@ pub struct GwfModel {
     /// how each boundary package reads its period input: BND_ARRAYS,
     /// BND_ARRAYGRID, and BND_EXT bits (`gwf_rs_bnd_flags`)
     bnd_flags: Vec<i32>,
+    /// for RCH and EVT without FIXED_CELL, the cells on top of each
+    /// boundary (nodesontop, maxbound values); null for other packages
+    bnd_tops: Vec<*mut i32>,
     /// the errors of the last boundary package check Rust ran
     messages: Vec<String>,
     /// the input context memory path of each package Rust reads period
@@ -820,6 +824,7 @@ pub unsafe extern "C" fn gwf_rs_create(
         messages: Vec::new(),
         inputs: Vec::new(),
         bnd_flags: Vec::new(),
+        bnd_tops: Vec::new(),
         oc: None,
         buy_bnd: Vec::new(),
         npf_cf: None,
@@ -1454,37 +1459,54 @@ const BND_EXT: i32 = 4;
 /// The boundary package has observations.
 const BND_OBS: i32 = 8;
 
-/// Set how each of the `n` boundary packages reads its period input.
+/// Set how each of the `n` boundary packages reads its period input, and
+/// where RCH and EVT keep the cells on top of their boundaries (null for
+/// other packages and with FIXED_CELL).
 #[unsafe(no_mangle)]
-pub unsafe extern "C" fn gwf_rs_bnd_flags(h: &mut GwfModel, n: i32, flags: *const i32) {
-    h.bnd_flags = unsafe { values(flags, n.max(0) as usize) }.to_vec();
+pub unsafe extern "C" fn gwf_rs_bnd_flags(
+    h: &mut GwfModel,
+    n: i32,
+    flags: *const i32,
+    tops: *const *mut i32,
+) {
+    let n = n.max(0) as usize;
+    h.bnd_flags = unsafe { values(flags, n) }.to_vec();
+    h.bnd_tops = unsafe { std::slice::from_raw_parts(tops, n) }.to_vec();
 }
 
 /// Read the boundaries of the stress period of boundary package `i`
 /// (0-based), if its input has them: their number, node list, and names,
-/// and for CHD the cells' IBOUND (bnd_rp). Rust reads CHD, WEL, GHB, RIV,
-/// and DRN list input without viscosity; returns false, for the Fortran to
-/// read, for other packages or input, or when a cell is not in the active
-/// grid or is already a constant head, which the Fortran reports.
+/// for CHD the cells' IBOUND, and for RCH and EVT the cells on top of
+/// each boundary (bnd_rp, rch_rp, evt_rp). Rust reads CHD, WEL, GHB, RIV,
+/// and DRN list input without viscosity, and RCH and EVT list or array
+/// input; returns false, for the Fortran to read, for other packages or
+/// input, or when the input has an error the Fortran reports: a cell not
+/// in the active grid or already a constant head, a layer number not in
+/// the grid, or EVT depth proportions that do not increase from 0 to 1.
 unsafe fn bnd_rp(h: &GwfModel, i: usize) -> bool {
     let (Some((pkg, input)), Some(ftype)) = (h.bnd_paths.get(i), h.bnd_ftypes.get(i)) else {
         return false;
     };
     let flags = h.bnd_flags.get(i).copied().unwrap_or(0);
-    if !matches!(ftype.as_str(), "CHD" | "WEL" | "GHB" | "RIV" | "DRN")
+    let top = h.bnd_tops.get(i).copied().unwrap_or(std::ptr::null_mut());
+    let et = matches!(ftype.as_str(), "RCH" | "EVT");
+    if !(et || matches!(ftype.as_str(), "CHD" | "WEL" | "GHB" | "RIV" | "DRN"))
         || flags & BND_EXT == 0
-        || flags & BND_ARRAYS != 0
+        || (flags & BND_ARRAYS != 0 && !(et && matches!(h.distype, DIS | DISV)))
     {
         return false;
     }
     let dis = format!("{}/DIS", h.path);
     with_store(|store| unsafe {
-        if store.scalar::<i32>(pkg, "IVSC") != 0 {
+        if !et && store.scalar::<i32>(pkg, "IVSC") != 0 {
             return false;
         }
         let kper: i32 = store.scalar("TDIS", "KPER");
         if store.scalar::<i32>(input, "IPER") != kper {
             return true;
+        }
+        if flags & BND_ARRAYS != 0 {
+            return layer_array_rp(store, &dis, pkg, input, ftype, top);
         }
         // the period's boundaries, checked before anything changes
         let nb_input = store.data_of(input, "NBOUND") as *const i32;
@@ -1531,6 +1553,19 @@ unsafe fn bnd_rp(h: &GwfModel, i: usize) -> bool {
         if status.iter().any(|&st| st != CELL_OK) {
             return false;
         }
+        if ftype == "EVT" {
+            let nseg = store.scalar::<i32>(pkg, "NSEG").max(1) as usize;
+            if nseg > 1 {
+                let npx = store.len_of(pkg, "PXDP");
+                if npx < (nseg - 1) * nbu {
+                    return false;
+                }
+                let pxdp = values(store.data_of(pkg, "PXDP") as *const f64, npx);
+                if !pxdp_valid(pxdp, nseg, nbu) {
+                    return false;
+                }
+            }
+        }
         // a constant head cell is marked in IBOUND, and only one package
         // may hold it
         let ibound_new = if ftype == "CHD" {
@@ -1564,8 +1599,74 @@ unsafe fn bnd_rp(h: &GwfModel, i: usize) -> bool {
             let names = store.strings(input, "BOUNDNAME");
             store.set_strings(pkg, "BOUNDNAME", &names);
         }
+        set_tops(top, &nodelist);
         true
     })
+}
+
+/// Copy the node list of RCH or EVT into the cells on top of each boundary
+/// (set_nodesontop), unless the package has FIXED_CELL (`top` is null).
+unsafe fn set_tops(top: *mut i32, nodelist: &[i32]) {
+    if !top.is_null() {
+        unsafe { values_mut(top, nodelist.len()) }.copy_from_slice(nodelist);
+    }
+}
+
+/// Read the layer of each boundary of an RCH or EVT package read as arrays,
+/// when the period block gives it (layarr_to_nlist): one boundary for each
+/// cell of a layer of a DIS or DISV grid. Returns false, for the Fortran to
+/// report, when a layer number is not in the grid or MAXBOUND is too small.
+unsafe fn layer_array_rp(
+    store: &mut MemoryStore,
+    dis: &str,
+    pkg: &str,
+    input: &str,
+    ftype: &str,
+    top: *mut i32,
+) -> bool {
+    // read state of the layer array (RS_VALUES or RS_NETCDF when read)
+    let state: i32 = unsafe { store.scalar(input, &format!("INI{ftype}")) };
+    if state == 1 || state == 3 {
+        let ndim = unsafe { store.scalar::<i32>(dis, "NDIM") }.max(0) as usize;
+        let mshape = unsafe { values(store.data_of(dis, "MSHAPE") as *const i32, ndim) };
+        if mshape.len() < 2 {
+            return false;
+        }
+        let nlay = mshape[0];
+        let ncpl: i32 = mshape[1..].iter().product();
+        let name = format!("I{ftype}");
+        if store.len_of(input, &name) < ncpl.max(0) as usize {
+            return false;
+        }
+        let ilay = unsafe { values(store.data_of(input, &name) as *const i32, ncpl as usize) };
+        let nodes = unsafe { store.scalar::<i32>(dis, "NODES") };
+        let nodesuser: i32 = unsafe { store.scalar(dis, "NODESUSER") };
+        let nodereduced = if nodes < nodesuser {
+            unsafe {
+                values(
+                    store.data_of(dis, "NODEREDUCED") as *const i32,
+                    nodesuser as usize,
+                )
+            }
+        } else {
+            &[]
+        };
+        let maxbound = store.len_of(pkg, "NODELIST");
+        let Some(nodelist) = layer_array_to_nlist(ilay, nlay, nodereduced, maxbound) else {
+            return false;
+        };
+        unsafe {
+            *(store.data_of(pkg, "NBOUND") as *mut i32) = ncpl;
+            values_mut(store.data_of(pkg, "NODELIST") as *mut i32, maxbound)
+                .copy_from_slice(&nodelist);
+        }
+    }
+    // the cells on top are copied every period the package reads
+    let nb = unsafe { store.scalar::<i32>(pkg, "NBOUND") }.max(0) as usize;
+    let maxbound = store.len_of(pkg, "NODELIST");
+    let nodelist = unsafe { values(store.data_of(pkg, "NODELIST") as *const i32, maxbound) };
+    unsafe { set_tops(top, &nodelist[..nb.min(maxbound)]) };
+    true
 }
 
 /// Write the period's input of boundary package `i` (0-based) to its

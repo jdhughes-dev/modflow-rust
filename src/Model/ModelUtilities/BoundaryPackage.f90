@@ -236,6 +236,7 @@ module BndModule
     procedure :: bnd_fc_rs
     procedure :: bnd_fc_args
     procedure :: bnd_cf_args
+    procedure :: top_loc
     procedure :: bnd_flow_args
     procedure :: cf_args_rs
     procedure :: fc_args_rs
@@ -651,6 +652,18 @@ contains
     !
     a = this%cf_args_rs(BND_CF_FORTRAN)
   end function bnd_cf_args
+
+  !> @brief Address of the cells on top of each boundary for Rust
+  !!
+  !! Null unless a package moves its boundaries to the top active cell;
+  !! RCH and EVT override this.
+  !<
+  function top_loc(this) result(p)
+    class(BndType), target :: this !< BndType object
+    type(c_ptr) :: p
+    !
+    p = c_null_ptr
+  end function top_loc
 
   !> @brief Arguments of the transport flow and budget stages for Rust
   !!
