@@ -148,6 +148,7 @@ module GwfStoModule
     procedure, private :: source_data
     procedure, private :: log_options
     procedure, private :: save_old_ss_sy
+    procedure, private :: allocate_old_ss_sy
     procedure, private :: rs_args
     procedure :: sto_object_args
     procedure, private :: stored_volume_default_sto
@@ -247,6 +248,12 @@ contains
     ! -- TVS
     if (this%intvs /= 0) then
       call this%tvs%ar(this%dis)
+    end if
+    !
+    ! -- allocate the saved storage properties now, rather than when first
+    !    saved, so Rust can save them
+    if (this%integratechanges /= 0) then
+      call this%allocate_old_ss_sy()
     end if
 
   end subroutine sto_ar
@@ -1107,20 +1114,13 @@ contains
   !!
   !<
   subroutine save_old_ss_sy(this)
-    ! -- modules
-    use MemoryManagerModule, only: mem_allocate
     ! -- dummy variables
     class(GwfStoType) :: this !< GwfStoType object
     ! -- local variables
     integer(I4B) :: n
     !
     ! -- Allocate TVS arrays if needed
-    if (.not. associated(this%oldss)) then
-      call mem_allocate(this%oldss, this%dis%nodes, 'OLDSS', this%memoryPath)
-    end if
-    if (this%iusesy == 1 .and. .not. associated(this%oldsy)) then
-      call mem_allocate(this%oldsy, this%dis%nodes, 'OLDSY', this%memoryPath)
-    end if
+    call this%allocate_old_ss_sy()
     !
     ! -- Save current specific storage
     do n = 1, this%dis%nodes
@@ -1134,6 +1134,25 @@ contains
       end do
     end if
   end subroutine save_old_ss_sy
+
+  !> @brief Allocate the saved specific storage and specific yield
+  !!
+  !! Allocate the arrays of the last time step's specific storage and, if
+  !! used, specific yield, unless allocated.
+  !<
+  subroutine allocate_old_ss_sy(this)
+    ! -- modules
+    use MemoryManagerModule, only: mem_allocate
+    ! -- dummy variables
+    class(GwfStoType) :: this !< GwfStoType object
+    !
+    if (.not. associated(this%oldss)) then
+      call mem_allocate(this%oldss, this%dis%nodes, 'OLDSS', this%memoryPath)
+    end if
+    if (this%iusesy == 1 .and. .not. associated(this%oldsy)) then
+      call mem_allocate(this%oldsy, this%dis%nodes, 'OLDSY', this%memoryPath)
+    end if
+  end subroutine allocate_old_ss_sy
 
   subroutine add_sto_formulation(this, sto_form, form_id)
     class(GwfStoType), intent(inout) :: this !< this NPF instance

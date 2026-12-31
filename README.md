@@ -490,11 +490,12 @@ the period input of a list-based boundary package (CHD, WEL, DRN, GHB,
 RIV, RCH, and EVT, with PRINT_INPUT), Rust writes the table of boundaries
 to the listing file from the memory store, its headers from the package's
 list label and auxiliary names and its values the ones each package
-reports (with the auxiliary multiplier). For STO, Rust reads the period's
-storage type and sets `ISS`, writing the period lines; it hands the stage
-back to the Fortran when STO has a TVS package or integrates storage
-changes, or when the storage type is not known (the Fortran then reports
-the error). For OC, Rust reads the period block's actions, record types,
+reports (with the auxiliary multiplier). For STO, Rust saves the last
+time step's storage properties when TVS changes them (the Fortran
+allocates the saved arrays in `sto_ar`), reads the period's storage type
+and sets `ISS`, writing the period lines, and reads the period input of
+its TVS package (see below); it hands the stage back to the Fortran when
+the storage type is not known (the Fortran then reports the error). For OC, Rust reads the period block's actions, record types,
 and settings, sets the print/save manager of each variable (the Fortran
 gives Rust their handles and save units once, in `gwf_rs_init`), and
 writes the settings to the listing file; it checks every row before
@@ -522,11 +523,20 @@ an input error would be found.
   FIXED_CELL).
 - CSUB: the cells with a starting effective stress and their printed
   table; the Fortran then finds the period's observations (CSUB_RP_OBS).
-- NPF without TVK, BUY and VSC after the first time step, MVR without a
-  period block (the reuse line), the steady-state check with its ATS
-  warning, and the observations of a package that has none are run or
-  skipped by Rust. TVK, the BUY and VSC concentration check, the MVR
-  movers, and observations are still read by the Fortran.
+- TVK and TVS (NPF and STO): the cells of the period's rows, added to
+  the cells set so far, which the model handle keeps; then the new K,
+  K22, and K33 (or SS and SY) of every cell set so far, the cells flagged
+  for NPF to recompute their conductances, and the PRINT_INPUT lines.
+  Rust stores the input errors itself, through `store_error_line`, and
+  terminates as the Fortran does (`store_error_filename_line`), so the
+  cells set so far stay in Rust for the whole run. A package that reads
+  time series stays in the Fortran for the whole run, since it sets its
+  values at each time step (tvbase ad).
+- BUY and VSC after the first time step, MVR without a period block (the
+  reuse line), the steady-state check with its ATS warning, and the
+  observations of a package that has none are run or skipped by Rust.
+  The BUY and VSC concentration check, the MVR movers, and observations
+  are still read by the Fortran.
 
 Model handle: a `GwfModel` in Rust (`gwf/ffi.rs`) holds the arguments of
 the stages Rust runs. It is created once, at the end of `gwf_ar`

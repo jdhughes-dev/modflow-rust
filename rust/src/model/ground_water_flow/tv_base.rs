@@ -27,3 +27,34 @@ pub fn set_value(src: &[f64], dst: &mut [f64], nodeu: i32, node: i32) -> Result<
     dst[n] = src[nodeu as usize - 1];
     Ok(n)
 }
+
+/// Add the user node (1-based) of each row of a period to `tracked`, the
+/// nodes ever set in the order first set, without duplicates (rp); returns
+/// the rows (1-based) whose cell is not one of the grid's `nodeu_count`.
+pub fn track_rows(nodeu: &[i32], nodeu_count: i32, tracked: &mut Vec<i32>) -> Vec<usize> {
+    let mut seen: std::collections::HashSet<i32> = tracked.iter().copied().collect();
+    let mut bad = Vec::new();
+    for (n, &nu) in nodeu.iter().enumerate() {
+        if nu < 1 || nu > nodeu_count {
+            bad.push(n + 1);
+            continue;
+        }
+        if seen.insert(nu) {
+            tracked.push(nu);
+        }
+    }
+    bad
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rows_are_tracked_once_in_first_set_order() {
+        let mut tracked = vec![4];
+        let bad = track_rows(&[2, 4, 9, 2, -1, 1], 8, &mut tracked);
+        assert_eq!(tracked, [4, 2, 1]);
+        assert_eq!(bad, [3, 5]);
+    }
+}

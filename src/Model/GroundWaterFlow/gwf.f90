@@ -1217,6 +1217,16 @@ contains
     if (this%insto > 0) then
       call gwf_rs_input(this%rs, 'STO'//c_null_char, &
                         trim(this%sto%input_mempath)//c_null_char)
+      if (this%sto%intvs /= 0) then
+        call gwf_rs_input(this%rs, 'TVS'//c_null_char, &
+                          trim(this%sto%tvs%input_mempath)//c_null_char)
+      end if
+    end if
+    if (this%innpf > 0) then
+      if (this%npf%intvk /= 0) then
+        call gwf_rs_input(this%rs, 'TVK'//c_null_char, &
+                          trim(this%npf%tvk%input_mempath)//c_null_char)
+      end if
     end if
     if (this%inhfb > 0) then
       call gwf_rs_input(this%rs, 'HFB'//c_null_char, &

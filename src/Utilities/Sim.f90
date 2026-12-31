@@ -40,6 +40,11 @@ module SimModule
       use, intrinsic :: iso_c_binding, only: c_funptr
       type(c_funptr), value :: f
     end subroutine sim_rs_set_warning
+    subroutine sim_rs_set_errors(fstore, ffile, fcount) &
+      bind(C, name='sim_rs_set_errors')
+      use, intrinsic :: iso_c_binding, only: c_funptr
+      type(c_funptr), value :: fstore, ffile, fcount
+    end subroutine sim_rs_set_errors
   end interface
 
   private
@@ -574,11 +579,16 @@ contains
 
   end subroutine sim_closefiles
 
-  !> @brief Let Rust store warnings, through store_warning_line
+  !> @brief Let Rust store warnings, through store_warning_line, and
+  !! errors, through store_error_line, store_error_filename_line, and
+  !! count_errors_c
   !<
   subroutine give_rust_warnings()
     use, intrinsic :: iso_c_binding, only: c_funloc
     call sim_rs_set_warning(c_funloc(store_warning_line))
+    call sim_rs_set_errors(c_funloc(store_error_line), &
+                           c_funloc(store_error_filename_line), &
+                           c_funloc(count_errors_c))
   end subroutine give_rust_warnings
 
   !> @brief Store a warning of nchar characters Rust gives
@@ -594,5 +604,42 @@ contains
     end do
     call store_warning(msg)
   end subroutine store_warning_line
+
+  !> @brief Store an error of nchar characters Rust gives
+  !<
+  subroutine store_error_line(line, nchar) bind(C)
+    use, intrinsic :: iso_c_binding, only: c_char, c_int
+    integer(c_int), value :: nchar !< number of characters
+    character(kind=c_char), dimension(nchar), intent(in) :: line !< error
+    character(len=nchar) :: msg
+    integer(I4B) :: i
+    do i = 1, nchar
+      msg(i:i) = line(i)
+    end do
+    call store_error(msg)
+  end subroutine store_error_line
+
+  !> @brief Store the name of the file of nchar characters Rust gives as
+  !! erroring, and terminate the simulation
+  !<
+  subroutine store_error_filename_line(line, nchar) bind(C)
+    use, intrinsic :: iso_c_binding, only: c_char, c_int
+    integer(c_int), value :: nchar !< number of characters
+    character(kind=c_char), dimension(nchar), intent(in) :: line !< file name
+    character(len=nchar) :: fname
+    integer(I4B) :: i
+    do i = 1, nchar
+      fname(i:i) = line(i)
+    end do
+    call store_error_filename(fname)
+  end subroutine store_error_filename_line
+
+  !> @brief Return the number of errors stored, for Rust
+  !<
+  function count_errors_c() result(ncount) bind(C)
+    use, intrinsic :: iso_c_binding, only: c_int
+    integer(c_int) :: ncount
+    ncount = count_errors()
+  end function count_errors_c
 
 end module SimModule

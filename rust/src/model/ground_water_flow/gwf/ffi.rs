@@ -70,12 +70,17 @@ use crate::model::ground_water_flow::gwf_sto::ffi::{
     StoObjectArgs, StoStageArgs, run_bd_stage as run_sto_bd, run_cq_stage as run_sto_cq,
     run_stage as run_sto, stage_args_from_store as sto_from_store,
 };
+use crate::model::ground_water_flow::gwf_tvk::Tvk;
+use crate::model::ground_water_flow::gwf_tvs::Tvs;
 use crate::model::ground_water_flow::gwf_uzf::ffi::{
     UzfStageArgs, run_bd_stage as run_uzf_bd, run_cf_stage as run_uzf_cf,
     run_cq_solve as run_uzf_cq_solve, run_cq_terms as run_uzf_cq_terms, run_fc_stage as run_uzf_fc,
     run_fn_stage as run_uzf_fn,
 };
 use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
+use crate::model::ground_water_flow::tv_base::{
+    TV_INACTIVE, TV_INVALID, TV_UNCHANGED, TV_UNUSED, track_rows,
+};
 use crate::model::ground_water_flow::{gwf_chd, gwf_drn, gwf_ghb, gwf_riv};
 use crate::model::ground_water_transport::gwt_src::ffi::gwt_src_cf;
 use crate::model::model_utilities::boundary_package::Boundaries;
@@ -98,14 +103,14 @@ use crate::model::model_utilities::xt3d_interface::ffi::{
 };
 use crate::utilities::budget::{Budget, LENBUDTXT, rate_accumulator};
 use crate::utilities::constants::{DIS, DISV};
-use crate::utilities::fortran_format::{i as fmt_i, pg};
+use crate::utilities::fortran_format::{g, i as fmt_i, pg};
 use crate::utilities::input_output::ffi::write_line;
 use crate::utilities::input_output::{TABCENTER, TABLEFT};
 use crate::utilities::memory::memory_manager::MemoryStore;
 use crate::utilities::memory::memory_manager::ffi::with_store;
 use crate::utilities::output_control::print_save_manager::PrintSaveManager;
 use crate::utilities::output_control::{OcRow, period_settings};
-use crate::utilities::sim::ffi::store_warning;
+use crate::utilities::sim::ffi::{count_errors, store_error, store_error_filename, store_warning};
 use crate::utilities::sparse::csr_diagsum;
 use crate::utilities::table::ffi::write_records;
 use crate::utilities::table::{Table, TableOptions};
@@ -513,6 +518,10 @@ pub struct GwfModel {
     /// the input context memory path of each package Rust reads period
     /// input for, by package type (STO, HFB, ...)
     inputs: Vec<(String, String)>,
+    /// the user nodes TVK and TVS have set, in the order first set, when
+    /// Rust reads their period input (tracked_nodeu)
+    tvk_tracked: Vec<i32>,
+    tvs_tracked: Vec<i32>,
     /// output control: its input context memory path and the name,
     /// print/save manager, and save unit of each variable it controls
     oc: Option<GwfOc>,
@@ -823,6 +832,8 @@ pub unsafe extern "C" fn gwf_rs_create(
         distype: 0,
         messages: Vec::new(),
         inputs: Vec::new(),
+        tvk_tracked: Vec::new(),
+        tvs_tracked: Vec::new(),
         bnd_flags: Vec::new(),
         bnd_tops: Vec::new(),
         oc: None,
@@ -879,10 +890,234 @@ pub unsafe extern "C" fn gwf_rs_packages(
 }
 
 /// NPF reads period input only for its TVK package (npf_rp); returns
-/// false, for the Fortran to run TVK, when there is one.
-unsafe fn npf_rp(h: &GwfModel) -> bool {
+/// false, for the Fortran to run TVK, when TVK reads time series or Rust
+/// cannot find its arrays, which holds for the whole run.
+unsafe fn npf_rp(h: &mut GwfModel) -> bool {
     let npf = format!("{}/NPF", h.path);
-    with_store(|store| unsafe { store.scalar::<i32>(&npf, "INTVK") == 0 })
+    if with_store(|store| unsafe { store.scalar::<i32>(&npf, "INTVK") == 0 }) {
+        return true;
+    }
+    let input = h.input("TVK").to_string();
+    let tv = format!("{}/TVK", h.path);
+    let dis = format!("{}/DIS", h.path);
+    let distype = h.distype;
+    let mut tracked = std::mem::take(&mut h.tvk_tracked);
+    let found = with_store(|store| unsafe {
+        let nodes = store.scalar::<i32>(&dis, "NODES").max(0) as usize;
+        let nu = store.scalar::<i32>(&dis, "NODESUSER").max(0) as usize;
+        let k = if store.scalar::<i32>(&npf, "INVSC") > 0 {
+            ["K11INPUT", "K22INPUT", "K33INPUT"]
+        } else {
+            ["K11", "K22", "K33"]
+        };
+        let src = ["K", "K22", "K33"];
+        if input.is_empty()
+            || store.len_of(&input, "TS6_FILENAME") > 0
+            || k.iter().any(|v| store.len_of(&npf, v) < nodes)
+            || store.len_of(&npf, "NODEKCHANGE") < nodes
+            || src.iter().any(|v| store.len_of(&input, v) < nu)
+        {
+            return None;
+        }
+        let mut errors = Vec::new();
+        let Some(rows) = tv_period(store, &dis, distype, &input, &mut tracked, &mut errors) else {
+            return Some((errors, false));
+        };
+        // the changes are made at this time step, to the cells flagged
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        let kstp: i32 = store.scalar("TDIS", "KSTP");
+        for (name, v) in [("KCHANGEPER", kper), ("KCHANGESTP", kstp)] {
+            let p = store.data_of(&npf, name) as *mut i32;
+            if !p.is_null() {
+                *p = v;
+            }
+        }
+        let nodekchange = values_mut(store.data_of(&npf, "NODEKCHANGE") as *mut i32, nodes);
+        nodekchange.fill(0);
+        let mut t = Tvk {
+            ik22overk: store.scalar(&npf, "IK22OVERK"),
+            ik33overk: store.scalar(&npf, "IK33OVERK"),
+            k11: values_mut(store.data_of(&npf, k[0]) as *mut f64, nodes),
+            k22: values_mut(store.data_of(&npf, k[1]) as *mut f64, nodes),
+            k33: values_mut(store.data_of(&npf, k[2]) as *mut f64, nodes),
+            nodekchange,
+            k11_src: values(store.data_of(&input, src[0]) as *const f64, nu),
+            k22_src: values(store.data_of(&input, src[1]) as *const f64, nu),
+            k33_src: values(store.data_of(&input, src[2]) as *const f64, nu),
+        };
+        let mut status = vec![0; 3 * rows.nodeu.len()];
+        t.apply_changes(&rows.nodeu, &rows.node, &mut status);
+        let vals = [&*t.k11, &*t.k22, &*t.k33];
+        let iout: i32 = store.scalar(&tv, "IOUT");
+        let iprpak: i32 = store.scalar(&tv, "IPRPAK");
+        for i in 0..rows.nodeu.len() {
+            for (j, var) in ["K", "K22", "K33"].into_iter().enumerate() {
+                tv_message(
+                    status[3 * i + j],
+                    "TVK",
+                    var,
+                    &rows.cells[i],
+                    rows.node[i],
+                    |n| vals[j][n],
+                    (kper, iout, iprpak),
+                    &mut errors,
+                );
+            }
+        }
+        Some((errors, true))
+    });
+    h.tvk_tracked = tracked;
+    match found {
+        Some((errors, synced)) => {
+            tv_errors(&errors, synced, &tv);
+            true
+        }
+        None => false,
+    }
+}
+
+/// The cells a TVK or TVS package has set: their user nodes, their reduced
+/// nodes (which may be outside the model), and their names in the listing.
+struct TvRows {
+    nodeu: Vec<i32>,
+    node: Vec<i32>,
+    cells: Vec<String>,
+}
+
+/// Read the cells of the period rows of the TVK or TVS package with input
+/// path `input`, if it has a period block for this period, and add them to
+/// `tracked` (rp); `errors` gets the rows whose cell is not in the grid.
+/// Returns the cells set so far, or none when there is no period block or
+/// no cell has been set.
+unsafe fn tv_period(
+    store: &mut MemoryStore,
+    dis: &str,
+    distype: i32,
+    input: &str,
+    tracked: &mut Vec<i32>,
+    errors: &mut Vec<String>,
+) -> Option<TvRows> {
+    let kper: i32 = unsafe { store.scalar("TDIS", "KPER") };
+    if unsafe { store.scalar::<i32>(input, "IPER") } != kper {
+        return None;
+    }
+    let ndim = store.len_of(dis, "MSHAPE");
+    let mshape = unsafe { values(store.data_of(dis, "MSHAPE") as *const i32, ndim) }.to_vec();
+    let nbound = unsafe { store.scalar::<i32>(input, "NBOUND") }.max(0) as usize;
+    if nbound > 0 {
+        let cellid = unsafe { values(store.data_of(input, "CELLID") as *const i32, ndim * nbound) };
+        let nodeu: Vec<i32> = cellid
+            .chunks(ndim)
+            .map(|c| match mshape.as_slice() {
+                [nlay, nrow, ncol] => get_node(c[0], c[1], c[2], *nlay, *nrow, *ncol),
+                [nlay, ncpl] => get_node(c[0], 1, c[1], *nlay, 1, *ncpl),
+                _ => c[0],
+            })
+            .collect();
+        let count: i32 = mshape.iter().product();
+        for n in track_rows(&nodeu, count, tracked) {
+            errors.push(format!(
+                "CELLID at PERIOD row {n} is not in the active model domain."
+            ));
+        }
+    }
+    if tracked.is_empty() {
+        return None;
+    }
+    let nodes = unsafe { store.scalar::<i32>(dis, "NODES") }.max(0) as usize;
+    let nodesuser = unsafe { store.scalar::<i32>(dis, "NODESUSER") }.max(0) as usize;
+    let nodereduced = if nodes < nodesuser {
+        unsafe { values(store.data_of(dis, "NODEREDUCED") as *const i32, nodesuser) }
+    } else {
+        &[]
+    };
+    let (nrow, ncol) = match mshape.as_slice() {
+        [_, nrow, ncol] => (*nrow as usize, *ncol as usize),
+        [_, ncpl] => (1, *ncpl as usize),
+        _ => (1, 1),
+    };
+    Some(TvRows {
+        node: tracked
+            .iter()
+            .map(|&nu| {
+                if nodereduced.is_empty() {
+                    nu
+                } else {
+                    nodereduced[nu as usize - 1]
+                }
+            })
+            .collect(),
+        // a cell outside the model is named by its user node, which the
+        // Fortran cannot find from its reduced node
+        cells: tracked
+            .iter()
+            .map(|&nu| nodeu_to_string(distype, nrow, ncol, nu as usize))
+            .collect(),
+        nodeu: tracked.clone(),
+    })
+}
+
+/// Write the listing line of the status of one property of one cell
+/// (`node`, 1-based) that TVK or TVS (`pkg`) set, and keep its error
+/// (tvk_message, tvs_message); `value` gives the property of a cell
+/// (0-based), `out` the stress period, listing unit, and PRINT_INPUT flag.
+#[allow(clippy::too_many_arguments)]
+fn tv_message(
+    status: i32,
+    pkg: &str,
+    var: &str,
+    cell: &str,
+    node: i32,
+    value: impl Fn(usize) -> f64,
+    out: (i32, i32, i32),
+    errors: &mut Vec<String>,
+) {
+    let (kper, iout, iprpak) = out;
+    match status {
+        TV_UNCHANGED => return,
+        TV_INACTIVE => {
+            errors.push(format!("CELLID {cell} is not in the active model domain."));
+            return;
+        }
+        _ => {}
+    }
+    let v = value(node as usize - 1);
+    match status {
+        TV_INVALID if pkg == "TVK" => errors.push(format!(
+            " {pkg} changed hydraulic property {var} is <= 0 for cell {cell} {}",
+            pg(15, 6, v)
+        )),
+        TV_INVALID => errors.push(format!(
+            " {pkg} changed storage property {var} is < 0 for cell {cell} {}",
+            pg(15, 6, v)
+        )),
+        TV_UNUSED => errors.push(format!(
+            " {pkg} cannot change {var} for cell {cell} because SY is unused in this \
+             model (all ICONVERT flags are 0)."
+        )),
+        _ => {}
+    }
+    if iprpak != 0 {
+        let line = format!(
+            "{pkg} package: Setting {var} value for cell {cell} at start of stress period \
+             {kper} = {}",
+            g(12, 5, None, v)
+        );
+        write_line(iout, line.as_bytes());
+    }
+}
+
+/// Store the errors a TVK or TVS package found, and when it set the
+/// tracked cells (`synced`) and errors were stored, name its input file
+/// and terminate (store_error_filename).
+fn tv_errors(errors: &[String], synced: bool, tv: &str) {
+    for e in errors {
+        store_error(e.trim_end());
+    }
+    if synced && count_errors() > 0 {
+        let fname = with_store(|store| store.string(tv, "INPUT_FNAME"));
+        store_error_filename(fname.trim());
+    }
 }
 
 /// BUY and VSC check at the first time step that each species has a
@@ -1406,48 +1641,128 @@ impl GwfModel {
     }
 }
 
-/// Read the storage type of the stress period, steady state or transient,
-/// when the STO package has a period block for it, and write it to the
-/// listing file (sto_rp); returns false, for the Fortran to run the stage,
-/// when the package integrates storage changes or has a TVS package, or
-/// the storage type is not known.
-unsafe fn sto_rp(h: &GwfModel) -> bool {
+/// Save the storage properties of the last time step when TVS changes
+/// them, read the storage type of the stress period, steady state or
+/// transient, when the STO package has a period block for it, writing it
+/// to the listing file, and read the period input of its TVS package
+/// (sto_rp); returns false, for the Fortran to run the stage, when the
+/// storage type is not known or TVS reads time series, or Rust cannot find
+/// the arrays.
+unsafe fn sto_rp(h: &mut GwfModel) -> bool {
     let sto = format!("{}/STO", h.path);
-    let input = h.input("STO");
-    with_store(|store| unsafe {
+    let dis = format!("{}/DIS", h.path);
+    let input = h.input("STO").to_string();
+    let tvs_input = h.input("TVS").to_string();
+    let tv = format!("{}/TVS", h.path);
+    let path = h.path.clone();
+    let distype = h.distype;
+    let mut tracked = std::mem::take(&mut h.tvs_tracked);
+    let found = with_store(|store| unsafe {
+        let nodes = store.scalar::<i32>(&dis, "NODES").max(0) as usize;
+        let nu = store.scalar::<i32>(&dis, "NODESUSER").max(0) as usize;
+        let intvs: i32 = store.scalar(&sto, "INTVS");
+        let integratechanges: i32 = store.scalar(&sto, "INTEGRATECHANGES");
+        let iusesy: i32 = store.scalar(&sto, "IUSESY");
         if input.is_empty()
-            || store.scalar::<i32>(&sto, "INTEGRATECHANGES") != 0
-            || store.scalar::<i32>(&sto, "INTVS") != 0
+            || (intvs != 0
+                && (tvs_input.is_empty()
+                    || store.len_of(&tvs_input, "TS6_FILENAME") > 0
+                    || ["SS", "SY"]
+                        .iter()
+                        .any(|v| store.len_of(&tvs_input, v) < nu)))
+            || ["SS", "SY"].iter().any(|v| store.len_of(&sto, v) < nodes)
+            || (integratechanges != 0
+                && (store.len_of(&sto, "OLDSS") < nodes
+                    || (iusesy == 1 && store.len_of(&sto, "OLDSY") < nodes)))
         {
-            return false;
-        }
-        if store.scalar::<i32>(&sto, "INUNIT") <= 0 {
-            return true;
+            return None;
         }
         let kper: i32 = store.scalar("TDIS", "KPER");
-        if store.scalar::<i32>(input, "IPER") != kper {
-            return true;
-        }
-        let (iss, css) = match store.string(input, "STORAGE").as_str() {
-            "STEADY-STATE" => (1, "STEADY-STATE"),
-            "TRANSIENT" => (0, "TRANSIENT"),
-            _ => return false,
+        let inunit: i32 = store.scalar(&sto, "INUNIT");
+        let period = inunit > 0 && store.scalar::<i32>(&input, "IPER") == kper;
+        let iss = match store.string(&input, "STORAGE").as_str() {
+            _ if !period => 0,
+            "STEADY-STATE" => 1,
+            "TRANSIENT" => 0,
+            _ => return None,
         };
-        let iout: i32 = store.scalar(&sto, "IOUT");
-        write_line(iout, b"");
-        write_line(iout, b"");
-        write_line(iout, b" PROCESSING STORAGE PERIOD DATA");
-        let p = store.data_of(&h.path, "ISS") as *mut i32;
-        if !p.is_null() {
-            *p = iss;
+        // the storage properties of the last time step
+        if integratechanges != 0 {
+            let ss = values(store.data_of(&sto, "SS") as *const f64, nodes).to_vec();
+            values_mut(store.data_of(&sto, "OLDSS") as *mut f64, nodes).copy_from_slice(&ss);
+            if iusesy == 1 {
+                let sy = values(store.data_of(&sto, "SY") as *const f64, nodes).to_vec();
+                values_mut(store.data_of(&sto, "OLDSY") as *mut f64, nodes).copy_from_slice(&sy);
+            }
         }
-        write_line(iout, b" END PROCESSING STORAGE PERIOD DATA");
-        write_line(iout, b"");
-        write_line(iout, b"");
-        write_line(iout, format!(" STRESS PERIOD {kper} IS {css}").as_bytes());
-        write_line(iout, b"");
-        true
-    })
+        let mut errors = Vec::new();
+        if inunit <= 0 {
+            return Some((errors, false));
+        }
+        if period {
+            let iout: i32 = store.scalar(&sto, "IOUT");
+            write_line(iout, b"");
+            write_line(iout, b"");
+            write_line(iout, b" PROCESSING STORAGE PERIOD DATA");
+            let p = store.data_of(&path, "ISS") as *mut i32;
+            if !p.is_null() {
+                *p = iss;
+            }
+            write_line(iout, b" END PROCESSING STORAGE PERIOD DATA");
+            write_line(iout, b"");
+            write_line(iout, b"");
+            let css = if iss == 1 {
+                "STEADY-STATE"
+            } else {
+                "TRANSIENT"
+            };
+            write_line(iout, format!(" STRESS PERIOD {kper} IS {css}").as_bytes());
+            write_line(iout, b"");
+        }
+        // TVS has its own period blocks
+        if intvs == 0 {
+            return Some((errors, false));
+        }
+        let Some(rows) = tv_period(store, &dis, distype, &tvs_input, &mut tracked, &mut errors)
+        else {
+            return Some((errors, false));
+        };
+        let mut t = Tvs {
+            iusesy,
+            ss: values_mut(store.data_of(&sto, "SS") as *mut f64, nodes),
+            sy: values_mut(store.data_of(&sto, "SY") as *mut f64, nodes),
+            ss_src: values(store.data_of(&tvs_input, "SS") as *const f64, nu),
+            sy_src: values(store.data_of(&tvs_input, "SY") as *const f64, nu),
+        };
+        let mut status = vec![0; 2 * rows.nodeu.len()];
+        t.apply_changes(&rows.nodeu, &rows.node, &mut status);
+        let vals = [&*t.ss, &*t.sy];
+        let iout: i32 = store.scalar(&tv, "IOUT");
+        let iprpak: i32 = store.scalar(&tv, "IPRPAK");
+        for i in 0..rows.nodeu.len() {
+            for (j, var) in ["SS", "SY"].into_iter().enumerate() {
+                tv_message(
+                    status[2 * i + j],
+                    "TVS",
+                    var,
+                    &rows.cells[i],
+                    rows.node[i],
+                    |n| vals[j][n],
+                    (kper, iout, iprpak),
+                    &mut errors,
+                );
+            }
+        }
+        Some((errors, true))
+    });
+    h.tvs_tracked = tracked;
+    match found {
+        Some((errors, synced)) => {
+            tv_errors(&errors, synced, &tv);
+            true
+        }
+        None => false,
+    }
 }
 
 /// The boundary package reads its period input as arrays (READASARRAYS).
@@ -2048,7 +2363,7 @@ pub unsafe extern "C" fn gwf_rs_set(h: &mut GwfModel, a: &GwfModelArgs) {
 /// stage is left. The Fortran runs each.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn gwf_rs_rp_next(
-    h: &GwfModel,
+    h: &mut GwfModel,
     p: &GwfPackages,
     readnewdata: i32,
     next: &mut i32,
