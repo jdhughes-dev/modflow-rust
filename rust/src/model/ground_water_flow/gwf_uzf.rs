@@ -8,6 +8,85 @@ pub mod ffi;
 use crate::model::model_utilities::uzf_cell_group::CellGroup;
 use crate::utilities::constants::DZERO;
 use crate::utilities::guarded_div::guarded_div;
+use crate::utilities::input_output::{TABCENTER, TABLEFT};
+use crate::utilities::table::{LINELENGTH, Table, TableOptions};
+
+/// Length of a boundary name (LENBOUNDNAME).
+const LENBOUNDNAME: usize = 40;
+
+/// One row of a UZF period's PRINT_INPUT table: the UZF cell number, the
+/// name of its GWF cell ("none" when it has none), its values (FINF, then
+/// PET, EXTDEP, and EXTWC, then HA, HROOT, and ROOTACT, as the ET option
+/// uses them), and its boundary name with BOUNDNAMES.
+pub struct PeriodRow {
+    pub n: i32,
+    pub cellid: String,
+    pub values: Vec<f64>,
+    pub boundname: Option<String>,
+}
+
+/// The PRINT_INPUT table of a UZF period (uzf_rp): `text` and `packname`
+/// name the package in the title, `ietflag` says which ET values the rows
+/// have (0 none, 1 PET, EXTDEP, and EXTWC, 2 also HA, HROOT, and ROOTACT),
+/// and `named` whether they have boundary names.
+pub fn period_table(
+    text: &str,
+    packname: &str,
+    kper: i32,
+    ietflag: i32,
+    named: bool,
+    rows: &[PeriodRow],
+) -> Table {
+    let mut tags = vec!["FINF"];
+    if ietflag != 0 {
+        tags.extend(["PET", "EXTDEP", "EXTWC"]);
+        if ietflag == 2 {
+            tags.extend(["HA", "HROOT", "ROOTACT"]);
+        }
+    }
+    let ntabcols = 2 + tags.len() + usize::from(named);
+    let title = format!(
+        "{} PACKAGE ({}) DATA FOR PERIOD {kper:>6}",
+        text.trim(),
+        packname.trim()
+    );
+    let mut t = Table::new(
+        title.as_bytes(),
+        TableOptions {
+            maxbound: 1,
+            ntableterm: ntabcols,
+            transient: false,
+            lineseparator: true,
+            sep: b' ',
+            finalize: false,
+        },
+    );
+    let padded = |text: &str, n: usize| {
+        let mut b = text.as_bytes().to_vec();
+        b.resize(n, b' ');
+        b
+    };
+    let _ = t.initialize_column(&padded("NUMBER", LINELENGTH), 10, TABCENTER);
+    let _ = t.initialize_column(&padded("CELLID", LINELENGTH), 20, TABLEFT);
+    for tag in &tags {
+        let _ = t.initialize_column(&padded(tag, LINELENGTH), 12, TABCENTER);
+    }
+    if named {
+        let _ = t.initialize_column(&padded("BOUNDNAME", LINELENGTH), LENBOUNDNAME, TABLEFT);
+    }
+    for r in rows {
+        let _ = t.add_integer(r.n);
+        let _ = t.add_string(&padded(&r.cellid, 20));
+        for &v in &r.values {
+            let _ = t.add_real(v);
+        }
+        if let Some(name) = &r.boundname {
+            let _ = t.add_string(&padded(name, LENBOUNDNAME));
+        }
+    }
+    t.finalize_table();
+    t
+}
 
 /// The package flags the solve uses.
 pub struct UzfFlags {
@@ -305,5 +384,19 @@ mod tests {
             1.0,
         );
         assert_eq!(c, [(0.5, 1), (2.0, 2), (0.0, 1), (0.0, 1)]);
+    }
+
+    #[test]
+    fn period_table_has_a_column_for_each_value() {
+        let rows = [PeriodRow {
+            n: 1,
+            cellid: "(1,1,1)".to_string(),
+            values: vec![0.1, 0.2, 1.0, 0.05, -1.0, -2.0, 0.5],
+            boundname: Some("UZ1".to_string()),
+        }];
+        let t = period_table("       UZF CELLS", "UZF-1", 3, 2, true, &rows);
+        assert_eq!(t.terms.len(), 10);
+        assert_eq!(t.title, b"UZF CELLS PACKAGE (UZF-1) DATA FOR PERIOD      3");
+        assert!(!t.out.is_empty());
     }
 }

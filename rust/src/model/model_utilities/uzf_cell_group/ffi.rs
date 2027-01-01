@@ -3,6 +3,7 @@
 use super::{CellGroup, Store, WaveStore};
 use crate::model::model_utilities::boundary_package::ffi::values_mut;
 use crate::model::model_utilities::discretization_base::ffi::size;
+use crate::utilities::memory::memory_manager::MemoryStore;
 
 /// The arrays of a UzfCellGroupType.
 #[repr(C)]
@@ -131,6 +132,138 @@ pub unsafe fn cells(a: &UzfCellArgs) -> CellGroup<'_> {
             wave_merges: values_mut(a.wave_merges, nw),
         }
     }
+}
+
+/// The arrays of the cell group of the UZF package with memory path `path`,
+/// as the memory store holds them, or none when one is missing.
+///
+/// # Safety
+/// The variables, when allocated, hold the sizes the Fortran gives them.
+pub unsafe fn args_from_store(store: &mut MemoryStore, path: &str) -> Option<UzfCellArgs> {
+    let ncells = store.len_of(path, "CELTOP");
+    let a = UzfCellArgs {
+        ncells: ncells as i32,
+        nwaves_max: unsafe { store.scalar(path, "NWAVES_MAX") },
+        itmuni: unsafe { store.scalar("TDIS", "ITMUNI") },
+        ntrailwaves: store.data_of(path, "NTRAILWAVES") as _,
+        wave_depth: store.data_of(path, "WAVE_DEPTH") as _,
+        wave_theta: store.data_of(path, "WAVE_THETA") as _,
+        wave_flux: store.data_of(path, "WAVE_FLUX") as _,
+        wave_speed: store.data_of(path, "WAVE_SPEED") as _,
+        nwaves: store.data_of(path, "NWAVES") as _,
+        theta_res: store.data_of(path, "THETA_RES") as _,
+        theta_sat: store.data_of(path, "THETA_SAT") as _,
+        theta_init: store.data_of(path, "THETA_INIT") as _,
+        bc_eps: store.data_of(path, "BC_EPS") as _,
+        vks: store.data_of(path, "VKS") as _,
+        celtop: store.data_of(path, "CELTOP") as _,
+        celbot: store.data_of(path, "CELBOT") as _,
+        landtop: store.data_of(path, "LANDTOP") as _,
+        surfdep: store.data_of(path, "SURFDEP") as _,
+        cellarea: store.data_of(path, "CELLAREA") as _,
+        uzfarea: store.data_of(path, "UZFAREA") as _,
+        landflag: store.data_of(path, "LANDFLAG") as _,
+        cell_below: store.data_of(path, "CELL_BELOW") as _,
+        water_table: store.data_of(path, "WATER_TABLE") as _,
+        water_table_old: store.data_of(path, "WATER_TABLE_OLD") as _,
+        finf_spec: store.data_of(path, "FINF_SPEC") as _,
+        finf: store.data_of(path, "FINF") as _,
+        finf_rej: store.data_of(path, "FINF_REJ") as _,
+        surf_infil: store.data_of(path, "SURF_INFIL") as _,
+        surf_infil_below: store.data_of(path, "SURF_INFIL_BELOW") as _,
+        surf_seep: store.data_of(path, "SURF_SEEP") as _,
+        flux_to_wt: store.data_of(path, "FLUX_TO_WT") as _,
+        pet: store.data_of(path, "PET") as _,
+        pet_max: store.data_of(path, "PET_MAX") as _,
+        gw_pet: store.data_of(path, "GW_PET") as _,
+        gwet: store.data_of(path, "GWET") as _,
+        et_uz: store.data_of(path, "ET_UZ") as _,
+        ext_depth: store.data_of(path, "EXT_DEPTH") as _,
+        ext_depth_uz: store.data_of(path, "EXT_DEPTH_UZ") as _,
+        theta_ext: store.data_of(path, "THETA_EXT") as _,
+        air_entry: store.data_of(path, "AIR_ENTRY") as _,
+        root_pot: store.data_of(path, "ROOT_POT") as _,
+        root_act: store.data_of(path, "ROOT_ACT") as _,
+        wavsav_depth: store.data_of(path, "WSAV_DEPTH") as _,
+        wavsav_theta: store.data_of(path, "WSAV_THETA") as _,
+        wavsav_flux: store.data_of(path, "WSAV_FLUX") as _,
+        wavsav_speed: store.data_of(path, "WSAV_SPEED") as _,
+        wavsav_nwaves: store.data_of(path, "WSAV_NWAVES") as _,
+        etsav_depth: store.data_of(path, "ETSAV_DEPTH") as _,
+        etsav_theta: store.data_of(path, "ETSAV_THETA") as _,
+        etsav_flux: store.data_of(path, "ETSAV_FLUX") as _,
+        etsav_speed: store.data_of(path, "ETSAV_SPEED") as _,
+        etsav_nwaves: store.data_of(path, "ETSAV_NWAVES") as _,
+        overtake_time: store.data_of(path, "OVERTAKE_TIME") as _,
+        wave_merges: store.data_of(path, "WAVE_MERGES") as _,
+    };
+    let nw = a.nwaves_max.max(0) as usize;
+    let sizes = [
+        ("WAVE_DEPTH", nw * ncells),
+        ("WAVE_THETA", nw * ncells),
+        ("WAVE_FLUX", nw * ncells),
+        ("WAVE_SPEED", nw * ncells),
+        ("WSAV_DEPTH", nw),
+        ("ETSAV_DEPTH", nw),
+        ("OVERTAKE_TIME", nw),
+        ("WAVE_MERGES", nw),
+    ];
+    let names = [
+        "NTRAILWAVES",
+        "WAVE_DEPTH",
+        "WAVE_THETA",
+        "WAVE_FLUX",
+        "WAVE_SPEED",
+        "NWAVES",
+        "THETA_RES",
+        "THETA_SAT",
+        "THETA_INIT",
+        "BC_EPS",
+        "VKS",
+        "CELTOP",
+        "CELBOT",
+        "LANDTOP",
+        "SURFDEP",
+        "CELLAREA",
+        "UZFAREA",
+        "LANDFLAG",
+        "CELL_BELOW",
+        "WATER_TABLE",
+        "WATER_TABLE_OLD",
+        "FINF_SPEC",
+        "FINF",
+        "FINF_REJ",
+        "SURF_INFIL",
+        "SURF_INFIL_BELOW",
+        "SURF_SEEP",
+        "FLUX_TO_WT",
+        "PET",
+        "PET_MAX",
+        "GW_PET",
+        "GWET",
+        "ET_UZ",
+        "EXT_DEPTH",
+        "EXT_DEPTH_UZ",
+        "THETA_EXT",
+        "AIR_ENTRY",
+        "ROOT_POT",
+        "ROOT_ACT",
+        "WSAV_DEPTH",
+        "WSAV_THETA",
+        "WSAV_FLUX",
+        "WSAV_SPEED",
+        "WSAV_NWAVES",
+        "ETSAV_DEPTH",
+        "ETSAV_THETA",
+        "ETSAV_FLUX",
+        "ETSAV_SPEED",
+        "ETSAV_NWAVES",
+        "OVERTAKE_TIME",
+        "WAVE_MERGES",
+    ];
+    let complete = sizes.iter().all(|(n, len)| store.len_of(path, n) == *len)
+        && names.iter().all(|n| !store.data_of(path, n).is_null());
+    complete.then_some(a)
 }
 
 /// 0-based cell of a 1-based cell number.

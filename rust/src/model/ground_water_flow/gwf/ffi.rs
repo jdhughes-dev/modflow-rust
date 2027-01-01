@@ -77,6 +77,9 @@ use crate::model::ground_water_flow::gwf_uzf::ffi::{
     run_cq_solve as run_uzf_cq_solve, run_cq_terms as run_uzf_cq_terms, run_fc_stage as run_uzf_fc,
     run_fn_stage as run_uzf_fn,
 };
+use crate::model::ground_water_flow::gwf_uzf::{
+    PeriodRow as UzfPeriodRow, period_table as uzf_period_table,
+};
 use crate::model::ground_water_flow::gwf_wel::ffi::{WellArgs, gwf_wel_cf, gwf_wel_fn};
 use crate::model::ground_water_flow::tv_base::{
     TV_INACTIVE, TV_INVALID, TV_UNCHANGED, TV_UNUSED, track_rows,
@@ -96,6 +99,9 @@ use crate::model::model_utilities::boundary_package_ext::{
 use crate::model::model_utilities::discretization_base::ffi::{GridArgs, dis_rs_highest_active};
 use crate::model::model_utilities::discretization_base::nodeu_to_string;
 use crate::model::model_utilities::package_mover;
+use crate::model::model_utilities::uzf_cell_group::ffi::{
+    args_from_store as uzf_cells_from_store, cells as uzf_cells,
+};
 use crate::model::model_utilities::xt3d_interface::ffi::{
     Xt3dStageArgs, run_cq_stage as run_xt3d_cq, run_fc_stage as run_xt3d_fc,
     run_fhfb_stage as run_xt3d_fhfb, run_flowjahfb_stage as run_xt3d_flowjahfb,
@@ -1765,6 +1771,168 @@ unsafe fn sto_rp(h: &mut GwfModel) -> bool {
     }
 }
 
+/// Read the period input of UZF package `i` (0-based), when it has a
+/// period block for this period (uzf_rp): check each row's UZF cell, write
+/// the PRINT_INPUT table, and then set the waves of each cell at the start
+/// of a transient simulation or after a steady-state first period, and the
+/// starting water contents. Rust stores the errors and terminates as the
+/// Fortran does; returns false, for the Fortran to run the stage, when
+/// Rust cannot find the package's arrays.
+unsafe fn uzf_rp(h: &GwfModel, i: usize) -> bool {
+    let (Some((pkg, input)), Some((text, packname)), Some(ftype)) =
+        (h.bnd_paths.get(i), h.bnd_names.get(i), h.bnd_ftypes.get(i))
+    else {
+        return false;
+    };
+    let dis = format!("{}/DIS", h.path);
+    let model = &h.path;
+    let distype = h.distype;
+    // the period rows, checked, and the PRINT_INPUT table
+    let first = with_store(|store| unsafe {
+        let nodes = store.scalar::<i32>(pkg, "NODES").max(0) as usize;
+        let ietflag: i32 = store.scalar(pkg, "IETFLAG");
+        let mut names = vec!["FINF"];
+        if ietflag != 0 {
+            names.extend(["PET", "EXTDP", "EXTWC"]);
+            if ietflag == 2 {
+                names.extend(["HA", "HROOT", "ROOTACT"]);
+            }
+        }
+        if uzf_cells_from_store(store, pkg).is_none_or(|a| a.ncells as usize != nodes)
+            || ["WCNEW", "IGWFNODE"]
+                .iter()
+                .any(|v| store.len_of(pkg, v) < nodes)
+            || names.iter().any(|v| store.len_of(input, v) < nodes)
+        {
+            return None;
+        }
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        let maxbound: i32 = store.scalar(pkg, "MAXBOUND");
+        let iss: i32 = store.scalar(model, "ISS");
+        for (name, v) in [("NBOUND", maxbound), ("ISSFLAG", iss)] {
+            let p = store.data_of(pkg, name) as *mut i32;
+            if !p.is_null() {
+                *p = v;
+            }
+        }
+        let iout: i32 = store.scalar(pkg, "IOUT");
+        let mut errors = Vec::new();
+        if store.scalar::<i32>(input, "IPER") != kper {
+            write_line(iout, b"");
+            write_line(
+                iout,
+                format!(" REUSING {}S FROM LAST STRESS PERIOD", ftype.trim()).as_bytes(),
+            );
+            return Some((errors, false));
+        }
+        let nlist = store.scalar::<i32>(input, "NBOUND").max(0) as usize;
+        let ifno = values(store.data_of(input, "IFNO") as *const i32, nlist).to_vec();
+        let iprpak: i32 = store.scalar(pkg, "IPRPAK");
+        let named = store.scalar::<i32>(pkg, "INAMEDBOUND") == 1;
+        let boundnames = if iprpak != 0 && named {
+            store.strings(pkg, "BOUNDNAME")
+        } else {
+            Vec::new()
+        };
+        let igwfnode = values(store.data_of(pkg, "IGWFNODE") as *const i32, nodes).to_vec();
+        let columns: Vec<Vec<f64>> = names
+            .iter()
+            .map(|v| values(store.data_of(input, v) as *const f64, nodes).to_vec())
+            .collect();
+        let nodesuser = store.scalar::<i32>(&dis, "NODESUSER").max(0) as usize;
+        let ndis = store.scalar::<i32>(&dis, "NODES").max(0) as usize;
+        let nodeuser = if ndis < nodesuser {
+            values(store.data_of(&dis, "NODEUSER") as *const i32, ndis).to_vec()
+        } else {
+            Vec::new()
+        };
+        let ndim = store.len_of(&dis, "MSHAPE");
+        let mshape = values(store.data_of(&dis, "MSHAPE") as *const i32, ndim).to_vec();
+        let (nrow, ncol) = match mshape.as_slice() {
+            [_, nrow, ncol] => (*nrow as usize, *ncol as usize),
+            [_, ncpl] => (1, *ncpl as usize),
+            _ => (1, 1),
+        };
+        let tag = format!(
+            "{} PACKAGE ({}) DATA FOR PERIOD {kper}",
+            text.trim(),
+            packname.trim()
+        );
+        let mut rows = Vec::new();
+        for &n in &ifno {
+            if n < 1 || n as usize > nodes {
+                errors.push(format!(
+                    "{tag}: UZFNO {n} must be greater than 0 and less than or equal to {nodes}."
+                ));
+                continue;
+            }
+            if iprpak == 0 {
+                continue;
+            }
+            let k = n as usize - 1;
+            let node = igwfnode[k];
+            let cellid = if node > 0 {
+                let nodeu = if nodeuser.is_empty() {
+                    node
+                } else {
+                    nodeuser[node as usize - 1]
+                };
+                nodeu_to_string(distype, nrow, ncol, nodeu as usize)
+            } else {
+                "none".to_string()
+            };
+            rows.push(UzfPeriodRow {
+                n,
+                cellid,
+                values: columns.iter().map(|c| c[k]).collect(),
+                boundname: named.then(|| boundnames.get(k).cloned().unwrap_or_default()),
+            });
+        }
+        if iprpak != 0 {
+            let mut t = uzf_period_table(text, packname, kper, ietflag, named, &rows);
+            write_records(&mut t, iout);
+        }
+        Some((errors, true))
+    });
+    let Some((errors, period)) = first else {
+        return false;
+    };
+    for e in &errors {
+        store_error(e);
+    }
+    if period && count_errors() > 0 {
+        let fname = with_store(|store| store.string(pkg, "INPUT_FNAME"));
+        store_error_filename(fname.trim());
+    }
+    // the waves and starting water contents
+    with_store(|store| unsafe {
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        let issflag: i32 = store.scalar(pkg, "ISSFLAG");
+        let issflagold: i32 = store.scalar(pkg, "ISSFLAGOLD");
+        let Some(a) = uzf_cells_from_store(store, pkg) else {
+            return;
+        };
+        let nodes = a.ncells.max(0) as usize;
+        let mut cells = uzf_cells(&a);
+        if (issflag == 0 && kper == 1) || (kper == 2 && issflagold == 1) {
+            for n in 0..nodes {
+                cells.setwaves(n);
+            }
+        }
+        if kper == 1 {
+            let wcnew = values_mut(store.data_of(pkg, "WCNEW") as *mut f64, nodes);
+            for (n, wc) in wcnew.iter_mut().enumerate() {
+                *wc = cells.get_wcnew(n);
+            }
+        }
+        let p = store.data_of(pkg, "ISSFLAGOLD") as *mut i32;
+        if !p.is_null() {
+            *p = issflag;
+        }
+    });
+    true
+}
+
 /// The boundary package reads its period input as arrays (READASARRAYS).
 const BND_ARRAYS: i32 = 1;
 /// The boundary package reads user node numbers (READARRAYGRID).
@@ -1805,6 +1973,9 @@ unsafe fn bnd_rp(h: &GwfModel, i: usize) -> bool {
     };
     let flags = h.bnd_flags.get(i).copied().unwrap_or(0);
     let top = h.bnd_tops.get(i).copied().unwrap_or(std::ptr::null_mut());
+    if ftype == "UZF" {
+        return unsafe { uzf_rp(h, i) };
+    }
     let et = matches!(ftype.as_str(), "RCH" | "EVT");
     if !(et || matches!(ftype.as_str(), "CHD" | "WEL" | "GHB" | "RIV" | "DRN"))
         || flags & BND_EXT == 0
