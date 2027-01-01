@@ -980,7 +980,7 @@ contains
     !
     ! -- allocate character storage
     allocate (this%lakename(this%nlakes))
-    allocate (this%status(this%nlakes))
+    call mem_allocate(this%status, 8, this%nlakes, 'STATUS', this%memoryPath)
     !
     ! -- initialize arrays
     do n = 1, this%nlakes
@@ -4010,7 +4010,7 @@ contains
     !
     ! -- arrays
     deallocate (this%lakename)
-    deallocate (this%status)
+    call mem_deallocate(this%status)
     deallocate (this%clakbudget)
     call mem_deallocate(this%dbuff)
     deallocate (this%cauxcbc)

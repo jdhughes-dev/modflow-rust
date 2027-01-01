@@ -14,7 +14,9 @@ use crate::utilities::constants::{
     DZERO,
 };
 use crate::utilities::guarded_div::guarded_div;
+use crate::utilities::input_output::{TABCENTER, TABLEFT};
 use crate::utilities::smoothing_functions::s_quadratic_saturation;
+use crate::utilities::table::{LINELENGTH, Table, TableOptions};
 use std::hint::black_box;
 
 /// Lake of a vol2stage search that did not converge: lake (1-based),
@@ -1212,5 +1214,117 @@ impl Lak<'_> {
                 self.ilegacy[n] = 1;
             }
         }
+    }
+}
+
+/// The error for a lake (`itemno` > 0) or outlet (`itemno` <= 0, the
+/// negative of the outlet number) that is not one of the `nlakes` lakes
+/// or `noutlets` outlets (lak_check_valid); None when it is.
+pub fn check_valid(itemno: i32, nlakes: usize, noutlets: usize) -> Option<String> {
+    let ival = itemno.unsigned_abs() as usize;
+    if itemno > 0 {
+        if ival < 1 || ival > nlakes {
+            return Some(format!(
+                "LAKENO {itemno} must be greater than 0 and less than or equal to {nlakes}."
+            ));
+        }
+    } else if ival < 1 || ival > noutlets {
+        return Some(format!(
+            "IOUTLET {itemno} must be greater than 0 and less than or equal to {noutlets}."
+        ));
+    }
+    None
+}
+
+/// A value in a LAK period's PRINT_INPUT table.
+pub enum Term {
+    Text(String),
+    Real(f64),
+}
+
+/// One row of a LAK period's PRINT_INPUT table: the lake or outlet
+/// number, the setting, and two values.
+pub struct PeriodRow {
+    pub itemno: i32,
+    pub keyword: String,
+    pub values: [Term; 2],
+}
+
+/// The PRINT_INPUT table of a LAK period (lak_rp): `text` and `packname`
+/// name the package, `kper` is the period.
+pub fn period_table(text: &str, packname: &str, kper: i32, rows: &[PeriodRow]) -> Table {
+    let title = format!(
+        "{} PACKAGE ({}) DATA FOR PERIOD {kper:>6}",
+        text.trim(),
+        packname.trim()
+    );
+    let mut t = Table::new(
+        title.as_bytes(),
+        TableOptions {
+            maxbound: 1,
+            ntableterm: 4,
+            transient: false,
+            lineseparator: true,
+            sep: b' ',
+            finalize: false,
+        },
+    );
+    let padded = |text: &str| {
+        let mut b = text.as_bytes().to_vec();
+        b.resize(LINELENGTH, b' ');
+        b
+    };
+    let _ = t.initialize_column(&padded("NUMBER"), 10, TABCENTER);
+    let _ = t.initialize_column(&padded("KEYWORD"), 20, TABLEFT);
+    for n in 1..=2 {
+        let _ = t.initialize_column(&padded(&format!("VALUE {n:>6}")), 15, TABCENTER);
+    }
+    for r in rows {
+        let _ = t.add_integer(r.itemno);
+        let _ = t.add_string(r.keyword.as_bytes());
+        for v in &r.values {
+            let _ = match v {
+                Term::Text(s) => t.add_string(s.as_bytes()),
+                Term::Real(x) => t.add_real(*x),
+            };
+        }
+    }
+    t.finalize_table();
+    t
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn items_are_checked_as_lakes_or_outlets() {
+        assert_eq!(check_valid(2, 2, 0), None);
+        assert_eq!(
+            check_valid(3, 2, 0).as_deref(),
+            Some("LAKENO 3 must be greater than 0 and less than or equal to 2.")
+        );
+        assert_eq!(check_valid(-1, 2, 1), None);
+        assert_eq!(
+            check_valid(-2, 2, 1).as_deref(),
+            Some("IOUTLET -2 must be greater than 0 and less than or equal to 1.")
+        );
+        assert!(check_valid(0, 2, 1).is_some());
+    }
+
+    #[test]
+    fn period_table_has_four_columns() {
+        let rows = [PeriodRow {
+            itemno: 1,
+            keyword: "STATUS".to_string(),
+            values: [
+                Term::Text("ACTIVE".to_string()),
+                Term::Text(" ".to_string()),
+            ],
+        }];
+        let t = period_table("             LAK", "LAK-1", 2, &rows);
+        assert_eq!(t.terms.len(), 4);
+        assert_eq!(t.title, b"LAK PACKAGE (LAK-1) DATA FOR PERIOD      2");
+        assert!(!t.out.is_empty());
     }
 }

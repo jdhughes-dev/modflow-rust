@@ -51,6 +51,10 @@ use crate::model::ground_water_flow::gwf_lak::ffi::{
     LakArgs, LakStageArrays, run_cf_stage as run_lak_cf, run_cq_solve as run_lak_cq_solve,
     run_cq_terms as run_lak_cq_terms, run_fc_stage as run_lak_fc, run_fn_stage as run_lak_fn,
 };
+use crate::model::ground_water_flow::gwf_lak::{
+    PeriodRow as LakPeriodRow, Term as LakTerm, check_valid as lak_check_valid,
+    period_table as lak_period_table,
+};
 use crate::model::ground_water_flow::gwf_maw::ffi::{
     MawArgs, MawMover, run_cf_stage as run_maw_cf, run_cq_terms as run_maw_cq_terms,
     run_fc_stage as run_maw_fc, run_fn_stage as run_maw_fn,
@@ -108,8 +112,8 @@ use crate::model::model_utilities::xt3d_interface::ffi::{
     run_fn_stage as run_xt3d_fn,
 };
 use crate::utilities::budget::{Budget, LENBUDTXT, rate_accumulator};
-use crate::utilities::constants::{DIS, DISV};
-use crate::utilities::fortran_format::{g, i as fmt_i, pg};
+use crate::utilities::constants::{DIS, DISV, DZERO};
+use crate::utilities::fortran_format::{g, g0, i as fmt_i, pg};
 use crate::utilities::input_output::ffi::write_line;
 use crate::utilities::input_output::{TABCENTER, TABLEFT};
 use crate::utilities::memory::memory_manager::MemoryStore;
@@ -1933,6 +1937,297 @@ unsafe fn uzf_rp(h: &GwfModel, i: usize) -> bool {
     true
 }
 
+/// The lake settings of a LAK period that must not be negative.
+const LAK_NONNEG: [&str; 5] = ["RAINFALL", "EVAPORATION", "RUNOFF", "INFLOW", "WITHDRAWAL"];
+/// The outlet settings of a LAK period.
+const LAK_OUTLET: [&str; 5] = ["RATE", "INVERT", "WIDTH", "ROUGH", "SLOPE"];
+
+/// Read the period input of LAK package `i` (0-based) (lak_rp): when the
+/// input has a period block, check each row's lake or outlet, set each
+/// lake's STATUS and IBOUND, mark the outlets whose INVERT, WIDTH, ROUGH,
+/// or SLOPE the period sets, write the PRINT_INPUT table, store the errors
+/// and terminate as the Fortran does, and set the lake stage, conductance,
+/// and bottom of each connection and, with a mover, the lake of each
+/// outlet; in every period, set the node and bottom of each connection.
+/// Returns false, for the Fortran to run the stage, when Rust cannot find
+/// the package's arrays, or when PRINT_INPUT would print the value of a
+/// lake or outlet that is not in the package.
+unsafe fn lak_rp(h: &GwfModel, i: usize) -> bool {
+    let (Some((pkg, input)), Some((text, packname)), Some(ftype)) =
+        (h.bnd_paths.get(i), h.bnd_names.get(i), h.bnd_ftypes.get(i))
+    else {
+        return false;
+    };
+    let dis = format!("{}/DIS", h.path);
+    let model = &h.path;
+    let first = with_store(|store| unsafe {
+        let nlakes = store.scalar::<i32>(pkg, "NLAKES").max(0) as usize;
+        let noutlets = store.scalar::<i32>(pkg, "NOUTLETS").max(0) as usize;
+        let maxbound: i32 = store.scalar(pkg, "MAXBOUND");
+        let nconn = maxbound.max(0) as usize;
+        let ncolbnd = store.scalar::<i32>(pkg, "NCOLBND").max(0) as usize;
+        let imover: i32 = store.scalar(pkg, "IMOVER");
+        let iimplicit: i32 = store.scalar(pkg, "IIMPLICIT");
+        // where the lakes' IBOUND is
+        let (ibpath, iboff) = if iimplicit == 0 {
+            (pkg.as_str(), 0)
+        } else {
+            let nodes = store.scalar::<i32>(&dis, "NODES").max(0) as usize;
+            let ioffset = store.scalar::<i32>(pkg, "IOFFSET").max(0) as usize;
+            (model.as_str(), nodes + ioffset)
+        };
+        let short = |store: &MemoryStore, path: &str, names: &[&str], n: usize| {
+            names.iter().any(|v| store.len_of(path, v) < n)
+        };
+        if ncolbnd < 3
+            || store.len_of(pkg, "BOUND") < ncolbnd * nconn
+            || store.len_of(pkg, "IDXLAKECONN") < nlakes + 1
+            || store.len_of(ibpath, "IBOUND") < iboff + nlakes
+            || short(
+                store,
+                pkg,
+                &["NODELIST", "GWFCONN", "SATCOND", "BELEV"],
+                nconn,
+            )
+            || short(store, pkg, &["XNEWPAK", "STATUS"], nlakes)
+            || short(
+                store,
+                pkg,
+                &["INVERT_SET", "WIDTH_SET", "ROUGH_SET", "SLOPE_SET"],
+                noutlets,
+            )
+            || short(store, input, &["STAGE"], nlakes)
+            || short(store, input, &LAK_NONNEG, nlakes)
+            || short(store, input, &LAK_OUTLET, noutlets)
+            || (imover == 1 && short(store, pkg, &["IPRMAP", "LAKEIN"], noutlets))
+        {
+            return None;
+        }
+        let idx = values(store.data_of(pkg, "IDXLAKECONN") as *const i32, nlakes + 1);
+        if idx[0] < 1 || idx.windows(2).any(|w| w[1] < w[0]) || idx[nlakes] as usize - 1 > nconn {
+            return None;
+        }
+        let kper: i32 = store.scalar("TDIS", "KPER");
+        let iout: i32 = store.scalar(pkg, "IOUT");
+        if store.scalar::<i32>(input, "IPER") != kper {
+            let p = store.data_of(pkg, "NBOUND") as *mut i32;
+            if !p.is_null() {
+                *p = maxbound;
+            }
+            write_line(iout, b"");
+            write_line(
+                iout,
+                format!(" REUSING {}S FROM LAST STRESS PERIOD", ftype.trim()).as_bytes(),
+            );
+            return Some((Vec::new(), false));
+        }
+        let nlist = store.scalar::<i32>(input, "NBOUND").max(0) as usize;
+        if store.len_of(input, "IFNO") < nlist {
+            return None;
+        }
+        let ifno = values(store.data_of(input, "IFNO") as *const i32, nlist).to_vec();
+        let settings = store.strings(input, "SETTING");
+        let status = store.strings(input, "STATUS");
+        let naux: i32 = store.scalar(pkg, "NAUX");
+        let iprpak: i32 = store.scalar(pkg, "IPRPAK");
+        let (auxname, auxval) = if naux > 0 {
+            let n = store.len_of(input, "AUXVAL");
+            (
+                store.strings(input, "AUXNAME"),
+                values(store.data_of(input, "AUXVAL") as *const f64, n).to_vec(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
+        if settings.len() < nlist
+            || status.len() < nlist
+            || (naux > 0 && (auxname.len() < nlist || auxval.len() < nlist))
+        {
+            return None;
+        }
+        // PRINT_INPUT prints a lake's or outlet's value only for one in
+        // the package; the Fortran also prints the last auxiliary value of
+        // any earlier row for a row with a lake not in the package
+        if iprpak != 0 {
+            let outside = ifno.iter().zip(&settings).any(|(&n, s)| {
+                let s = s.trim();
+                let nmax = if LAK_OUTLET.contains(&s) {
+                    noutlets
+                } else if s == "STAGE" || LAK_NONNEG.contains(&s) || s == "PERIOD_AUXILIARY" {
+                    nlakes
+                } else {
+                    return false;
+                };
+                n < 1 || n as usize > nmax || (s == "PERIOD_AUXILIARY" && naux == 0)
+            });
+            if outside {
+                return None;
+            }
+        }
+        let p = store.data_of(pkg, "NBOUND") as *mut i32;
+        if !p.is_null() {
+            *p = maxbound;
+        }
+        let p = store.data_of(pkg, "CHECK_ATTR") as *mut i32;
+        if !p.is_null() {
+            *p = 1;
+        }
+        let mut lake_status = store.strings(pkg, "STATUS");
+        let ibound = values_mut(
+            (store.data_of(ibpath, "IBOUND") as *mut i32).add(iboff),
+            nlakes,
+        );
+        let lake_values = |store: &mut MemoryStore, name: &str, n: usize| {
+            values(store.data_of(input, name) as *const f64, n).to_vec()
+        };
+        let stage = lake_values(store, "STAGE", nlakes);
+        let mut errors = Vec::new();
+        let mut rows = Vec::new();
+        for (n, &itemno) in ifno.iter().enumerate() {
+            let setting = settings[n].trim();
+            let mut word = String::new();
+            let mut auxvaldbl = 0.0;
+            let lake = (itemno >= 1 && itemno as usize <= nlakes).then(|| itemno as usize - 1);
+            if setting == "STATUS" {
+                word = status[n].trim_end().to_string();
+                let bad = lak_check_valid(itemno, nlakes, noutlets);
+                if let (None, Some(k)) = (&bad, lake) {
+                    match word.as_str() {
+                        "CONSTANT" => ibound[k] = -1,
+                        "INACTIVE" => ibound[k] = 0,
+                        "ACTIVE" => ibound[k] = 1,
+                        _ => errors.push(format!(
+                            "Unknown {} STATUS keyword: {word}.",
+                            text.trim_end()
+                        )),
+                    }
+                    lake_status[k] = word.clone();
+                }
+                errors.extend(bad);
+            }
+            if setting == "STAGE" {
+                errors.extend(lak_check_valid(itemno, nlakes, noutlets));
+            }
+            let mut value = None;
+            if LAK_NONNEG.contains(&setting) {
+                let v = lake_values(store, setting, nlakes);
+                match lak_check_valid(itemno, nlakes, noutlets) {
+                    Some(e) => errors.push(e),
+                    None => {
+                        if let Some(k) = lake {
+                            value = Some(v[k]);
+                            if v[k] < DZERO {
+                                errors.push(format!(
+                                    "Lake {itemno} was assigned a {} value of {}. Value must be positive.",
+                                    setting.to_lowercase(),
+                                    g0(v[k])
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+            if LAK_OUTLET.contains(&setting) {
+                let bad = lak_check_valid(-itemno, nlakes, noutlets);
+                if bad.is_none() && itemno >= 1 && itemno as usize <= noutlets {
+                    let k = itemno as usize - 1;
+                    let flag = match setting {
+                        "INVERT" => Some("INVERT_SET"),
+                        "WIDTH" => Some("WIDTH_SET"),
+                        "ROUGH" => Some("ROUGH_SET"),
+                        "SLOPE" => Some("SLOPE_SET"),
+                        _ => None,
+                    };
+                    if let Some(flag) = flag {
+                        values_mut(store.data_of(pkg, flag) as *mut i32, noutlets)[k] = 1;
+                    }
+                }
+                errors.extend(bad);
+                if iprpak != 0 {
+                    value = Some(lake_values(store, setting, noutlets)[itemno as usize - 1]);
+                }
+            }
+            if naux > 0 && setting == "PERIOD_AUXILIARY" && lake.is_some() {
+                word = auxname[n].trim_end().to_string();
+                auxvaldbl = auxval[n];
+            }
+            if iprpak == 0 {
+                continue;
+            }
+            let blank = || LakTerm::Text(" ".to_string());
+            let values = match setting {
+                "STATUS" => [LakTerm::Text(word), blank()],
+                "STAGE" => [LakTerm::Real(stage[itemno as usize - 1]), blank()],
+                "PERIOD_AUXILIARY" => [LakTerm::Text(word), LakTerm::Real(auxvaldbl)],
+                _ => match value {
+                    Some(v) => [LakTerm::Real(v), blank()],
+                    None => [blank(), blank()],
+                },
+            };
+            let keyword = if setting == "PERIOD_AUXILIARY" {
+                "AUXILIARY"
+            } else {
+                setting
+            };
+            rows.push(LakPeriodRow {
+                itemno,
+                keyword: keyword.to_string(),
+                values,
+            });
+        }
+        store.set_strings(pkg, "STATUS", &lake_status);
+        if iprpak != 0 {
+            let mut t = lak_period_table(text, packname, kper, &rows);
+            write_records(&mut t, iout);
+        }
+        Some((errors, true))
+    });
+    let Some((errors, period)) = first else {
+        return false;
+    };
+    for e in &errors {
+        store_error(e);
+    }
+    if period && count_errors() > 0 {
+        let fname = with_store(|store| store.string(pkg, "INPUT_FNAME"));
+        store_error_filename(fname.trim());
+    }
+    // the connections' bound values
+    with_store(|store| unsafe {
+        let nlakes = store.scalar::<i32>(pkg, "NLAKES").max(0) as usize;
+        let noutlets = store.scalar::<i32>(pkg, "NOUTLETS").max(0) as usize;
+        let nconn = store.scalar::<i32>(pkg, "MAXBOUND").max(0) as usize;
+        let ncolbnd = store.scalar::<i32>(pkg, "NCOLBND").max(0) as usize;
+        let idx = values(store.data_of(pkg, "IDXLAKECONN") as *const i32, nlakes + 1).to_vec();
+        let gwfconn = values(store.data_of(pkg, "GWFCONN") as *const i32, nconn).to_vec();
+        let belev = values(store.data_of(pkg, "BELEV") as *const f64, nconn).to_vec();
+        let nodelist = values_mut(store.data_of(pkg, "NODELIST") as *mut i32, nconn);
+        let bound = values_mut(store.data_of(pkg, "BOUND") as *mut f64, ncolbnd * nconn);
+        if period {
+            let xnewpak = values(store.data_of(pkg, "XNEWPAK") as *const f64, nlakes).to_vec();
+            let satcond = values(store.data_of(pkg, "SATCOND") as *const f64, nconn).to_vec();
+            for n in 0..nlakes {
+                for j in (idx[n] - 1) as usize..(idx[n + 1] - 1) as usize {
+                    bound[j * ncolbnd] = xnewpak[n];
+                    bound[j * ncolbnd + 1] = satcond[j];
+                }
+            }
+            if store.scalar::<i32>(pkg, "IMOVER") == 1 {
+                let lakein = values(store.data_of(pkg, "LAKEIN") as *const i32, noutlets).to_vec();
+                values_mut(store.data_of(pkg, "IPRMAP") as *mut i32, noutlets)
+                    .copy_from_slice(&lakein);
+            }
+        }
+        for n in 0..nlakes {
+            for j in (idx[n] - 1) as usize..(idx[n + 1] - 1) as usize {
+                nodelist[j] = gwfconn[j];
+                bound[j * ncolbnd + 2] = belev[j];
+            }
+        }
+    });
+    true
+}
+
 /// The boundary package reads its period input as arrays (READASARRAYS).
 const BND_ARRAYS: i32 = 1;
 /// The boundary package reads user node numbers (READARRAYGRID).
@@ -1975,6 +2270,9 @@ unsafe fn bnd_rp(h: &GwfModel, i: usize) -> bool {
     let top = h.bnd_tops.get(i).copied().unwrap_or(std::ptr::null_mut());
     if ftype == "UZF" {
         return unsafe { uzf_rp(h, i) };
+    }
+    if ftype == "LAK" {
+        return unsafe { lak_rp(h, i) };
     }
     let et = matches!(ftype.as_str(), "RCH" | "EVT");
     if !(et || matches!(ftype.as_str(), "CHD" | "WEL" | "GHB" | "RIV" | "DRN"))

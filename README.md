@@ -514,8 +514,8 @@ an input error would be found.
 - CHD, WEL, GHB, RIV, and DRN with list input: the number of boundaries,
   their node list and names, for CHD the IBOUND of its cells, and with
   viscosity the conductances read, kept in CONDINPUT for the viscosity
-  ratio. Array input of other packages and the LAK, MAW, and SFR
-  packages stay in the Fortran.
+  ratio. Array input of other packages and the MAW and SFR packages stay
+  in the Fortran.
 - RCH and EVT with list input, or with array input on a DIS or DISV grid
   (the layer of each column, when the period gives it): the node list, the
   EVT depth proportions checked, and the cells on top of each boundary,
@@ -527,6 +527,13 @@ an input error would be found.
   waves of each cell set at the start of a transient simulation or after
   a steady-state first period, and the starting water contents, from the
   cell group's arrays in the memory store.
+- LAK: the lake or outlet of each row checked, each lake's STATUS (kept
+  in the memory store) and IBOUND, the outlets whose INVERT, WIDTH,
+  ROUGH, or SLOPE the period sets, the PRINT_INPUT table, and the stage,
+  conductance, node, and bottom of each connection, with a mover the lake
+  of each outlet. Rust stores the errors and terminates as the Fortran
+  does; it hands the stage back only when PRINT_INPUT would print the
+  value of a lake or outlet not in the package.
 - TVK and TVS (NPF and STO): the cells of the period's rows, added to
   the cells set so far, which the model handle keeps; then the new K,
   K22, and K33 (or SS and SY) of every cell set so far, the cells flagged
